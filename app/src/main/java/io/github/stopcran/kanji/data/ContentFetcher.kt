@@ -1,5 +1,6 @@
 package io.github.stopcran.kanji.data
 
+import android.util.Log
 import io.github.stopcran.kanji.core.content.ContentException
 import io.github.stopcran.kanji.core.content.ContentParser
 import io.github.stopcran.kanji.core.content.ContentStaging
@@ -85,18 +86,25 @@ internal class ContentFetcher(
         val targets = bound.index.packages.mapTo(hashSetOf()) { it.sha256 }
         blobs.retainOnly(targets)
         preflight(bound.index)
+        var reused = 0
         bound.index.packages.forEach { p ->
             job?.ensureActive()
-            blobs.get(p.sha256) ?: download(source.packageAssetUrl(head, p.archive), job, missing = "Package ${p.id} is missing") {
-                blobs.put(p.sha256, it, p.compressedBytes)
+            if (blobs.get(p.sha256) != null) {
+                reused++
+            } else {
+                download(source.packageAssetUrl(head, p.archive), job, missing = "Package ${p.id} is missing") {
+                    blobs.put(p.sha256, it, p.compressedBytes)
+                }
             }
         }
+        Log.i(TAG, "Indexed set ${source.id}@$head: ${bound.index.packages.size} packages verified, $reused reused")
         val snapshot = IndexedSnapshotStore(stagingRoot).stage(bound, { blobs.file(it.sha256) }, { job?.ensureActive() })
         return parse(snapshot, verifyReads = {}, onActivated = {}) { snapshot.files }
     }
 
     private fun fetchArchive(source: RepoSource, head: String?, job: Job?): StagedContent {
         val url = head?.let(source::commitZipUrl) ?: source.zipUrl
+        Log.i(TAG, "Archive fallback for ${source.id}@${head ?: source.branch}")
         val staged = download(url, job, missing = "Repository or branch not found (or private)") { input ->
             ContentStaging.stage(CappedInputStream(input), stagingRoot, checkpoint = { job?.ensureActive() })
         }
@@ -182,5 +190,6 @@ internal class ContentFetcher(
         private const val HTTP_NOT_FOUND = 404
         private val HTTP_OK = 200..299
         private const val BUFFER = 64 * 1024
+        private const val TAG = "ContentFetcher"
     }
 }
