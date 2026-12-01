@@ -100,7 +100,10 @@ class KanjiApp : Application() {
     }
     val settings: Settings by lazy { Settings(this) }
     val contentSync: ContentSync by lazy {
-        ContentSync(db, settings.sync, selectedSource = { settings.source.value })
+        ContentSync(
+            db, settings.sync, selectedSource = { settings.source.value },
+            stagingRoot = java.io.File(noBackupFilesDir, "content-staging"),
+        )
     }
     internal val syncCoordinator by lazy {
         io.github.stopcran.kanji.data.SyncCoordinator(syncScope, contentSync.activity, reportFailure = { error ->

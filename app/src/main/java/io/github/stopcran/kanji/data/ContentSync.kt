@@ -7,10 +7,11 @@ import io.github.stopcran.kanji.core.content.rejectedContent
 import io.github.stopcran.kanji.core.content.GrammarCurriculumData
 import io.github.stopcran.kanji.core.content.GrammarCurriculumState
 import io.github.stopcran.kanji.core.content.RepoSource
-import io.github.stopcran.kanji.core.content.SafeZip
+import io.github.stopcran.kanji.core.content.ContentStaging
 import io.github.stopcran.kanji.core.content.SceneCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -158,6 +159,8 @@ class ContentSync(
     private val syncState: SyncPreferences,
     private val http: ContentHttp = UrlConnectionHttp,
     private val selectedSource: (() -> RepoSource?)? = null,
+    /** App-private, non-backed-up directory; it holds at most one bounded staging attempt at a time. */
+    private val stagingRoot: java.io.File = defaultStagingRoot(),
 ) {
     private val lock = Mutex()
     private val _activity = MutableStateFlow<Map<RepoSource, SyncActivityEvent>>(emptyMap())
@@ -354,8 +357,7 @@ class ContentSync(
             withContext(Dispatchers.IO) {
                 val head = headCommit(source)
                     ?: return@withContext SourceCandidateResult.Rejected(SourceCandidateFailure.UpdatesUnavailable)
-                val files = download(source.commitZipUrl(head)) { SafeZip.read(it) }
-                val parsed = ContentParser.parse(files, SceneImages::problem)
+                val parsed = downloadAndParse(source.commitZipUrl(head))
                 val acceptedLanguage = syncState.baseLanguage(source.id) ?: db.content().meta(source.id)?.baseLanguage
                 candidateRejection(parsed, source.id, acceptedLanguage)?.let(SourceCandidateResult::Rejected)
                     ?: SourceCandidateResult.Validated(
@@ -454,8 +456,7 @@ class ContentSync(
         }
         val headUnchanged = head != null && head == syncState.syncedCommit(source)
         if (maySkipImport && headUnchanged && db.content().meta(source.id) != null) return@withContext SyncResult.UpToDate
-        val files = download(url) { SafeZip.read(it) }
-        val parsed = ContentParser.parse(files, SceneImages::problem)
+        val parsed = downloadAndParse(url)
         val dao = db.content()
         val acceptedLanguage = syncState.baseLanguage(source.id) ?: dao.meta(source.id)?.baseLanguage
         if (acceptedLanguage != null && acceptedLanguage != parsed.manifest.baseLanguage) {
@@ -596,6 +597,23 @@ class ContentSync(
             parsed.counters.size < dao.counterCount(sourceId) || parsed.grammar.size < dao.grammarCount(sourceId)
     }
 
+    /**
+     * Streams the archive into a fresh staging attempt and parses it from disk. Staging is removed before returning, on
+     * failure and on cancellation; nothing here touches Room, so the accepted snapshot stays intact until the caller's
+     * single replacement transaction. Abandoned attempts from an interrupted process are swept first (under [lock]).
+     */
+    private suspend fun downloadAndParse(url: String): io.github.stopcran.kanji.core.content.ParsedContent {
+        val job = currentCoroutineContext()[Job]
+        ContentStaging.sweepAbandoned(stagingRoot)
+        val parsed = download(url) { input ->
+            ContentStaging.stage(input, stagingRoot, checkpoint = { job?.ensureActive() }).use { staged ->
+                ContentParser.parse(staged.files, SceneImages::problem).also { staged.verifyReads() }
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        return parsed
+    }
+
     /** Streams the archive to [block] without holding it in memory; the compressed size is capped. */
     private fun <T> download(url: String, block: (java.io.InputStream) -> T): T =
         http.open(url, emptyMap(), 15_000, 30_000).use { r ->
@@ -617,5 +635,7 @@ class ContentSync(
         const val SOURCE_SELECTION_PENDING_PREFIX = "source-selection-pending:"
         const val MAX_DOWNLOAD_BYTES = 48L * 1024 * 1024
         const val LAUNCH_INTERVAL_MS = 6L * 60 * 60 * 1000
+
+        fun defaultStagingRoot() = java.io.File(System.getProperty("java.io.tmpdir"), "kanji-content-staging")
     }
 }

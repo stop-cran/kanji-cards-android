@@ -147,6 +147,7 @@ private class FakeHttp : ContentHttp {
     var archiveCode = 200
     var archiveBytes: ByteArray = ByteArray(0)
     var archiveFails = false
+    var archiveBody: (InputStream) -> InputStream = { it }
     val requests = mutableListOf<Pair<String, Map<String, String>>>()
 
     val downloads get() = requests.count { it.first.startsWith("https://codeload") }
@@ -161,7 +162,7 @@ private class FakeHttp : ContentHttp {
         val bytes = if (isHead) (headSha ?: "").toByteArray() else archiveBytes
         return object : ContentResponse {
             override val code = code
-            override val body: InputStream = ByteArrayInputStream(bytes)
+            override val body: InputStream = ByteArrayInputStream(bytes).let { if (isHead) it else archiveBody(it) }
             override fun header(name: String) = if (isHead && name == "ETag") headEtag else null
             override fun close() {}
         }
@@ -1687,5 +1688,109 @@ class ContentSyncTest {
         val before = http.requests.size
         assertEquals(SyncResult.UpToDate, runBlocking { sync.syncOnLaunch(source) })
         assertEquals(before, http.requests.size)
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], manifest = Config.NONE, application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+class ContentStagingSyncTest {
+    private val source = RepoSource("Owner", "Repo", "main")
+    private val http = FakeHttp()
+    private val root = java.nio.file.Files.createTempDirectory("sync-staging").toFile()
+    private lateinit var db: AppDatabase
+    private lateinit var settings: Settings
+    private lateinit var sync: ContentSync
+
+    @Before fun setup() {
+        val context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("settings", 0).edit().clear().commit()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        settings = Settings(context)
+        settings.setSource("https://github.com/${source.owner}/${source.repo}", source.branch)
+        sync = ContentSync(db, settings.sync, http, selectedSource = { settings.source.value }, stagingRoot = root)
+        http.archiveBytes = archive("v1", mapOf("日" to "sun"))
+        runBlocking { assertTrue(sync.sync(source) is SyncResult.Updated) }
+        http.headSha = SHA_B
+        http.archiveBytes = archive("v2", mapOf("日" to "day", "月" to "moon"))
+    }
+
+    @After fun cleanup() {
+        db.close()
+        root.deleteRecursively()
+    }
+
+    private fun attempts() = root.listFiles().orEmpty().filter { it.name.startsWith("attempt-") }
+
+    private suspend fun assertLastKnownGood() {
+        assertEquals(listOf("sun"), db.content().kanji(source.id).map { it.title })
+        assertEquals("v1", db.content().meta(source.id)?.contentVersion)
+        assertTrue(attempts().isEmpty())
+    }
+
+    @Test fun successfulImportLeavesNoStagedFilesAndSweepsAnAbandonedAttempt() = runBlocking<Unit> {
+        val abandoned = java.io.File(root, "attempt-00000000-0000-0000-0000-00000000abcd").apply { mkdirs() }
+        java.io.File(abandoned, "000000.bin").writeText("interrupted")
+        val unrelated = java.io.File(root, "keep.txt").apply { writeText("not staging") }
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        assertEquals(setOf("day", "moon"), db.content().kanji(source.id).map { it.title }.toSet())
+        assertTrue(attempts().isEmpty())
+        assertTrue(unrelated.exists())
+    }
+
+    @Test fun diskErrorIsRetryableAndKeepsTheLastKnownGoodContent() = runBlocking<Unit> {
+        root.deleteRecursively()
+        root.writeText("occupied")
+        val result = sync.sync(source)
+        assertTrue(result.toString(), result is SyncResult.Failed && result.retryable)
+        assertEquals(listOf("sun"), db.content().kanji(source.id).map { it.title })
+        assertEquals("v1", db.content().meta(source.id)?.contentVersion)
+        val candidate = requireNotNull(sync.beginSourceCandidate(settings, "https://github.com/Other/Repo", "main"))
+        assertEquals(SourceCandidateResult.Rejected(SourceCandidateFailure.UpdatesUnavailable),
+            sync.validateSourceCandidate(candidate.source, candidate.token))
+        assertEquals(source, settings.source.value)
+        root.delete()
+    }
+
+    @Test fun truncatedOrOversizedArchiveKeepsTheLastKnownGoodContent() = runBlocking<Unit> {
+        val full = http.archiveBytes
+        http.archiveBytes = full.copyOf(full.size / 2)
+        val truncated = sync.sync(source)
+        assertTrue(truncated.toString(), truncated is SyncResult.Failed)
+        assertLastKnownGood()
+        http.archiveBytes = archiveFiles("v3", mapOf("kanji/日.md" to kanjiMd("日", "x".repeat(3 * 1024 * 1024)).toByteArray()))
+        assertTrue(sync.sync(source) is SyncResult.Failed)
+        assertLastKnownGood()
+    }
+
+    @Test fun cancellationWhileStreamingAbandonsTheAttemptAndKeepsTheLastKnownGoodContent() = runBlocking<Unit> {
+        val random = java.util.Random(148)
+        val content = (1..40).associate { i ->
+            "kanji/k$i.md" to kanjiMd("$i", String(CharArray(20_000) { ('a' + random.nextInt(26)) })).toByteArray()
+        }
+        http.archiveBytes = archiveFiles("big", content)
+        val reading = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        http.archiveBody = { body ->
+            object : java.io.FilterInputStream(body) {
+                private var seen = 0
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    seen += 1
+                    if (seen == 3) { reading.complete(Unit); release.await(5, TimeUnit.SECONDS) }
+                    return super.read(b, off, len)
+                }
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob())
+        val job = scope.launch(Dispatchers.IO) { sync.sync(source) }
+        reading.await()
+        assertTrue(attempts().isNotEmpty())
+        job.cancel()
+        release.countDown()
+        job.join()
+        assertTrue(job.isCancelled)
+        assertLastKnownGood()
+        scope.cancel()
     }
 }

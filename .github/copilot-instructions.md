@@ -331,6 +331,10 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
 - N2 nearly exhausted entry headroom while byte budgets still passed. Count directories/skipped ZIP entries and coordinate the content
   publishing guard with `SafeZip` (see `docs/DESIGN.md`); more entry capacity does not relax byte limits or upgrade installed APKs.
   Complete-archive integration fixtures must honor Git `export-ignore` too, rather than zip contributor evidence that never ships.
+- Sync stages wanted archive files on disk (`ContentStaging`, #148) and parses through a read-through map; enforce limits in
+  `SafeZip.scan` on streamed bytes, close staging before returning, and call `verifyReads()` after parsing so disk read failures
+  fail the import instead of becoming tolerated per-file problems. Truncating only a ZIP's central directory still imports
+  (`ZipInputStream` reads local headers); test malformed archives by cutting entry data.
 - Real-corpus fixtures share `PublishableContentFixture`: use NUL-delimited Git publication selection and reject excluded manifest
   dependencies before loading the corpus. Walking all non-`.git` files retained 1.56 GiB of contributor evidence and exhausted a
   2 GiB test heap (#130); preserve that evidence in Git rather than deleting it or raising heap limits as documentation grows.

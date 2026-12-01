@@ -157,6 +157,17 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   `fallback:` timestamp; throttled calls return a non-retryable failure so the worker does not loop); with no content it downloads at once.
   `SafeZip` counts all archive entries, including directories and skipped files, against a 20,000-entry cap.
   It drains skipped files too and caps total inflated bytes (100 MiB) besides the wanted-file cap.
+- **Disk-backed staging (#148).** `ContentSync.downloadAndParse` streams the archive once through `SafeZip.scan` into
+  `ContentStaging` under `noBackupFilesDir/content-staging`; every limit counts the actual inflated stream, never ZIP-declared sizes.
+  Each attempt owns a fresh `attempt-<uuid>` directory of index-named `NNNNNN.bin` files (archive paths never become file names);
+  its retained bytes are bounded by the 64 MiB wanted-data budget plus per-file caps. `StagedArchive.files` is a read-through
+  path map, so `ContentParser` is unchanged; a staged file that disappears or changes size fails the whole import through
+  `verifyReads()` rather than becoming a per-file content problem. Staging is deleted before `downloadAndParse` returns
+  (success, cancellation, disk error, malformed archive), so it never spans candidate validate/accept and never holds
+  the active snapshot, which remains Room. Abandoned attempts from process death are swept before the next attempt under
+  the `ContentSync` lock; the sweep removes only exact attempt directories holding only `NNNNNN.bin` regular files, does not
+  follow links, and leaves anything unknown. Cancellation is checked after every chunk. `ParsedContent` still holds accepted
+  media/text until `replaceContent`; streaming blobs into Room and package-index transport are #149.
 - Indexed packages (#149, in progress; format from content #68): the `manifest.json` fetched at the pinned commit is the trust anchor.
   The release package index and archives are untrusted, mutable transport: the index must bind that commit and the raw SHA-256 of the
   exact manifest bytes. Archive digests and sizes are transport checks only. `ManifestInventory`/`PackageSnapshotVerifier` require the files
