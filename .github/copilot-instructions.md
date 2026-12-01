@@ -78,6 +78,8 @@ The current module inventory lives in `settings.gradle.kts`; build tasks and int
   a crash before mirroring/acknowledgement. Preserve failed coordinate attempts and exclude them from passed flows.
 - IME visibility can precede the end of its native inset animation. Await that completion before scrolling/tapping in keyboard
   reachability tests; Compose idleness alone does not wait for the platform animation.
+- Native Kana button selectors should read `kana_remember` from resources: its English apostrophe is curly, unlike
+  the Kanji drawing skip label. A shared ASCII literal misses the Kana control even when it is rendered.
 
 ## Work flow
 

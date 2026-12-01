@@ -976,6 +976,10 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   daily-count help stay below the row at full available width, with independent visibility. Settings keeps its
   standalone daily-count help. No wizard, new curriculum, extra study mode or progress reset.
 - **Kana progression:** Hiragana and katakana have independent review state. Yōon cards unlock per script and per mode only when both plain component kana are in Review with at least seven days of FSRS stability; voiced and semi-voiced kana (が, ぱ…) unlock the same way once their unvoiced base (か, は) is in Review with at least three days (`VOICED_UNLOCK_STABILITY_DAYS`; a first Good already gives about 3.2 days, so this is deliberately light, tune it from real use). A card already started in that mode stays available. Locked cards are excluded from that mode's study queues, quiz distractors and new-card counts, and the Kana page reports one total of locked kana per mode. In Kana drawing, a card with no prior Draw review is first shown with the faint numbered reference; this is a practice-only trace, then the card returns later to be drawn from memory without recording the trace attempt.
+- **Kana session prompts (#150):** romaji-to-kana choice/typing instructions (including session titles) and
+  drawing/tracing prompts and canvas descriptions name the captured hiragana/katakana script.
+  Localized sentence templates share a script subject with the appropriate English article/Russian case.
+  Mode-picker labels remain generic because script selection is already visible there; grading and progression are unchanged.
 - **Kana entry help (#86):** the initial page gives one short first action, followed by script selection and optional
   inline progression help. The disclosure follows the Word/daily-count pattern and preserves selection and expansion
   across saved page restoration. Details retain Review-phase/stability thresholds, per-script/per-mode progress,

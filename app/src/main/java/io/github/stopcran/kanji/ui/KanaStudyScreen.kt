@@ -48,7 +48,13 @@ fun KanaStudyScreen(
     val app = LocalContext.current.applicationContext as KanjiApp
     val brush by app.settings.brush.collectAsState()
     androidx.compose.runtime.CompositionLocalProvider(LocalBrush provides brush, LocalBrushLook provides vm.look) {
-        Page(stringResource(kanaModeLabel(mode)), onBack, ime = mode == KanaMode.TypeKanaToRomaji || mode == KanaMode.TypeRomajiToKana,
+        val subject = stringResource(kanaDrawingSubject(script))
+        val title = when (mode) {
+            KanaMode.TypeRomajiToKana -> stringResource(R.string.kana_type_script, subject)
+            KanaMode.QuizRomajiToKana -> stringResource(R.string.kana_choose_kana, subject)
+            else -> stringResource(kanaModeLabel(mode))
+        }
+        Page(title, onBack, ime = mode == KanaMode.TypeKanaToRomaji || mode == KanaMode.TypeRomajiToKana,
             scrollToTopOnBack = true) {
             when (val state = vm.ui) {
                 KanaStudyUi.Loading -> Text(stringResource(R.string.kana_loading))
@@ -68,11 +74,11 @@ fun KanaStudyScreen(
                         Text(stringResource(R.string.practice_more))
                     }
                 }
-                is KanaStudyUi.QuizQuestion -> QuizQuestion(state, mode, vm)
+                is KanaStudyUi.QuizQuestion -> QuizQuestion(state, mode, subject, vm)
                 is KanaStudyUi.QuizAnswer -> QuizAnswer(state, mode, vm)
-                is KanaStudyUi.TypeQuestion -> TypeQuestion(state.card.kana, state.card.romaji, state.remaining, mode, vm)
+                is KanaStudyUi.TypeQuestion -> TypeQuestion(state.card.kana, state.card.romaji, state.remaining, mode, subject, vm)
                 is KanaStudyUi.TypeAnswer -> TypeAnswer(state, mode, vm)
-                is KanaStudyUi.DrawQuestion -> DrawQuestion(state, vm)
+                is KanaStudyUi.DrawQuestion -> DrawQuestion(state, script, vm)
                 is KanaStudyUi.DrawChecking -> Text(stringResource(R.string.kana_checking_strokes, state.card.kana))
                 is DrawAnswer -> DrawAnswer(state, vm)
             }
@@ -81,7 +87,7 @@ fun KanaStudyScreen(
 }
 
 @Composable
-private fun QuizQuestion(state: KanaStudyUi.QuizQuestion, mode: KanaMode, vm: KanaStudyViewModel) {
+private fun QuizQuestion(state: KanaStudyUi.QuizQuestion, mode: KanaMode, subject: String, vm: KanaStudyViewModel) {
     SessionRemaining(state.remaining)
     val forward = mode == KanaMode.QuizKanaToRomaji
     Text(
@@ -91,7 +97,7 @@ private fun QuizQuestion(state: KanaStudyUi.QuizQuestion, mode: KanaMode, vm: Ka
         modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
     )
     Text(
-        stringResource(if (forward) R.string.kana_choose_romaji else R.string.kana_choose_kana),
+        if (forward) stringResource(R.string.kana_choose_romaji) else stringResource(R.string.kana_choose_kana, subject),
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -135,7 +141,7 @@ private fun QuizAnswer(state: KanaStudyUi.QuizAnswer, mode: KanaMode, vm: KanaSt
 }
 
 @Composable
-private fun TypeQuestion(kana: String, romaji: String, remaining: Int, mode: KanaMode, vm: KanaStudyViewModel) {
+private fun TypeQuestion(kana: String, romaji: String, remaining: Int, mode: KanaMode, subject: String, vm: KanaStudyViewModel) {
     val forward = mode == KanaMode.TypeKanaToRomaji
     val focus = remember { FocusRequester() }
     LaunchedEffect(kana, mode) { focus.requestFocus() }
@@ -149,7 +155,9 @@ private fun TypeQuestion(kana: String, romaji: String, remaining: Int, mode: Kan
     OutlinedTextField(
         value = vm.draft,
         onValueChange = vm::onDraft,
-        label = { Text(stringResource(if (forward) R.string.kana_mode_type_kana_romaji else R.string.kana_mode_type_romaji_kana)) },
+        label = { Text(
+            if (forward) stringResource(R.string.kana_mode_type_kana_romaji) else stringResource(R.string.kana_type_script, subject),
+        ) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(
             capitalization = KeyboardCapitalization.None,
@@ -182,11 +190,11 @@ private fun TypeAnswer(state: KanaStudyUi.TypeAnswer, mode: KanaMode, vm: KanaSt
 }
 
 @Composable
-private fun DrawQuestion(state: KanaStudyUi.DrawQuestion, vm: KanaStudyViewModel) {
+private fun DrawQuestion(state: KanaStudyUi.DrawQuestion, script: KanaScript, vm: KanaStudyViewModel) {
     val strokes = vm.ink
     SessionRemaining(state.remaining)
     Text(
-        stringResource(if (state.trace) R.string.kana_trace_prompt else R.string.kana_draw_prompt),
+        stringResource(if (state.trace) R.string.kana_trace_prompt else R.string.kana_draw_prompt, stringResource(kanaDrawingSubject(script))),
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),
     )
@@ -201,7 +209,7 @@ private fun DrawQuestion(state: KanaStudyUi.DrawQuestion, vm: KanaStudyViewModel
         onSize = vm::padSized,
         modifier = Modifier.fillMaxWidth().aspectRatio(1f),
         ghost = if (state.trace) vm.reference(state.card) else null,
-        subject = R.string.drawing_subject_kana,
+        subject = kanaDrawingSubject(script),
     )
     when (vm.modelState) {
         ModelState.Downloading -> Text(stringResource(R.string.kana_prepare_recognition), style = MaterialTheme.typography.bodySmall)
@@ -298,4 +306,9 @@ internal fun kanaModeLabel(mode: KanaMode): Int = when (mode) {
 internal fun kanaScriptLabel(script: KanaScript): Int = when (script) {
     KanaScript.Hiragana -> R.string.kana_script_hiragana
     KanaScript.Katakana -> R.string.kana_script_katakana
+}
+
+private fun kanaDrawingSubject(script: KanaScript): Int = when (script) {
+    KanaScript.Hiragana -> R.string.drawing_subject_hiragana
+    KanaScript.Katakana -> R.string.drawing_subject_katakana
 }

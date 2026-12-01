@@ -10,6 +10,7 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.stopcran.kanji.R
 import io.github.stopcran.kanji.Services
 import io.github.stopcran.kanji.core.kana.KanaMode
 import io.github.stopcran.kanji.core.kana.KanaScript
@@ -98,11 +99,16 @@ class DrawingDisclosureFlowTest {
                 assertEquals(0, recorded())
             }
             rule.onNodeWithText(notice).assertDoesNotExist()
-            rule.onNodeWithText(if (script == null) "Draw the kanji for" else "Draw the kana for")
+            rule.onNodeWithText(when (script) {
+                null -> "Draw the kanji for"
+                KanaScript.Hiragana -> "Draw the hiragana for"
+                KanaScript.Katakana -> "Draw the katakana for"
+            })
                 .performScrollTo().assertIsDisplayed()
             capture("ux98-${script?.id ?: "kanji"}-recall.png")
             rule.onNodeWithText("Check").performScrollTo().assertIsNotEnabled()
-            rule.onNodeWithText("I don't remember").performScrollTo().performClick()
+            rule.onNodeWithText(if (script == null) "I don't remember" else context.getString(R.string.kana_remember))
+                .performScrollTo().performClick()
             rule.waitUntil(10_000) { answerTrace() == false }
             rule.onNodeWithText(practiceFeedback).assertDoesNotExist()
             assertEquals(0, recorded())
