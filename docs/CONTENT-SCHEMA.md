@@ -22,6 +22,7 @@ What the app enforces when importing (`core/content/ContentParser.kt`, `FrontMat
   plus `images/*.webp` and `task-images/*.webp` (at most 150 KiB each), and `audio/*.ogg` and `task-audio/*.ogg` (at most 512 KiB each).
   Zip-slip paths, more than 20,000 entries (including directories and skipped files), wanted text files over 2 MiB or wanted data over 64 MiB are rejected.
   Downloaded bytes are capped at 48 MiB; the separate 100 MiB inflated limit includes skipped entries too.
+  Limits are enforced on the actual decompressed stream while wanted files are staged on app-private disk (`ContentStaging.kt`), not on sizes declared in the ZIP.
   Older apps retain their last accepted content if an expanded archive exceeds their former 8,000-entry or 30-MiB download cap.
   Deliver an upgraded APK before publishing an archive beyond an installed client's limits.
 - Images are listed in the manifest's separate `images` map with SHA-256 over the raw bytes (no LF normalisation). A word's `image` and
