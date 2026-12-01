@@ -157,6 +157,13 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   `fallback:` timestamp; throttled calls return a non-retryable failure so the worker does not loop); with no content it downloads at once.
   `SafeZip` counts all archive entries, including directories and skipped files, against a 20,000-entry cap.
   It drains skipped files too and caps total inflated bytes (100 MiB) besides the wanted-file cap.
+- Indexed packages (#149, in progress; format from content #68): the `manifest.json` fetched at the pinned commit is the trust anchor.
+  The release package index and archives are untrusted, mutable transport: the index must bind that commit and the raw SHA-256 of the
+  exact manifest bytes. Archive digests and sizes are transport checks only. `ManifestInventory`/`PackageSnapshotVerifier` require the files
+  in all packages together to equal the manifest paths plus `manifest.json`: no extra or duplicate paths, each section's hashing rule
+  (LF-normalised text, raw binary), and byte-identical `manifest.json`. Unlike the ZIP path, one bad file rejects the whole indexed snapshot.
+  `PackageBlobStore` reuses archives by raw digest across revisions only as candidates for re-verification against the target inventory;
+  it is garbage-collected only after activation. Without a pinned head, indexed packages are never assembled.
 - Import is one Room `@Transaction` (`replaceContent`) that replaces the whole snapshot: readers never see a half-imported snapshot.
   Consequences: a *fatal* failure (exception, no valid kanji, unsafe zip entry or archive limits in `SafeZip`) keeps the previous content;
   a *successful partial* import (some manifest files skipped for hash/parse errors) replaces it, so a skipped file disappears until fixed.

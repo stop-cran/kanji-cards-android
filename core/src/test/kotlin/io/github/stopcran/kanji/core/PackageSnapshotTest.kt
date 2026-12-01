@@ -1,0 +1,157 @@
+package io.github.stopcran.kanji.core
+
+import io.github.stopcran.kanji.core.content.ContentDigest
+import io.github.stopcran.kanji.core.content.ContentException
+import io.github.stopcran.kanji.core.content.ContentParser
+import io.github.stopcran.kanji.core.content.ManifestInventory
+import io.github.stopcran.kanji.core.content.ManifestInventory.Hashing
+import io.github.stopcran.kanji.core.content.PackageBlobStore
+import io.github.stopcran.kanji.core.content.PackageSnapshotVerifier
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+
+class PackageSnapshotTest {
+    private val text = "---\nkanji: 日\n---\r\nbody\r\n".toByteArray()
+    private val image = byteArrayOf(1, 13, 10, 2)
+    private val task = "{\"a\":1}\r\n".toByteArray()
+    private val manifest = """
+        {"schemaVersion":1,"contentVersion":"1",
+         "files":{"kanji/日.md":"${ContentParser.sha256(text)}"},
+         "images":{"images/日.webp":"${ContentParser.rawSha256(image)}"},
+         "listeningTasks":{"listening-tasks/a.json":"${ContentParser.sha256(task)}"}}
+    """.trimIndent().toByteArray()
+    private val inventory = ManifestInventory.of(manifest)
+
+    @Test
+    fun streamingDigestMatchesWholeFileHashesAtEverySplit() {
+        listOf("a\r\nb", "\r\r\n", "\r", "x\r", "\r\n\r\n", "\n\r", "plain").map { it.toByteArray() }.forEach { input ->
+            for (split in 0..input.size) {
+                val lf = ContentDigest(Hashing.LfNormalized).apply {
+                    update(input, 0, split)
+                    update(input, split, input.size - split)
+                }
+                assertEquals(String(input), ContentParser.sha256(input), lf.hex())
+                val raw = ContentDigest(Hashing.Raw).apply {
+                    update(input, 0, split)
+                    update(input, split, input.size - split)
+                }
+                assertEquals(ContentParser.rawSha256(input), raw.hex())
+            }
+        }
+    }
+
+    @Test
+    fun inventoryUsesEachSectionsHashingAndAnchorsExactManifestBytes() {
+        assertEquals(Hashing.LfNormalized, inventory.entries.getValue("kanji/日.md").hashing)
+        assertEquals(Hashing.Raw, inventory.entries.getValue("images/日.webp").hashing)
+        assertEquals(Hashing.LfNormalized, inventory.entries.getValue("listening-tasks/a.json").hashing)
+        assertEquals(ContentParser.rawSha256(manifest), inventory.manifestSha256)
+        assertEquals(setOf("kanji/日.md", "images/日.webp", "listening-tasks/a.json", "manifest.json"), inventory.requiredPaths)
+    }
+
+    @Test
+    fun inventoryRejectsUnsafeOrAmbiguousDeclarations() {
+        val hash = "0".repeat(64)
+        listOf(
+            """{"files":{"../x.md":"$hash"}}""",
+            """{"files":{"kanji//x.md":"$hash"}}""",
+            """{"files":{"manifest.json":"$hash"}}""",
+            """{"files":{"kanji/x.md":"ABC"}}""",
+            """{"files":["kanji/x.md"]}""",
+            """{"files":{"a/x":"$hash"},"images":{"a/x":"$hash"}}""",
+            """[]""",
+        ).forEach { bad ->
+            assertThrows(bad, ContentException::class.java) { ManifestInventory.of(bad.toByteArray()) }
+        }
+    }
+
+    @Test
+    fun completeExactPackageSetVerifies() {
+        val verifier = PackageSnapshotVerifier(inventory)
+        verifier.verify("core", "manifest.json", manifest)
+        verifier.verify("core", "kanji/日.md", text.decodeToString().replace("\r\n", "\n").toByteArray())
+        verifier.verify("media", "images/日.webp", image)
+        verifier.open("tasks", "listening-tasks/a.json").apply {
+            update(task, 0, 8)
+            update(task, 8, task.size - 8)
+        }.finish()
+        verifier.requireComplete()
+    }
+
+    @Test
+    fun extraDuplicateMissingOrMismatchedFilesRejectTheSnapshot() {
+        assertThrows(ContentException::class.java) { PackageSnapshotVerifier(inventory).open("core", "kanji/extra.md") }
+        PackageSnapshotVerifier(inventory).apply {
+            verify("core", "kanji/日.md", text)
+            assertThrows(ContentException::class.java) { open("other", "kanji/日.md") }
+        }
+        PackageSnapshotVerifier(inventory).apply {
+            verify("core", "manifest.json", manifest)
+            verify("core", "kanji/日.md", text)
+            verify("media", "images/日.webp", image)
+            assertThrows(ContentException::class.java) { requireComplete() }
+        }
+        assertThrows(ContentException::class.java) {
+            PackageSnapshotVerifier(inventory).verify("media", "images/日.webp", byteArrayOf(1, 10, 2))
+        }
+        assertThrows(ContentException::class.java) {
+            PackageSnapshotVerifier(inventory).verify("core", "kanji/日.md", "changed".toByteArray())
+        }
+        assertThrows(ContentException::class.java) {
+            PackageSnapshotVerifier(inventory).verify("core", "manifest.json", manifest + '\n'.code.toByte())
+        }
+    }
+
+    @Test
+    fun blobStoreKeepsOnlyVerifiedArchivesAndCollectsUnreferencedOnes() {
+        val dir = Files.createTempDirectory("packages").toFile()
+        try {
+            val store = PackageBlobStore(dir)
+            val a = "package a".toByteArray()
+            val b = "package b".toByteArray()
+            val shaA = ContentParser.rawSha256(a)
+            val shaB = ContentParser.rawSha256(b)
+            store.put(shaA, a.inputStream(), maxBytes = 100)
+            store.put(shaB, b.inputStream(), maxBytes = 100)
+            assertArrayEquals(a, store.get(shaA)!!.readBytes())
+
+            assertThrows(ContentException::class.java) { store.put(shaA, b.inputStream(), maxBytes = 100) }
+            assertArrayEquals(a, store.get(shaA)!!.readBytes())
+            val shaC = ContentParser.rawSha256("c".repeat(10).toByteArray())
+            assertThrows(ContentException::class.java) { store.put(shaC, "c".repeat(10).byteInputStream(), maxBytes = 9) }
+            assertNull(store.get(shaC))
+            assertEquals(setOf(shaA, shaB), dir.list()!!.toSet())
+
+            store.file(shaB).writeBytes("tampered".toByteArray())
+            assertNull(store.get(shaB))
+            assertFalse(store.file(shaB).exists())
+
+            File(dir, "tmp-interrupted").writeBytes(b)
+            store.retainOnly(setOf(shaA))
+            assertEquals(setOf(shaA), dir.list()!!.toSet())
+            assertThrows(IllegalArgumentException::class.java) { store.file("../$shaA") }
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun realPublishableContentMatchesItsManifestInventoryWhenRepoPresent() {
+        val root = File("../../learning-japanese")
+        assumeTrue(File(root, "manifest.json").exists())
+        val files = PublishableContentFixture.load(root)
+        val inventory = ManifestInventory.of(files.getValue("manifest.json"))
+        val verifier = PackageSnapshotVerifier(inventory)
+        inventory.requiredPaths.forEach { path -> verifier.verify("all", path, files.getValue(path)) }
+        verifier.requireComplete()
+        assertTrue(inventory.entries.values.any { it.hashing == Hashing.Raw })
+    }
+}
