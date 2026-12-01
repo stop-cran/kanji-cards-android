@@ -164,6 +164,10 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   (LF-normalised text, raw binary), and byte-identical `manifest.json`. Unlike the ZIP path, one bad file rejects the whole indexed snapshot.
   `PackageBlobStore` reuses archives by raw digest across revisions only as candidates for re-verification against the target inventory;
   it is garbage-collected only after activation. Without a pinned head, indexed packages are never assembled.
+  The indexed snapshot has its own budget (`PackageSnapshotVerifier.Limits`: per-file cap plus an aggregate staged-snapshot cap,
+  provisionally 512 MiB). The monolithic ZIP caps (48 MiB download, 64 MiB `SafeZip.maxTotalBytes`) stay for the ZIP path only.
+  Releases are tagged `content-<C>` (#69); a 404 on that commit's `index.json` falls back to the ZIP of the same commit, while any
+  failure after a published index keeps the last-known-good cache.
 - Import is one Room `@Transaction` (`replaceContent`) that replaces the whole snapshot: readers never see a half-imported snapshot.
   Consequences: a *fatal* failure (exception, no valid kanji, unsafe zip entry or archive limits in `SafeZip`) keeps the previous content;
   a *successful partial* import (some manifest files skipped for hash/parse errors) replaces it, so a skipped file disappears until fixed.

@@ -132,9 +132,25 @@ class ContentDigest(private val hashing: ManifestInventory.Hashing) {
  * Checks that the files extracted from all packages are exactly the manifest inventory: no extra or duplicate paths,
  * every hash matching, and `manifest.json` byte-identical to the pinned anchor. Any failure rejects the whole snapshot.
  */
-class PackageSnapshotVerifier(private val inventory: ManifestInventory) {
+class PackageSnapshotVerifier(
+    private val inventory: ManifestInventory,
+    private val limits: Limits = Limits(),
+) {
+    /**
+     * Budget for one complete indexed snapshot. Deliberately independent of [SafeZip.Limits.maxTotalBytes]: the monolithic
+     * ZIP's 64 MiB compatibility ceiling must not cap an indexed snapshot, which is verified while streaming to disk.
+     */
+    data class Limits(
+        val maxFileBytes: Long = 2L * 1024 * 1024,
+        val maxSnapshotBytes: Long = 512L * 1024 * 1024,
+    )
+
     private val owners = HashMap<String, String>()
     private val verified = HashSet<String>()
+
+    /** Extracted bytes accepted so far across all packages. */
+    var snapshotBytes = 0L
+        private set
 
     /** Starts checking one package entry; reject before its bytes are staged if the path is unexpected or repeated. */
     fun open(packageName: String, path: String): FileCheck {
@@ -160,9 +176,14 @@ class PackageSnapshotVerifier(private val inventory: ManifestInventory) {
         private val digest: ContentDigest,
     ) {
         private var finished = false
+        private var fileBytes = 0L
 
         fun update(buffer: ByteArray, offset: Int = 0, length: Int = buffer.size - offset) {
             check(!finished) { "File check already finished" }
+            fileBytes += length
+            snapshotBytes += length
+            if (fileBytes > limits.maxFileBytes) throw ContentException("Package $packageName: $path exceeds the file size limit")
+            if (snapshotBytes > limits.maxSnapshotBytes) throw ContentException("Indexed snapshot exceeds its disk budget")
             digest.update(buffer, offset, length)
         }
 

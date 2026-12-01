@@ -49,6 +49,50 @@ class PackageSnapshotTest {
     }
 
     @Test
+    fun indexedSnapshotBeyondMonolithicCeilingVerifiesWhileStreamingWithinItsOwnBudget() {
+        val monolithicCeiling = 64L * 1024 * 1024
+        val fileSize = 7 * 256 * 1024 // 1.75 MiB, within the per-file limit
+        val count = 40 // 70 MiB in total
+        val chunk = 64 * 1024
+        fun stream(index: Int, sink: (ByteArray, Int) -> Unit) {
+            val buffer = ByteArray(chunk)
+            var offset = 0
+            while (offset < fileSize) {
+                val length = minOf(chunk, fileSize - offset)
+                for (j in 0 until length) buffer[j] = ((offset + j) * 31 + index * 7).toByte()
+                sink(buffer, length)
+                offset += length
+            }
+        }
+        val audio = (0 until count).associate { i ->
+            val digest = ContentDigest(Hashing.Raw)
+            stream(i) { buffer, length -> digest.update(buffer, 0, length) }
+            "audio/a$i.mp3" to digest.hex()
+        }
+        val big = """{"schemaVersion":1,"contentVersion":"1","audio":{${audio.entries.joinToString(",") { "\"${it.key}\":\"${it.value}\"" }}}}"""
+            .toByteArray()
+        val bigInventory = ManifestInventory.of(big)
+        fun verifyAll(verifier: PackageSnapshotVerifier) {
+            verifier.verify("core", "manifest.json", big)
+            for (i in 0 until count) {
+                val check = verifier.open("audio-${i % 4}", "audio/a$i.mp3")
+                stream(i) { buffer, length -> check.update(buffer, 0, length) }
+                check.finish()
+            }
+            verifier.requireComplete()
+        }
+
+        val verifier = PackageSnapshotVerifier(bigInventory)
+        verifyAll(verifier)
+        assertTrue(verifier.snapshotBytes > monolithicCeiling)
+
+        val tight = PackageSnapshotVerifier(bigInventory, PackageSnapshotVerifier.Limits(maxSnapshotBytes = monolithicCeiling))
+        assertTrue(assertThrows(ContentException::class.java) { verifyAll(tight) }.message.orEmpty().contains("disk budget"))
+        val smallFiles = PackageSnapshotVerifier(bigInventory, PackageSnapshotVerifier.Limits(maxFileBytes = fileSize - 1L))
+        assertTrue(assertThrows(ContentException::class.java) { verifyAll(smallFiles) }.message.orEmpty().contains("file size limit"))
+    }
+
+    @Test
     fun inventoryUsesEachSectionsHashingAndAnchorsExactManifestBytes() {
         assertEquals(Hashing.LfNormalized, inventory.entries.getValue("kanji/日.md").hashing)
         assertEquals(Hashing.Raw, inventory.entries.getValue("images/日.webp").hashing)
