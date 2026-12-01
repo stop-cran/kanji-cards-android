@@ -1,0 +1,26 @@
+{
+ "audio": {
+  "audio/n5-a.ogg": "459160ee67e9b46a240a2bff0fdb491d5be76b670ffa1f28abdbeb745a761cdf"
+ },
+ "baseLanguage": "en",
+ "contentVersion": "127c6f0839abbec5",
+ "files": {
+  "kanji/日.md": "7b4a413b156fc9ab1248aac5fb06b772828836001faa5655d335d43935231b44",
+  "strokes/日.json": "f13e2aa01f3e35a941aed3638e387526b40eb2c79ddc3f66b06d7d74214e5b19",
+  "words/日本.md": "3ad37ac7e78588ae076c58f50e6827a4b3915c23528dace840414e5a5774cdb4"
+ },
+ "images": {
+  "images/日本.webp": "0a53589ef262d7007ba810104bcfc5b07a8bd978d46a11ad463070361f786248"
+ },
+ "listening": {
+  "listening/n5-a.json": "7d129b72fbb276cfd94b128a5ce8a5d9daa190591536645abb17acdc225117bf"
+ },
+ "listeningTaskAudio": {
+  "task-audio/t.ogg": "524e56412c75288a7b8d91fda3cfe90d8aa518c4e79c31244141182b897030c4"
+ },
+ "scenes": {
+  "scenes/日本.json": "b4df38ecaf9fe4ae9c8797a331d084e5e311b104440ef999a479b3f81c120a56"
+ },
+ "schemaVersion": 1,
+ "targetLanguage": "ja"
+}

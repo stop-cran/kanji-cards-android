@@ -1,0 +1,1 @@
+'../kanji/x.md': expected manifest.json or folder/name

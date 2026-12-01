@@ -1,0 +1,1 @@
+packages do not cover manifest.json exactly: missing ['audio/n5-a.ogg', 'task-audio/t.ogg'], extra []

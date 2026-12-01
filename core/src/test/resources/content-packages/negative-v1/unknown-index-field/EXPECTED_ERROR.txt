@@ -1,0 +1,1 @@
+index: expected exactly the fields format, generator, indexVersion, packages, source

@@ -186,7 +186,7 @@ object ReadingContent {
         imageValidator: (ByteArray) -> String?,
     ): ReadingCatalog {
         val records = mutableListOf<ReadingRecord>()
-        val images = mutableMapOf<String, ByteArray>()
+        val images = io.github.stopcran.kanji.core.content.MediaView.Builder(files)
         val problems = mutableListOf<String>()
         for ((path, expected) in entries.toSortedMap()) {
             try {
@@ -194,7 +194,7 @@ object ReadingContent {
                 val bytes = requireNotNull(files[path]) { "listed in manifest but missing" }
                 require(ContentParser.sha256(bytes) == expected) { "hash mismatch" }
                 val record = parse(path, bytes.toString(Charsets.UTF_8))
-                val capturedImages = mutableMapOf<String, ByteArray>()
+                val capturedImages = io.github.stopcran.kanji.core.content.MediaView.Builder(files)
                 record.content.questions.mapNotNull { it.image }.forEach { picture ->
                     require(imageEntries[picture.path] == picture.sha256) { "picture is not bound to the manifest" }
                     val image = requireNotNull(files[picture.path]) { "missing picture ${picture.path}" }
@@ -202,15 +202,15 @@ object ReadingContent {
                         "picture hash or size is invalid: ${picture.path}"
                     }
                     require(imageValidator(image) == null) { "invalid picture ${picture.path}" }
-                    capturedImages[picture.path] = image
+                    capturedImages.put(picture.path, picture.path, picture.sha256)
                 }
                 records += record
-                images += capturedImages
+                images.putAll(capturedImages)
             } catch (error: IllegalArgumentException) {
                 problems += "$path: ${error.message}"
             }
         }
-        return ReadingCatalog(records, images, problems)
+        return ReadingCatalog(records, images.build(), problems)
     }
 
     fun slice(text: String, start: Int, end: Int): String {

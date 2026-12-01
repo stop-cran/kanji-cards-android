@@ -1,0 +1,1 @@
+kanji/日.md: listed more than once (also kanji/日.md)

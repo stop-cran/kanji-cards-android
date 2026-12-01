@@ -108,7 +108,7 @@ object ContentParser {
         val listeningCatalog = io.github.stopcran.kanji.core.listening.ListeningContent.read(manifest, files)
         val verified = verifiedImages(manifest, files, problems, imageValidator)
         val listeningImages = listeningCatalog.records.mapNotNullTo(hashSetOf()) { it.passage.image?.path }
-        val images = SceneCatalog.resolve(manifest, files, words, verified, problems) + verified.filterKeys { it in listeningImages }
+        val images = verified.only(SceneCatalog.resolve(manifest, files, words, verified, problems) + listeningImages)
         val listening = io.github.stopcran.kanji.core.listening.ListeningContent.resolveReferences(
             listeningCatalog, words.mapTo(hashSetOf()) { it.word }, images, manifest,
         )
@@ -417,14 +417,14 @@ object ContentParser {
         files: Map<String, ByteArray>,
         problems: MutableList<String>,
         imageValidator: (ByteArray) -> String?,
-    ): Map<String, ByteArray> {
-        val good = HashMap<String, ByteArray>()
+    ): MediaView {
+        val good = MediaView.Builder(files)
         for ((path, expectedHash) in manifest.images.toSortedMap()) {
             val bytes = files[path]
             val reason = imageProblem(path, bytes, expectedHash) ?: bytes?.let(imageValidator)
-            if (reason == null) good[path] = bytes!! else problems += "$path: $reason"
+            if (reason == null) good.put(path, path, expectedHash) else problems += "$path: $reason"
         }
-        return good
+        return good.build()
     }
 
     private fun imageProblem(path: String, bytes: ByteArray?, expectedHash: String): String? = when {

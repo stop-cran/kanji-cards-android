@@ -166,6 +166,12 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   it is garbage-collected only after activation. Without a pinned head, indexed packages are never assembled.
   The indexed snapshot has its own budget (`PackageSnapshotVerifier.Limits`: per-file cap plus an aggregate staged-snapshot cap,
   provisionally 512 MiB). The monolithic ZIP caps (48 MiB download, 64 MiB `SafeZip.maxTotalBytes`) stay for the ZIP path only.
+  `IndexedSnapshotStore` streams each flat package ZIP entry by entry into one hash-named staging directory (no whole-content byte map;
+  `Snapshot.files` is a read-through map for `ContentParser`). Per archive: 48 MiB download, 20,000 entries, 100 MiB inflated; directory
+  entries are rejected. Staging removes older staging leftovers, so disk holds at most one staging snapshot plus the snapshots the
+  authority still references (`retainOnly`). Activation renames staging to `snapshot-<id>` and runs the caller's authority commit; if it
+  throws, the promoted directory is deleted and the previous snapshot is untouched. `IndexedSnapshotImportTest` activates a 73.5 MiB
+  snapshot in a child JVM with a 32 MiB heap.
   Releases are tagged `content-<C>` (#69); a 404 on that commit's `index.json` falls back to the ZIP of the same commit, while any
   failure after a published index keeps the last-known-good cache.
 - Import is one Room `@Transaction` (`replaceContent`) that replaces the whole snapshot: readers never see a half-imported snapshot.

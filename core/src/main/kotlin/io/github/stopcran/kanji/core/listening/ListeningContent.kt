@@ -192,18 +192,19 @@ object ListeningContent {
 
     fun read(manifest: Manifest, files: Map<String, ByteArray>): ListeningCatalog {
         val problems = mutableListOf<String>()
-        val audio = mutableMapOf<String, ByteArray>()
+        val verified = io.github.stopcran.kanji.core.content.MediaView.Builder(files)
         for ((path, hash) in manifest.audio.toSortedMap()) {
             try {
                 require(audioPath.matches(path) && hashPattern.matches(hash)) { "Invalid audio manifest entry" }
                 val bytes = requireNotNull(files[path]) { "Audio is missing" }
                 require(ContentParser.rawSha256(bytes) == hash) { "Audio hash mismatch" }
                 OpusAudio.durationMs(bytes)
-                audio[hash] = bytes
+                verified.put(hash, path, hash)
             } catch (e: IllegalArgumentException) {
                 problems += "$path: ${e.message}"
             }
         }
+        val audio = verified.build()
         val records = mutableListOf<ListeningRecord>()
         for ((path, hash) in manifest.listening.toSortedMap()) {
             try {

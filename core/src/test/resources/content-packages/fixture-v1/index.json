@@ -1,0 +1,96 @@
+{
+ "format": "learning-japanese-content-packages",
+ "generator": {
+  "name": "tools/content_packages.py",
+  "version": 1,
+  "zlib": "1.3.1"
+ },
+ "indexVersion": 1,
+ "packages": [
+  {
+   "archive": "core-01-41bd41f31a1ba675.zip",
+   "compressedBytes": 1367,
+   "entryCount": 6,
+   "files": [
+    {
+     "bytes": 25,
+     "path": "kanji/日.md",
+     "sha256": "7b4a413b156fc9ab1248aac5fb06b772828836001faa5655d335d43935231b44"
+    },
+    {
+     "bytes": 28,
+     "path": "listening/n5-a.json",
+     "sha256": "7d129b72fbb276cfd94b128a5ce8a5d9daa190591536645abb17acdc225117bf"
+    },
+    {
+     "bytes": 940,
+     "path": "manifest.json",
+     "sha256": "b81954d41c6362a2c6f710ac910425b275bf2fbe8da6fed3c8331efb47ce7a6f"
+    },
+    {
+     "bytes": 46,
+     "path": "scenes/日本.json",
+     "sha256": "b4df38ecaf9fe4ae9c8797a331d084e5e311b104440ef999a479b3f81c120a56"
+    },
+    {
+     "bytes": 16,
+     "path": "strokes/日.json",
+     "sha256": "f13e2aa01f3e35a941aed3638e387526b40eb2c79ddc3f66b06d7d74214e5b19"
+    },
+    {
+     "bytes": 58,
+     "path": "words/日本.md",
+     "sha256": "5cff096960077e15f0b258b26369cb7fa79e96c064942e2264e1c0919fa9ac4f"
+    }
+   ],
+   "id": "core-01",
+   "inflatedBytes": 1113,
+   "kind": "core",
+   "sha256": "41bd41f31a1ba675ceeeb2f1fb3fe62a3f49e9600c4296b341b9042b2a2ec4f4"
+  },
+  {
+   "archive": "images-01-92c4ae3393e43df0.zip",
+   "compressedBytes": 918,
+   "entryCount": 1,
+   "files": [
+    {
+     "bytes": 784,
+     "path": "images/日本.webp",
+     "sha256": "0a53589ef262d7007ba810104bcfc5b07a8bd978d46a11ad463070361f786248"
+    }
+   ],
+   "id": "images-01",
+   "inflatedBytes": 784,
+   "kind": "images",
+   "sha256": "92c4ae3393e43df08c0bcb3402273c544bb335f5b30b856487502f8532b36e6b"
+  },
+  {
+   "archive": "audio-01-c21faf13914008f5.zip",
+   "compressedBytes": 2802,
+   "entryCount": 2,
+   "files": [
+    {
+     "bytes": 1284,
+     "path": "audio/n5-a.ogg",
+     "sha256": "459160ee67e9b46a240a2bff0fdb491d5be76b670ffa1f28abdbeb745a761cdf"
+    },
+    {
+     "bytes": 1284,
+     "path": "task-audio/t.ogg",
+     "sha256": "524e56412c75288a7b8d91fda3cfe90d8aa518c4e79c31244141182b897030c4"
+    }
+   ],
+   "id": "audio-01",
+   "inflatedBytes": 2568,
+   "kind": "audio",
+   "sha256": "c21faf13914008f514e5c46aa7fa850ce9d75df8080298f8b413fc7d2146294e"
+  }
+ ],
+ "source": {
+  "commit": "dcfe18b1a18b6b9b4d18bbe444fc5e9c5500ae26",
+  "contentVersion": "127c6f0839abbec5",
+  "manifestBytes": 940,
+  "manifestSha256": "b81954d41c6362a2c6f710ac910425b275bf2fbe8da6fed3c8331efb47ce7a6f",
+  "repository": "owner/content"
+ }
+}

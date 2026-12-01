@@ -79,7 +79,7 @@ object SceneCatalog {
         words: MutableList<WordArticle>,
         images: Map<String, ByteArray>,
         problems: MutableList<String>,
-    ): Map<String, ByteArray> {
+    ): Set<String> {
         val catalogs = readCatalogs(manifest, files, words.associateBy { it.word }, problems)
         val owners = mutableMapOf<String, String>()
         for (i in words.indices) {
@@ -104,6 +104,6 @@ object SceneCatalog {
             val description = if (primary == word.image) word.imageScene else scenes.firstOrNull()?.description
             words[i] = word.copy(image = primary, imageScene = if (primary != null) description else null, scenes = scenes)
         }
-        return images.filterKeys { it in owners }
+        return owners.keys
     }
 }

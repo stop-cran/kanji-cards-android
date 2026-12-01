@@ -1,0 +1,2 @@
+# Package fixture bytes are hashed exactly; never convert line endings.
+** -text

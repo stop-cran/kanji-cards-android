@@ -1,90 +1,78 @@
 package io.github.stopcran.kanji.core.content
 
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.JsonPrimitive
 import java.security.MessageDigest
 
 /**
- * Every file declared by a commit-pinned `manifest.json`, with the hashing rule its section uses.
+ * Every file declared by a commit-pinned `manifest.json`, with the package kind and hashing rule of its section.
  *
  * The manifest fetched at the pinned commit is the trust anchor for indexed package snapshots (#68/#149): package
- * archives are untrusted transport, and each extracted file must match this inventory exactly.
+ * archives are untrusted transport, and each extracted file must match this inventory exactly. Rules follow the
+ * content repository's reference consumer (`tools/content_packages.py` `parse_manifest`/`manifest_entries`).
  */
 class ManifestInventory private constructor(
     val manifestBytes: ByteArray,
     /** Raw SHA-256 of the exact manifest bytes, which a package index must declare for its commit. */
     val manifestSha256: String,
+    val contentVersion: String,
     val entries: Map<String, Expected>,
 ) {
     enum class Hashing { LfNormalized, Raw }
 
-    data class Expected(val sha256: String, val hashing: Hashing)
+    /** [kind] is null for sections this client does not know; their files may ship in any package but must match raw. */
+    data class Expected(val sha256: String, val hashing: Hashing, val kind: PackageIndex.Kind?)
 
     /** Declared content paths plus `manifest.json` itself: the exact union all packages must provide. */
     val requiredPaths: Set<String> get() = entries.keys + MANIFEST
 
+    private class Section(val kind: PackageIndex.Kind, val hashing: Hashing, val folders: Set<String>)
+
     companion object {
         const val MANIFEST = "manifest.json"
 
-        private val json = Json { ignoreUnknownKeys = true }
         private val hashPattern = Regex("[0-9a-f]{64}")
 
-        private val sections = listOf(
-            "files" to Hashing.LfNormalized,
-            "images" to Hashing.Raw,
-            "scenes" to Hashing.LfNormalized,
-            "listening" to Hashing.LfNormalized,
-            "audio" to Hashing.Raw,
-            "curriculum" to Hashing.LfNormalized,
-            "listeningTasks" to Hashing.LfNormalized,
-            "listeningTaskAudio" to Hashing.Raw,
-            "listeningTaskImages" to Hashing.Raw,
-            "reading" to Hashing.LfNormalized,
-            "readingImages" to Hashing.Raw,
+        private val sections = mapOf(
+            "files" to Section(PackageIndex.Kind.Core, Hashing.LfNormalized, setOf("kanji", "words", "articles", "strokes", "counters", "grammar")),
+            "scenes" to Section(PackageIndex.Kind.Core, Hashing.LfNormalized, setOf("scenes")),
+            "listening" to Section(PackageIndex.Kind.Core, Hashing.LfNormalized, setOf("listening")),
+            "curriculum" to Section(PackageIndex.Kind.Core, Hashing.LfNormalized, setOf("curriculum")),
+            "listeningTasks" to Section(PackageIndex.Kind.Core, Hashing.LfNormalized, setOf("listening-tasks")),
+            "reading" to Section(PackageIndex.Kind.Core, Hashing.LfNormalized, setOf("reading")),
+            "images" to Section(PackageIndex.Kind.Images, Hashing.Raw, setOf("images")),
+            "listeningTaskImages" to Section(PackageIndex.Kind.Images, Hashing.Raw, setOf("task-images")),
+            "readingImages" to Section(PackageIndex.Kind.Images, Hashing.Raw, setOf("reading-images")),
+            "audio" to Section(PackageIndex.Kind.Audio, Hashing.Raw, setOf("audio")),
+            "listeningTaskAudio" to Section(PackageIndex.Kind.Audio, Hashing.Raw, setOf("task-audio")),
         )
 
-        /** Strict: any malformed section, unsafe path, invalid hash or conflicting declaration rejects the manifest. */
+        /** Strict: invalid JSON, an unsafe or colliding path, a misplaced file or an invalid hash rejects the manifest. */
         fun of(manifestBytes: ByteArray): ManifestInventory {
-            val root = parseRoot(manifestBytes)
+            reject(manifestBytes.size > PackageIndex.MAX_MANIFEST_BYTES) { "manifest.json exceeds the size limit" }
+            val root = StrictJson.parse(manifestBytes, MANIFEST) as? StrictJson.Obj
+            val contentVersion = (root?.fields?.get("contentVersion") as? StrictJson.Str)?.value
+                ?: throw ContentException("manifest.json: missing contentVersion")
             val entries = LinkedHashMap<String, Expected>()
-            for ((section, hashing) in sections) {
-                val value = root[section] ?: continue
-                val map = value as? JsonObject ?: throw ContentException("manifest.$section must be an object")
-                map.forEach { (path, hash) -> declare(entries, section, path, hash, hashing) }
+            val seen = HashMap<String, String>()
+            for ((name, value) in checkNotNull(root).fields) {
+                if (value !is StrictJson.Obj) continue
+                val section = sections[name]
+                value.fields.forEach { (path, hash) ->
+                    PackageIndex.checkPath(path)
+                    val sha = (hash as? StrictJson.Str)?.value
+                    reject(path == MANIFEST || sha == null || !hashPattern.matches(sha)) { "manifest $name: invalid entry '$path'" }
+                    reject(section != null && path.substringBefore('/') !in section.folders) {
+                        "manifest $name: $path is outside ${section?.folders?.sorted()?.joinToString()}"
+                    }
+                    seen.put(PackageIndex.collisionKey(path), path)?.let { throw ContentException("manifest lists $path and $it, which collide") }
+                    entries[path] = Expected(checkNotNull(sha), section?.hashing ?: Hashing.Raw, section?.kind)
+                }
             }
-            return ManifestInventory(manifestBytes.copyOf(), ContentParser.rawSha256(manifestBytes), entries)
-        }
-
-        private fun parseRoot(bytes: ByteArray): JsonObject {
-            val root = try {
-                json.parseToJsonElement(bytes.decodeToString(throwOnInvalidSequence = true))
-            } catch (e: IllegalArgumentException) {
-                throw ContentException("manifest.json is invalid: ${e.message}", e)
-            } catch (e: java.nio.charset.CharacterCodingException) {
-                throw ContentException("manifest.json is not valid UTF-8", e)
-            }
-            reject(root !is JsonObject) { "manifest.json must be an object" }
-            return root as JsonObject
-        }
-
-        private fun declare(entries: MutableMap<String, Expected>, section: String, path: String, hash: JsonElement, hashing: Hashing) {
-            val sha = (hash as? JsonPrimitive)?.takeIf { it.isString && hashPattern.matches(it.content) }?.content
-                ?: throw ContentException("manifest.$section: invalid SHA-256 for $path")
-            reject(!isSafePath(path) || path == MANIFEST) { "manifest.$section: unsafe path $path" }
-            val expected = Expected(sha, hashing)
-            val previous = entries.putIfAbsent(path, expected)
-            reject(previous != null && previous != expected) { "manifest declares $path with conflicting hashes" }
+            return ManifestInventory(manifestBytes.copyOf(), ContentParser.rawSha256(manifestBytes), contentVersion, entries)
         }
 
         private inline fun reject(condition: Boolean, message: () -> String) {
             if (condition) throw ContentException(message())
         }
-
-        internal fun isSafePath(path: String): Boolean =
-            path.isNotEmpty() && !path.startsWith("/") && !path.contains('\\') && !path.contains('\u0000') &&
-                path.split('/').none { it.isEmpty() || it == "." || it == ".." }
     }
 }
 
@@ -141,7 +129,8 @@ class PackageSnapshotVerifier(
      * ZIP's 64 MiB compatibility ceiling must not cap an indexed snapshot, which is verified while streaming to disk.
      */
     data class Limits(
-        val maxFileBytes: Long = 2L * 1024 * 1024,
+        /** Bounds `manifest.json` (16 MiB in format v1); other files are bounded by their package kind. */
+        val maxFileBytes: Long = 16L * 1024 * 1024,
         val maxSnapshotBytes: Long = 512L * 1024 * 1024,
     )
 
@@ -190,8 +179,14 @@ class PackageSnapshotVerifier(
         fun finish() {
             check(!finished) { "File check already finished" }
             finished = true
+            val manifest = path == ManifestInventory.MANIFEST
             val expected = inventory.entries[path]?.sha256 ?: inventory.manifestSha256
-            if (digest.hex() != expected) throw ContentException("Package $packageName: hash mismatch for $path")
+            if (digest.hex() != expected) {
+                throw ContentException(
+                    if (manifest) "packaged manifest.json differs from the commit's manifest.json"
+                    else "$path: content does not match manifest.json",
+                )
+            }
             verified += path
         }
     }

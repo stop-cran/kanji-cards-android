@@ -104,13 +104,16 @@ class PackageSnapshotTest {
     @Test
     fun inventoryRejectsUnsafeOrAmbiguousDeclarations() {
         val hash = "0".repeat(64)
+        val version = "\"contentVersion\":\"1\""
         listOf(
-            """{"files":{"../x.md":"$hash"}}""",
-            """{"files":{"kanji//x.md":"$hash"}}""",
-            """{"files":{"manifest.json":"$hash"}}""",
-            """{"files":{"kanji/x.md":"ABC"}}""",
-            """{"files":["kanji/x.md"]}""",
-            """{"files":{"a/x":"$hash"},"images":{"a/x":"$hash"}}""",
+            """{$version,"files":{"../x.md":"$hash"}}""",
+            """{$version,"files":{"kanji//x.md":"$hash"}}""",
+            """{$version,"files":{"manifest.json":"$hash"}}""",
+            """{$version,"files":{"kanji/x.md":"ABC"}}""",
+            """{$version,"files":{"images/x.webp":"$hash"}}""",
+            """{$version,"files":{"kanji/X.md":"$hash"},"other":{"kanji/x.md":"$hash"}}""",
+            """{$version,"files":{"kanji/x.md":"$hash","kanji/x.md":"$hash"}}""",
+            """{"files":{"kanji/x.md":"$hash"}}""",
             """[]""",
         ).forEach { bad ->
             assertThrows(bad, ContentException::class.java) { ManifestInventory.of(bad.toByteArray()) }

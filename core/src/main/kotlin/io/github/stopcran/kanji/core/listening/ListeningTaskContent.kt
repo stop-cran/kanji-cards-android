@@ -193,7 +193,7 @@ object ListeningTaskContent {
         }
         val records = mutableListOf<ListeningTaskRecord>()
         val unsupported = mutableListOf<UnsupportedListeningTask>()
-        val assets = mutableMapOf<String, ByteArray>()
+        val assets = io.github.stopcran.kanji.core.content.MediaView.Builder(files)
         val problems = mutableListOf<String>()
         maps.tasks.toSortedMap().forEach { (path, hash) ->
             try {
@@ -221,19 +221,19 @@ object ListeningTaskContent {
                 problems += "$path: Task document is not valid UTF-8 (${e.message})"
             }
         }
-        return ListeningTaskCatalog(records, unsupported, assets, problems)
+        return ListeningTaskCatalog(records, unsupported, assets.build(), problems)
     }
 
     private fun validateAssets(
         record: ListeningTaskRecord, manifest: TaskManifest, files: Map<String, ByteArray>,
-        assets: MutableMap<String, ByteArray>, imageValidator: (ByteArray) -> String?,
+        assets: io.github.stopcran.kanji.core.content.MediaView.Builder, imageValidator: (ByteArray) -> String?,
     ) {
         record.task.media?.audio?.values?.forEach { audio ->
             require(manifest.audio[audio.path] == audio.sha256) { "Task audio is not bound to the manifest" }
             val bytes = requireNotNull(files[audio.path]) { "Task audio is missing" }
             require(ContentParser.rawSha256(bytes) == audio.sha256 &&
                 kotlin.math.abs(OpusAudio.durationMs(bytes, 250, 90_000) - audio.durationMs) <= 100) { "Task audio failed integrity/duration checks" }
-            assets[audio.sha256] = bytes
+            assets.put(audio.sha256, audio.path, audio.sha256)
         }
         record.task.media?.image?.let { image ->
             require(manifest.images[image.path] == image.sha256) { "Task image is not bound to the manifest" }
@@ -241,7 +241,7 @@ object ListeningTaskContent {
             require(bytes.size <= ContentParser.MAX_IMAGE_BYTES && ContentParser.hasWebpEnvelope(bytes) &&
                 ContentParser.rawSha256(bytes) == image.sha256) { "Task picture failed integrity checks" }
             require(imageValidator(bytes) == null) { "Task picture could not be decoded within its limits" }
-            assets[image.sha256] = bytes
+            assets.put(image.sha256, image.path, image.sha256)
         }
     }
 
