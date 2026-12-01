@@ -523,13 +523,13 @@ budgets or retarget/hide an existing capture. Unknown-level unsupported placehol
 unavailable notices under All formats. All four guided hosts label their captured task level.
 
 The bounded archive download/retained caps are 48/64 MiB, with 100 MiB inflation and unchanged
-per-file limits. Future N1 capacity raises only the entry cap to 20,000; the content publishing
-guard is 18,000. The [content sizing rationale](https://github.com/stop-cran/learning-japanese#app-archive-packaging)
-projects 13,847 entries before supporting content/media, not guaranteed byte capacity.
+per-file limits; the archive entry cap is 20,000. They now bound only the legacy commit-ZIP path.
 Growth beyond those caps uses indexed package sets (#149), whose limits are independent of the archive's.
-Older 8,000-entry or 30-MiB clients cannot fetch an oversized future archive; they retain offline
-content and report failure. Deliver the upgraded APK before such publication; publishing source
-does not upgrade installed clients. N4 fixture/native checks do not approve Japanese recordings.
+Owner decision (2026-12-01): only the owner's devices run the app, so the content repository's legacy
+archive guards (18,000 entries, 62 MiB retained) warn instead of failing CI, and package limits are its
+hard gate. When content outgrows the archive, APKs older than `7b547e9` and the ZIP fallback (a commit
+without a package release) cannot fetch it; they retain offline content and report failure.
+Publishing source does not upgrade installed clients. N4 fixture/native checks do not approve Japanese recordings.
 
 The adopted [Japanese task/assessment contract](LISTENING-TASKS.md) settles the design gate for #66
 under delegated autonomous decision-making. B supplies the shared data/media infrastructure described below;
