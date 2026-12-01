@@ -203,7 +203,7 @@ class IndexedSnapshotStore(private val root: File, private val limits: Limits = 
         check: PackageSnapshotVerifier.FileCheck,
         target: Target,
     ): Long {
-        val limit = minOf(item.bytes, p.kind.maxFileBytes) + 1
+        val limit = minOf(item.bytes, p.kind.maxFileBytes(item.path)) + 1
         val raw = MessageDigest.getInstance("SHA-256")
         val file = File(target.directory, "%06d.bin".format(target.stored.size + 1))
         var size = 0L

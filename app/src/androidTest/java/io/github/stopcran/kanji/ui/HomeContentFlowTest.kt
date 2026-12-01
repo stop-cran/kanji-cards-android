@@ -303,6 +303,7 @@ class HomeContentFlowTest {
         fun allow() { gate.release.countDown(); gate = Gate(200, false) }
 
         override fun open(url: String, headers: Map<String, String>, connectTimeoutMs: Int, readTimeoutMs: Int): ContentResponse {
+            unpublishedPackageSet(url)?.let { return it }
             val head = url.startsWith("https://api.github.com")
             val selected = gate
             if (!head) { selected.entered.countDown(); check(selected.release.await(10, TimeUnit.SECONDS)) }

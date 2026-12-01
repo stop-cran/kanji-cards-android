@@ -162,29 +162,39 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   Each attempt owns a fresh `attempt-<uuid>` directory of index-named `NNNNNN.bin` files (archive paths never become file names);
   its retained bytes are bounded by the 64 MiB wanted-data budget plus per-file caps. `StagedArchive.files` is a read-through
   path map, so `ContentParser` is unchanged; a staged file that disappears or changes size fails the whole import through
-  `verifyReads()` rather than becoming a per-file content problem. Staging is deleted before `downloadAndParse` returns
-  (success, cancellation, disk error, malformed archive), so it never spans candidate validate/accept and never holds
-  the active snapshot, which remains Room. Abandoned attempts from process death are swept before the next attempt under
+  `verifyReads()` rather than becoming a per-file content problem. Staging (either kind, see #149) stays open while the Room
+  replacement transaction reads media lazily, and is closed after that transaction commits or fails; a candidate's staging
+  spans validate→accept and is closed on accept, cancel, rejection or supersession. Room, not staging, is the active
+  snapshot. Abandoned attempts from process death are swept before the next attempt under
   the `ContentSync` lock; the sweep removes only exact attempt directories holding only `NNNNNN.bin` regular files, does not
-  follow links, and leaves anything unknown. Cancellation is checked after every chunk. `ParsedContent` still holds accepted
-  media/text until `replaceContent`; streaming blobs into Room and package-index transport are #149.
-- Indexed packages (#149, in progress; format from content #68): the `manifest.json` fetched at the pinned commit is the trust anchor.
-  The release package index and archives are untrusted, mutable transport: the index must bind that commit and the raw SHA-256 of the
-  exact manifest bytes. Archive digests and sizes are transport checks only. `ManifestInventory`/`PackageSnapshotVerifier` require the files
-  in all packages together to equal the manifest paths plus `manifest.json`: no extra or duplicate paths, each section's hashing rule
-  (LF-normalised text, raw binary), and byte-identical `manifest.json`. Unlike the ZIP path, one bad file rejects the whole indexed snapshot.
-  `PackageBlobStore` reuses archives by raw digest across revisions only as candidates for re-verification against the target inventory;
-  it is garbage-collected only after activation. Without a pinned head, indexed packages are never assembled.
-  The indexed snapshot has its own budget (`PackageSnapshotVerifier.Limits`: per-file cap plus an aggregate staged-snapshot cap,
-  provisionally 512 MiB). The monolithic ZIP caps (48 MiB download, 64 MiB `SafeZip.maxTotalBytes`) stay for the ZIP path only.
-  `IndexedSnapshotStore` streams each flat package ZIP entry by entry into one hash-named staging directory (no whole-content byte map;
-  `Snapshot.files` is a read-through map for `ContentParser`). Per archive: 48 MiB download, 20,000 entries, 100 MiB inflated; directory
-  entries are rejected. Staging removes older staging leftovers, so disk holds at most one staging snapshot plus the snapshots the
-  authority still references (`retainOnly`). Activation renames staging to `snapshot-<id>` and runs the caller's authority commit; if it
-  throws, the promoted directory is deleted and the previous snapshot is untouched. `IndexedSnapshotImportTest` activates a 73.5 MiB
-  snapshot in a child JVM with a 32 MiB heap.
-  Releases are tagged `content-<C>` (#69); a 404 on that commit's `index.json` falls back to the ZIP of the same commit, while any
-  failure after a published index keeps the last-known-good cache.
+  follow links, and leaves anything unknown. Cancellation is checked after every chunk. `replaceContent` inserts media
+  from the read-through map in bounded batches, so neither path builds a whole-content byte map.
+- **Indexed packages (#149; format v1 from content #68 `docs/content-packages.md`, publishing #69).** `ContentFetcher` handles both
+  transports. With a resolved head commit C it reads release asset `content-<C>/index.json` (≤ 24 MiB). A 404 or an `indexVersion`
+  this client does not support selects the legacy ZIP of the same commit; any other failure after an index exists fails the sync
+  and keeps the last-known-good cache (no ZIP fallback, so an attacker cannot downgrade a published set by breaking it). If the head
+  lookup fails, only the throttled branch ZIP is used: indexed packages are never assembled without a pinned commit.
+  Trust anchor: `manifest.json` read from `raw.githubusercontent.com/<repo>/<C>/manifest.json` (≤ 16 MiB). The index and archives
+  are untrusted, mutable transport: the index must bind the repository, C, the manifest's exact byte length and raw SHA-256 and its
+  `contentVersion`; the union of package inventories must equal the manifest paths plus `manifest.json` (strict JSON, kinds per section,
+  path rules, no duplicates or casefold collisions); each archive's size and exact-byte SHA-256 must match the index, its entries must
+  equal its list (stored/deflate only, no directories, declared = actual sizes, reads capped at size+1); every file must match both the
+  exact-byte index hash and the manifest rule (LF-normalised text, raw binary), and the packaged `manifest.json` must be byte-identical.
+  Unlike the ZIP path, one bad file rejects the whole snapshot. Limits (enforced on actual bytes): per package 8,000 entries,
+  40 MiB inflated/compressed; per set 64 packages, 100,000 entries, 512 MiB inflated and 512 MiB compressed; per file core 2 MiB,
+  `manifest.json` 16 MiB, images 150 KiB, audio 512 KiB. The monolithic ZIP caps (48 MiB download, 64 MiB `SafeZip.maxTotalBytes`,
+  20,000 entries) apply to the ZIP path only and never cap an indexed snapshot.
+  Downloads follow redirects generically (the CDN host is not pinned), require HTTPS on every hop including the final URL, send no
+  auth headers and ignore Content-Type. `PackageBlobStore` (`content-staging/packages/<sha256>`) keeps at most the target set's archives:
+  before downloading it drops blobs outside the target index, re-hashes every reused blob (deleting a corrupt one) and writes
+  downloads through `tmp-*` files capped at the index size; reuse across revisions is therefore only a cache candidate re-verified
+  against C's bound index and manifest. A disk preflight (missing archive bytes + 2× inflated bytes + 32 MiB) fails retryably before
+  any package download. `IndexedSnapshotStore` streams every package entry by entry into one `indexed-<uuid>` directory and returns an
+  offline-complete `Snapshot` only after all packages verified; its read-through `files` map feeds `ContentParser`, and closing deletes it.
+  Bounded disk use: ≤ 512 MiB blobs + ≤ 512 MiB one staged snapshot + Room. Failure policy: `ContentException` (mismatch, missing
+  asset or manifest) is non-retryable; `IOException` (network, disk, preflight) is retryable; cancellation deletes partial blobs and
+  staging. `IndexedSnapshotImportTest` activates a 70.8 MiB indexed snapshot in a child JVM with a 32 MiB heap, and runs the #68/#69
+  real-size sets when `KANJI_CARDS_PACKAGE_SET` is supplied; `IndexedPackageSyncTest` covers the app sync paths.
 - Import is one Room `@Transaction` (`replaceContent`) that replaces the whole snapshot: readers never see a half-imported snapshot.
   Consequences: a *fatal* failure (exception, no valid kanji, unsafe zip entry or archive limits in `SafeZip`) keeps the previous content;
   a *successful partial* import (some manifest files skipped for hash/parse errors) replaces it, so a skipped file disappears until fixed.
@@ -516,6 +526,7 @@ The bounded archive download/retained caps are 48/64 MiB, with 100 MiB inflation
 per-file limits. Future N1 capacity raises only the entry cap to 20,000; the content publishing
 guard is 18,000. The [content sizing rationale](https://github.com/stop-cran/learning-japanese#app-archive-packaging)
 projects 13,847 entries before supporting content/media, not guaranteed byte capacity.
+Growth beyond those caps uses indexed package sets (#149), whose limits are independent of the archive's.
 Older 8,000-entry or 30-MiB clients cannot fetch an oversized future archive; they retain offline
 content and report failure. Deliver the upgraded APK before such publication; publishing source
 does not upgrade installed clients. N4 fixture/native checks do not approve Japanese recordings.

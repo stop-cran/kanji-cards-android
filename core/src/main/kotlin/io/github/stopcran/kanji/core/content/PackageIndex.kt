@@ -4,6 +4,12 @@ import java.text.Normalizer
 import java.util.Locale
 
 /**
+ * A well-formed package index of another format version. Clients fall back to the legacy archive for it (#69), unlike
+ * every other index failure, which keeps the last accepted content.
+ */
+class UnsupportedIndexVersionException(message: String) : ContentException(message)
+
+/**
  * Untrusted `index.json` of a content package set (format v1, content repository #68 `docs/content-packages.md`).
  *
  * [parse] validates structure and the v1 hard limits only. Nothing here is trusted until [bind] has checked it against
@@ -21,6 +27,10 @@ class PackageIndex private constructor(
         Core("core", 2 * MIB),
         Images("images", 150 * KIB),
         Audio("audio", 512 * KIB),
+        ;
+
+        /** `manifest.json` is its own class (limited like the trusted manifest), not an ordinary core file. */
+        fun maxFileBytes(path: String): Long = if (path == ManifestInventory.MANIFEST) MAX_MANIFEST_BYTES else maxFileBytes
     }
 
     data class FileEntry(val path: String, val sha256: String, val bytes: Long)
@@ -74,7 +84,7 @@ class PackageIndex private constructor(
         const val FILE_NAME = "index.json"
         private const val KIB = 1024L
         private const val MIB = 1024L * KIB
-        const val MAX_INDEX_BYTES = 8 * MIB
+        const val MAX_INDEX_BYTES = 24 * MIB
         const val MAX_MANIFEST_BYTES = 16 * MIB
         const val MAX_PACKAGES = 64
         const val PACKAGE_MAX_ENTRIES = 8_000
@@ -98,12 +108,15 @@ class PackageIndex private constructor(
         private val fileKeys = setOf("path", "sha256", "bytes")
 
         /** Structural validation of untrusted bytes; throws [ContentException] on any violation of the v1 contract. */
+        @Suppress("ThrowsCount")
         fun parse(bytes: ByteArray): PackageIndex {
             reject(bytes.size > MAX_INDEX_BYTES) { "index exceeds the size limit" }
             val root = StrictJson.parse(bytes, FILE_NAME) as? StrictJson.Obj ?: throw ContentException("not a content package index")
             reject((root.fields["format"] as? StrictJson.Str)?.value != FORMAT) { "not a content package index" }
             val version = root.fields["indexVersion"]
-            reject((version as? StrictJson.Num)?.integer != INDEX_VERSION) { "unsupported indexVersion ${describe(version)}" }
+            if ((version as? StrictJson.Num)?.integer != INDEX_VERSION) {
+                throw UnsupportedIndexVersionException("unsupported indexVersion ${describe(version)}")
+            }
             keys(root, indexKeys, "index")
             val generator = root.fields.getValue("generator") as? StrictJson.Obj
             reject(generator?.fields?.get("name") !is StrictJson.Str || (generator.fields["version"] as? StrictJson.Num)?.integer == null) {
@@ -158,7 +171,7 @@ class PackageIndex private constructor(
                 val path = checkPath((f.fields.getValue("path") as? StrictJson.Str)?.value)
                 seen.paths.put(collisionKey(path), path)?.let { throw ContentException("$path: listed more than once (also $it)") }
                 val fileSha = string(f, "sha256", hex64, "$path: invalid sha256")
-                FileEntry(path, fileSha, count(f.fields.getValue("bytes"), kind.maxFileBytes, "$path bytes"))
+                FileEntry(path, fileSha, count(f.fields.getValue("bytes"), kind.maxFileBytes(path), "$path bytes"))
             }
             reject(files.sumOf { it.bytes } != inflated) { "package $id: inflatedBytes does not match its files" }
             return Package(checkNotNull(id), kind, checkNotNull(archive), sha, compressed, inflated, files)

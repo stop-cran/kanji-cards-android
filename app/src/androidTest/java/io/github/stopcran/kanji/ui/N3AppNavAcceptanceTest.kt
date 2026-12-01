@@ -300,6 +300,7 @@ class N3AppNavAcceptanceTest {
         assertTrue(app.settings.setSource("https://github.com/${source.id}", source.branch))
         val head = "1".repeat(40)
         val http = ContentHttp { url, _, _, _ ->
+            unpublishedPackageSet(url)?.let { return@ContentHttp it }
             val input = when (url) {
                 "https://api.github.com/repos/${source.id}/commits/main" -> ByteArrayInputStream(head.toByteArray())
                 source.commitZipUrl(head) -> archive.inputStream()

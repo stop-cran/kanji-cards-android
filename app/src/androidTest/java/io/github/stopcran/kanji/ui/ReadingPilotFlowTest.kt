@@ -74,7 +74,7 @@ class ReadingPilotFlowTest {
             val initial = runBlocking {
                 if (phase == "prepare") {
                     val http = ContentHttp { url, _, _, _ ->
-                        object : ContentResponse {
+                        unpublishedPackageSet(url) ?: object : ContentResponse {
                             override val code = 200
                             override val body = if (url.startsWith("https://api.github.com/"))
                                 REVISION.byteInputStream() else archive.inputStream()

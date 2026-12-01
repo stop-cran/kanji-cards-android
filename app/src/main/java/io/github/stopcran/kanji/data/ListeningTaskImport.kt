@@ -40,7 +40,9 @@ internal suspend fun AppDatabase.importListeningTasks(parsed: ParsedContent, sou
     dao.clearTasks(source.id)
     dao.clearCatalogPins(source.id)
     dao.putTasks(rows)
-    dao.putAssets(catalog.assets.map { (hash, bytes) -> ListeningTaskAssetEntity(source.id, hash, bytes) })
+    catalog.assets.keys.asSequence().chunked(MEDIA_INSERT_BATCH).forEach { batch ->
+        dao.putAssets(batch.map { hash -> ListeningTaskAssetEntity(source.id, hash, catalog.assets.getValue(hash)) })
+    }
     dao.pin(catalog.records.flatMap { record -> record.assetHashes.map { ListeningAssetPinEntity(source.id, "catalog", record.task.id, it) } })
     dao.putIdentities(catalog.records.map { ListeningTaskIdentityEntity(source.id, it.task.id, it.task.exposureId) })
     dao.putSync(ListeningTaskSyncEntity(source.id, source.branch, revision, parsed.manifest.contentVersion,

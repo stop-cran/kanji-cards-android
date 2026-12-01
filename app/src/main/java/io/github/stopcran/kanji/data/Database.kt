@@ -227,7 +227,10 @@ interface SourceAcceptanceDao {
     suspend fun put(value: AcceptedSourceEntity)
 }
 
-/** Everything a content snapshot stores for one source. */
+/**
+ * Everything a content snapshot stores for one source. Media lists may be [LazyRows] over a read-through snapshot: Room
+ * inserts them in [MEDIA_INSERT_BATCH]-row batches, so an import never holds every media file in memory (#149).
+ */
 data class ContentRows(
     val kanji: List<KanjiEntity>,
     val words: List<WordEntity>,
@@ -241,6 +244,17 @@ data class ContentRows(
     val reading: List<ReadingEntity> = emptyList(),
     val readingImages: List<ReadingImageEntity> = emptyList(),
 )
+
+/** Rows built on access from [keys]; with a read-through media map each row's bytes are read only when Room inserts it. */
+internal class LazyRows<K, T>(private val keys: List<K>, private val row: (K) -> T) : AbstractList<T>() {
+    override val size: Int get() = keys.size
+    override fun get(index: Int): T = row(keys[index])
+}
+
+/** Media rows per insert: per-file caps (at most 512 KiB of audio) bound a batch to a few MiB. */
+internal const val MEDIA_INSERT_BATCH = 16
+
+private fun <T> List<T>.inBatches(): Sequence<List<T>> = asSequence().chunked(MEDIA_INSERT_BATCH)
 
 @Dao
 interface ContentDao {
@@ -438,12 +452,12 @@ interface ContentDao {
         insertArticles(rows.articles)
         insertCounters(rows.counters)
         insertGrammar(rows.grammar)
-        insertImages(rows.images)
+        rows.images.inBatches().forEach { insertImages(it) }
         insertScenes(rows.scenes)
         insertListening(rows.listening)
-        insertListeningAudio(rows.audio)
+        rows.audio.inBatches().forEach { insertListeningAudio(it) }
         insertReading(rows.reading)
-        insertReadingImages(rows.readingImages)
+        rows.readingImages.inBatches().forEach { insertReadingImages(it) }
         putMeta(meta)
         invalidateGrammarFocus(sourceId)
         invalidateGrammarReadiness(sourceId)

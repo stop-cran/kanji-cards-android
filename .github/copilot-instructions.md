@@ -332,9 +332,15 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
   publishing guard with `SafeZip` (see `docs/DESIGN.md`); more entry capacity does not relax byte limits or upgrade installed APKs.
   Complete-archive integration fixtures must honor Git `export-ignore` too, rather than zip contributor evidence that never ships.
 - Sync stages wanted archive files on disk (`ContentStaging`, #148) and parses through a read-through map; enforce limits in
-  `SafeZip.scan` on streamed bytes, close staging before returning, and call `verifyReads()` after parsing so disk read failures
-  fail the import instead of becoming tolerated per-file problems. Truncating only a ZIP's central directory still imports
-  (`ZipInputStream` reads local headers); test malformed archives by cutting entry data.
+  `SafeZip.scan` on streamed bytes, and call `verifyReads()` after parsing and again inside the Room replacement transaction so
+  disk read failures fail the import instead of becoming tolerated per-file problems. Staging (`StagedContent`) must stay open
+  until `replaceContent` has read the lazy media, then close (candidates: on accept/cancel/rejection). Truncating only a ZIP's
+  central directory still imports (`ZipInputStream` reads local headers); test malformed archives by cutting entry data.
+- Indexed package sets (#149, `ContentFetcher`) are tried before the archive whenever a head commit is known. Every sync test
+  fake must answer unpublished `releases/download/` and `raw.githubusercontent.com` URLs with 404 (`FakeHttp.published`,
+  androidTest `UnpublishedPackages.kt`), or the fetch fails instead of falling back. The parser drops unreferenced images, so an
+  image-bytes assertion needs a word/scene referencing it. `PackageSetFixture` uses fixed ZIP entry times so an unchanged
+  package is byte-identical across commits (blob-reuse tests depend on it).
 - Real-corpus fixtures share `PublishableContentFixture`: use NUL-delimited Git publication selection and reject excluded manifest
   dependencies before loading the corpus. Walking all non-`.git` files retained 1.56 GiB of contributor evidence and exhausted a
   2 GiB test heap (#130); preserve that evidence in Git rather than deleting it or raising heap limits as documentation grows.

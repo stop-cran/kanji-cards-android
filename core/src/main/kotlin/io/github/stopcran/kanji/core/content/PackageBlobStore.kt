@@ -45,7 +45,10 @@ class PackageBlobStore(private val dir: File) {
         return null
     }
 
-    /** Deletes every stored archive outside [keep]; call only after activation, with keep covering active and captured content. */
+    /**
+     * Deletes every stored archive outside [keep]. Blobs are only a download cache (active content and captured media live
+     * in Room), so a caller may drop non-target blobs before fetching a new set to stay within one set's disk budget.
+     */
     fun retainOnly(keep: Set<String>) {
         keep.forEach(::requireDigest)
         dir.listFiles()?.forEach { if (it.name !in keep) it.deleteRecursively() }

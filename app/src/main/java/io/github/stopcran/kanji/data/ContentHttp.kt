@@ -29,6 +29,9 @@ object UrlConnectionHttp : ContentHttp {
         headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
         return try {
             val code = conn.responseCode
+            // Redirects are followed generically (release assets move between CDN hosts); every hop must stay on HTTPS.
+            // HttpURLConnection never follows a protocol change, so checking the final URL covers the whole chain.
+            if (conn.url.protocol != "https") throw java.io.IOException("Insecure content URL: ${conn.url.host}")
             object : ContentResponse {
                 override val code = code
                 override val body: InputStream get() = if (code in 200..299) conn.inputStream else conn.errorStream ?: java.io.ByteArrayInputStream(ByteArray(0))

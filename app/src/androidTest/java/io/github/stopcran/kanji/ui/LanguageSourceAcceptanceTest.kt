@@ -122,6 +122,7 @@ class LanguageSourceAcceptanceTest {
     }
 
     private fun fixtureHttp(source: RepoSource, head: String, archive: File) = ContentHttp { url, _, _, _ ->
+        unpublishedPackageSet(url)?.let { return@ContentHttp it }
         val bytes = when (url) {
             "https://api.github.com/repos/${source.owner}/${source.repo}/commits/${source.branch}" -> head.toByteArray()
             source.commitZipUrl(head) -> archive.readBytes()

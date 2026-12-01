@@ -25,6 +25,11 @@ What the app enforces when importing (`core/content/ContentParser.kt`, `FrontMat
   Limits are enforced on the actual decompressed stream while wanted files are staged on app-private disk (`ContentStaging.kt`), not on sizes declared in the ZIP.
   Older apps retain their last accepted content if an expanded archive exceeds their former 8,000-entry or 30-MiB download cap.
   Deliver an upgraded APK before publishing an archive beyond an installed client's limits.
+- When the resolved head commit C has a published package set (release `content-<C>`, format v1 in the content repository's
+  `docs/content-packages.md`), the app imports it instead of the archive. It is trusted only through `manifest.json` read at C
+  and accepted only when every package verifies (`PackageIndex.kt`, `IndexedSnapshotStore.kt`); see `docs/DESIGN.md` (#149).
+  Those snapshots have their own limits (512 MiB inflated/compressed, 100,000 entries per set; `manifest.json` up to 16 MiB),
+  so the archive's 64 MiB/20,000-entry ceilings do not cap them. A commit without `index.json` still uses its archive.
 - Images are listed in the manifest's separate `images` map with SHA-256 over the raw bytes (no LF normalisation). A word's `image` and
   `image_scene` keys are read together; an image that is missing, oversize, not WebP, hash-mismatched or shared by two words is reported as a
   problem and only that word's picture is dropped.

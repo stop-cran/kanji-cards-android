@@ -99,6 +99,7 @@ class GrammarPilotAcceptanceTest {
         val requests = mutableListOf<String>()
         val http = ContentHttp { url, _, _, _ ->
             requests += url
+            unpublishedPackageSet(url)?.let { return@ContentHttp it }
             val input = when (url) {
                 headUrl -> ByteArrayInputStream(head.toByteArray())
                 source.commitZipUrl(head) -> archive.inputStream()

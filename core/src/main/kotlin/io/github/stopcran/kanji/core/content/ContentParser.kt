@@ -9,7 +9,7 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import java.security.MessageDigest
 
-class ContentException(message: String, cause: Throwable? = null) : Exception(message, cause)
+open class ContentException(message: String, cause: Throwable? = null) : Exception(message, cause)
 
 private object ManifestContractScanner {
     fun decode(bytes: ByteArray, parser: Json): JsonObject = try {

@@ -12,6 +12,7 @@ import io.github.stopcran.kanji.core.content.GrammarSet
 import io.github.stopcran.kanji.core.content.GrammarCurriculum
 import io.github.stopcran.kanji.core.content.GrammarCurriculumState
 import io.github.stopcran.kanji.core.content.Manifest
+import io.github.stopcran.kanji.core.content.PackageIndex
 import io.github.stopcran.kanji.core.content.RepoSource
 import io.github.stopcran.kanji.core.content.SceneCatalog
 import io.github.stopcran.kanji.core.content.WordScene
@@ -100,6 +101,19 @@ private fun archive(
 }
 
 private fun archiveFiles(version: String, files: Map<String, ByteArray>): ByteArray {
+    val out = ByteArrayOutputStream()
+    ZipOutputStream(out).use { zip ->
+        contentFiles(version, files).forEach { (p, b) ->
+            zip.putNextEntry(ZipEntry("repo-main/$p"))
+            zip.write(b)
+            zip.closeEntry()
+        }
+    }
+    return out.toByteArray()
+}
+
+/** [files] plus the manifest.json that lists them, as the content repository publishes them. */
+private fun contentFiles(version: String, files: Map<String, ByteArray>): Map<String, ByteArray> {
     val images = files.filterKeys { it.startsWith("images/") }
     val scenes = files.filterKeys { it.startsWith("scenes/") }
     val curriculum = files.filterKeys { it.startsWith("curriculum/") }
@@ -127,15 +141,7 @@ private fun archiveFiles(version: String, files: Map<String, ByteArray>): ByteAr
             readingImages = JsonObject(readingImages.mapValues { JsonPrimitive(ContentParser.rawSha256(it.value)) }),
         ),
     ).toByteArray()
-    val out = ByteArrayOutputStream()
-    ZipOutputStream(out).use { zip ->
-        (files + ("manifest.json" to manifest)).forEach { (p, b) ->
-            zip.putNextEntry(ZipEntry("repo-main/$p"))
-            zip.write(b)
-            zip.closeEntry()
-        }
-    }
-    return out.toByteArray()
+    return files + ("manifest.json" to manifest)
 }
 
 private class FakeHttp : ContentHttp {
@@ -149,6 +155,9 @@ private class FakeHttp : ContentHttp {
     var archiveFails = false
     var archiveBody: (InputStream) -> InputStream = { it }
     val requests = mutableListOf<Pair<String, Map<String, String>>>()
+    /** Release assets and pinned manifests by URL; anything else under those hosts is a 404 (no package set published). */
+    val published = mutableMapOf<String, () -> ByteArray>()
+    var assetBody: (String, InputStream) -> InputStream = { _, body -> body }
 
     val downloads get() = requests.count { it.first.startsWith("https://codeload") }
     val headChecks get() = requests.count { it.first.startsWith("https://api.github.com") }
@@ -156,6 +165,10 @@ private class FakeHttp : ContentHttp {
     override fun open(url: String, headers: Map<String, String>, connectTimeoutMs: Int, readTimeoutMs: Int): ContentResponse {
         beforeOpen()
         requests += url to headers
+        if (url.contains("/releases/download/") || url.startsWith("https://raw.githubusercontent.com/")) {
+            published[url]?.invoke()?.let { return response(200, assetBody(url, ByteArrayInputStream(it))) }
+            return response(404, ByteArrayInputStream(ByteArray(0)))
+        }
         val isHead = url.startsWith("https://api.github.com")
         if (if (isHead) headFails else archiveFails) throw IOException("offline")
         val code = if (isHead) headCode else archiveCode
@@ -166,6 +179,13 @@ private class FakeHttp : ContentHttp {
             override fun header(name: String) = if (isHead && name == "ETag") headEtag else null
             override fun close() {}
         }
+    }
+
+    private fun response(code: Int, body: InputStream) = object : ContentResponse {
+        override val code = code
+        override val body = body
+        override fun header(name: String): String? = null
+        override fun close() {}
     }
 }
 
@@ -256,7 +276,7 @@ class ListeningN4SyncTest {
     @Test fun actualDownloadCapAccepts48MiBAndRejectsTheNextByte() {
         val buffer = ByteArray(8192)
         for (extra in listOf(0, 1)) {
-            ContentSync.CappedInputStream(ByteArrayInputStream(ByteArray(48 * 1024 * 1024 + extra))).use { input ->
+            ContentFetcher.CappedInputStream(ByteArrayInputStream(ByteArray(48 * 1024 * 1024 + extra))).use { input ->
                 var read = 0
                 while (read < 48 * 1024 * 1024) {
                     val count = input.read(buffer)
@@ -1792,5 +1812,252 @@ class ContentStagingSyncTest {
         assertTrue(job.isCancelled)
         assertLastKnownGood()
         scope.cancel()
+    }
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], manifest = Config.NONE, application = Application::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+class IndexedPackageSyncTest {
+    private val source = RepoSource("Owner", "Repo", "main")
+    private val http = FakeHttp()
+    private val root = java.nio.file.Files.createTempDirectory("sync-packages").toFile()
+    private val sets = java.nio.file.Files.createTempDirectory("published-sets").toFile()
+    private val packages = java.io.File(root, ContentFetcher.PACKAGE_DIR)
+    private lateinit var db: AppDatabase
+    private lateinit var settings: Settings
+    private lateinit var sync: ContentSync
+    private var published = 0
+
+    @Before fun setup() {
+        val context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("settings", 0).edit().clear().commit()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        settings = Settings(context)
+        settings.setSource("https://github.com/${source.owner}/${source.repo}", source.branch)
+        sync = ContentSync(db, settings.sync, http, selectedSource = { settings.source.value }, stagingRoot = root)
+    }
+
+    @After fun cleanup() {
+        db.close()
+        root.deleteRecursively()
+        sets.deleteRecursively()
+    }
+
+    private fun files(version: String, cards: Map<String, String>, image: ByteArray = sceneWebp()): Map<String, ByteArray> {
+        val word = "---\nword: a\nreading: a\ntitle: warmth\nkanji: []\ntags: [onomatopoeia]\n" +
+            "image: images/a.webp\nimage_scene: A scene\n---\nBody\n"
+        val scenes = WordSceneFile(1, "a", listOf(WordScene("warmth", "Warmth", "images/a.webp", "A scene", true)))
+        return contentFiles(
+            version,
+            cards.entries.associate { (k, title) -> "kanji/$k.md" to kanjiMd(k, title).toByteArray() } + mapOf(
+                "words/a.md" to word.toByteArray(),
+                "images/a.webp" to image,
+                "scenes/a.json" to Json.encodeToString(WordSceneFile.serializer(), scenes).toByteArray(),
+            ),
+        )
+    }
+
+    /** Publishes [files] as release `content-<sha>` of [target]; [boundTo] is the commit the index claims. */
+    private fun publish(
+        sha: String,
+        files: Map<String, ByteArray>,
+        target: RepoSource = source,
+        boundTo: String = sha,
+    ): io.github.stopcran.kanji.core.PackageSetFixture {
+        val set = io.github.stopcran.kanji.core.PackageSetFixture.write(
+            java.io.File(sets, "set-${published++}"), files, "${target.owner}/${target.repo}", boundTo,
+        )
+        http.published[target.pinnedManifestUrl(sha)] = { set.manifest }
+        http.published[target.packageAssetUrl(sha, PackageIndex.FILE_NAME)] = { set.indexBytes }
+        set.archives.forEach { (name, file) -> http.published[target.packageAssetUrl(sha, name)] = { file.readBytes() } }
+        return set
+    }
+
+    private fun io.github.stopcran.kanji.core.PackageSetFixture.archiveOf(kind: String) = archives.keys.single { it.startsWith("$kind-") }
+    private fun requested(url: String) = http.requests.count { it.first == url }
+    private fun staged() = root.listFiles().orEmpty().filter { it.name.startsWith("indexed-") || it.name.startsWith("attempt-") }
+    private fun blobs() = packages.list().orEmpty().toSet()
+
+    private suspend fun assertLastKnownGood() {
+        assertEquals(listOf("sun"), db.content().kanji(source.id).map { it.title })
+        assertEquals("v1", db.content().meta(source.id)?.contentVersion)
+        org.junit.Assert.assertArrayEquals(sceneWebp(), db.content().imageBytes(source.id, "a.webp"))
+        assertTrue(staged().isEmpty())
+        assertTrue(blobs().none { it.startsWith("tmp-") })
+    }
+
+    @Test fun publishedSetImportsEveryPackageWithoutTheRepositoryArchive() = runBlocking<Unit> {
+        val set = publish(SHA_A, files("v1", mapOf("日" to "sun")))
+        val result = sync.sync(source)
+        assertTrue(result.toString(), result is SyncResult.Updated)
+        assertEquals(0, http.downloads)
+        assertLastKnownGood()
+        assertEquals(set.index.packages.map { it.sha256 }.toSet(), blobs())
+        assertEquals(1, requested(source.packageAssetUrl(SHA_A, set.archiveOf("images"))))
+        val before = http.requests.size
+        assertEquals(SyncResult.UpToDate, sync.sync(source))
+        assertTrue(http.requests.drop(before).none { it.first.contains("/releases/download/") })
+    }
+
+    @Test fun commitWithoutAPublishedSetFallsBackToItsCommitArchive() = runBlocking<Unit> {
+        http.archiveBytes = archiveFiles("v1", files("v1", mapOf("日" to "sun")) - "manifest.json")
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        assertEquals(1, requested(source.packageAssetUrl(SHA_A, PackageIndex.FILE_NAME)))
+        assertTrue(http.requests.single { it.first.startsWith("https://codeload") }.first.contains(SHA_A))
+        assertLastKnownGood()
+        assertTrue(blobs().isEmpty())
+    }
+
+    @Test fun newerIndexVersionFallsBackToTheCommitArchive() = runBlocking<Unit> {
+        val set = publish(SHA_A, files("index", mapOf("日" to "day")))
+        val newer = set.indexBytes.decodeToString().replace("\"indexVersion\":1", "\"indexVersion\":2").toByteArray()
+        http.published[source.packageAssetUrl(SHA_A, PackageIndex.FILE_NAME)] = { newer }
+        http.archiveBytes = archiveFiles("v1", files("v1", mapOf("日" to "sun")) - "manifest.json")
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        assertEquals(1, http.downloads)
+        assertLastKnownGood()
+    }
+
+    @Test fun headFailureUsesOnlyTheBranchArchiveNeverAPackageSet() = runBlocking<Unit> {
+        publish(SHA_A, files("v1", mapOf("日" to "sun")))
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        val before = http.requests.size
+        http.headFails = true
+        http.archiveBytes = archiveFiles("v2", files("v2", mapOf("日" to "day")) - "manifest.json")
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        val after = http.requests.drop(before).map { it.first }
+        assertTrue(after.toString(), after.none { it.contains("/releases/download/") || it.startsWith("https://raw.") })
+        assertEquals(source.zipUrl, after.single { it.startsWith("https://codeload") })
+        assertEquals(listOf("day"), db.content().kanji(source.id).map { it.title })
+    }
+
+    @Test fun rejectedOrUnavailablePackageSetsNeverActivateAMixedSnapshot() = runBlocking<Unit> {
+        publish(SHA_A, files("v1", mapOf("日" to "sun")))
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        http.headSha = SHA_B
+        val next = files("v2", mapOf("日" to "day", "月" to "moon"), image = sceneWebp(blue = true))
+        val failures = listOf<Pair<String, (io.github.stopcran.kanji.core.PackageSetFixture) -> Unit>>(
+            "index bound to another commit" to { _ -> publish(SHA_B, next, boundTo = SHA_A) },
+            "tampered package" to { set ->
+                val name = set.archiveOf("core")
+                val bytes = set.archives.getValue(name).readBytes().also { it[it.size / 2] = (it[it.size / 2] + 1).toByte() }
+                http.published[source.packageAssetUrl(SHA_B, name)] = { bytes }
+            },
+            "missing package" to { set -> http.published.remove(source.packageAssetUrl(SHA_B, set.archiveOf("images"))) },
+            "manifest not pinned to the commit" to { _ ->
+                http.published[source.pinnedManifestUrl(SHA_B)] = { next.getValue("manifest.json") + ' '.code.toByte() }
+            },
+            "missing pinned manifest" to { _ -> http.published.remove(source.pinnedManifestUrl(SHA_B)) },
+            "offline while downloading" to { set ->
+                http.published[source.packageAssetUrl(SHA_B, set.archiveOf("images"))] = { throw IOException("offline") }
+            },
+        )
+        failures.forEach { (case, damage) ->
+            http.published.clear()
+            damage(publish(SHA_B, next))
+            val result = sync.sync(source)
+            assertTrue("$case: $result", result is SyncResult.Failed)
+            assertEquals(case, case == "offline while downloading", (result as SyncResult.Failed).retryable)
+            assertEquals(case, 0, http.downloads)
+            assertLastKnownGood()
+        }
+        http.published.clear()
+        publish(SHA_B, next)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        assertEquals(setOf("day", "moon"), db.content().kanji(source.id).map { it.title }.toSet())
+        org.junit.Assert.assertArrayEquals(sceneWebp(blue = true), db.content().imageBytes(source.id, "a.webp"))
+        assertEquals(0, http.downloads)
+    }
+
+    @Test fun unchangedPackagesAreReusedAcrossCommitsOnlyAfterReverification() = runBlocking<Unit> {
+        val first = publish(SHA_A, files("v1", mapOf("日" to "sun")))
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        http.headSha = SHA_B
+        val second = publish(SHA_B, files("v2", mapOf("日" to "day")))
+        val images = second.archiveOf("images")
+        assertEquals("an unchanged package is byte-identical", first.archiveOf("images"), images)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        assertEquals(0, requested(source.packageAssetUrl(SHA_B, images)))
+        assertEquals(1, requested(source.packageAssetUrl(SHA_B, second.archiveOf("core"))))
+        assertEquals("blobs outside the active set are dropped", second.index.packages.map { it.sha256 }.toSet(), blobs())
+
+        val sha = second.index.packages.single { it.archive == images }.sha256
+        java.io.File(packages, sha).writeBytes("corrupted on disk".toByteArray())
+        val shaC = "c".repeat(40)
+        http.headSha = shaC
+        publish(shaC, files("v3", mapOf("日" to "light")))
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        assertEquals("a corrupt cached blob is fetched again", 1, requested(source.packageAssetUrl(shaC, images)))
+        assertEquals(listOf("light"), db.content().kanji(source.id).map { it.title })
+        org.junit.Assert.assertArrayEquals(sceneWebp(), db.content().imageBytes(source.id, "a.webp"))
+    }
+
+    @Test fun insufficientStorageFailsRetryablyBeforeDownloadingPackages() = runBlocking<Unit> {
+        val set = publish(SHA_A, files("v1", mapOf("日" to "sun")))
+        sync.usableSpace = { 0L }
+        val result = sync.sync(source)
+        assertTrue(result.toString(), result is SyncResult.Failed && result.retryable)
+        set.archives.keys.forEach { assertEquals(0, requested(source.packageAssetUrl(SHA_A, it))) }
+        assertNull(db.content().meta(source.id))
+        sync.usableSpace = { Long.MAX_VALUE }
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        assertLastKnownGood()
+    }
+
+    @Test fun cancellationWhileDownloadingAPackageLeavesNoPartialBlob() = runBlocking<Unit> {
+        publish(SHA_A, files("v1", mapOf("日" to "sun")))
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        http.headSha = SHA_B
+        val random = java.util.Random(149)
+        val big = (1..40).associate { i -> "$i" to String(CharArray(20_000) { ('a' + random.nextInt(26)) }) }
+        val core = publish(SHA_B, files("big", big)).archiveOf("core")
+        val reading = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        http.assetBody = { url, body ->
+            if (!url.endsWith(core)) body else object : java.io.FilterInputStream(body) {
+                private var seen = 0
+                override fun read(b: ByteArray, off: Int, len: Int): Int {
+                    seen += 1
+                    if (seen == 3) { reading.complete(Unit); release.await(5, TimeUnit.SECONDS) }
+                    return super.read(b, off, len)
+                }
+            }
+        }
+        val scope = CoroutineScope(SupervisorJob())
+        val job = scope.launch(Dispatchers.IO) { sync.sync(source) }
+        reading.await()
+        assertTrue(blobs().any { it.startsWith("tmp-") })
+        job.cancel()
+        release.countDown()
+        job.join()
+        assertTrue(job.isCancelled)
+        assertLastKnownGood()
+        scope.cancel()
+    }
+
+    @Test fun candidateSnapshotStaysOpenUntilItIsAcceptedOrCancelled() = runBlocking<Unit> {
+        publish(SHA_A, files("v1", mapOf("日" to "sun")))
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        val other = RepoSource("Other", "Repo", "main")
+        publish(SHA_A, files("other", mapOf("月" to "moon")), target = other)
+
+        val cancelled = requireNotNull(sync.beginSourceCandidate(settings, "https://github.com/Other/Repo", "main"))
+        assertTrue(sync.validateSourceCandidate(cancelled.source, cancelled.token) is SourceCandidateResult.Validated)
+        assertEquals(1, staged().size)
+        sync.cancelSourceCandidate(settings, cancelled.token)
+        assertTrue(staged().isEmpty())
+
+        val candidate = requireNotNull(sync.beginSourceCandidate(settings, "https://github.com/Other/Repo", "main"))
+        val validated = sync.validateSourceCandidate(candidate.source, candidate.token) as SourceCandidateResult.Validated
+        val result = sync.acceptSourceCandidate(
+            validated.candidate, { true }, { accepted -> check(settings.acceptSourceCandidate(accepted)) },
+        )
+        assertTrue(result.toString(), result is SyncResult.Updated)
+        assertEquals(listOf("moon"), db.content().kanji(other.id).map { it.title })
+        assertEquals(other, settings.source.value)
+        assertEquals(0, http.downloads)
+        assertTrue(staged().isEmpty())
     }
 }

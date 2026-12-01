@@ -13,6 +13,19 @@ data class RepoSource(val owner: String, val repo: String, val branch: String) {
         return "https://codeload.github.com/$owner/$repo/zip/$sha"
     }
 
+    /** The commit-pinned `manifest.json`, trust anchor of an indexed package set (raw endpoint: the contents API caps at 1 MB). */
+    fun pinnedManifestUrl(sha: String): String {
+        require(Regex("[0-9a-f]{40}").matches(sha)) { "Not a commit SHA" }
+        return "https://raw.githubusercontent.com/$owner/$repo/$sha/manifest.json"
+    }
+
+    /** A release asset of the package set published for one commit (tag `content-<sha>`); the asset itself is untrusted. */
+    fun packageAssetUrl(sha: String, asset: String): String {
+        require(Regex("[0-9a-f]{40}").matches(sha)) { "Not a commit SHA" }
+        require(Regex("[a-z0-9][a-z0-9.-]{0,99}").matches(asset) && ".." !in asset) { "Not a package asset name" }
+        return "https://github.com/$owner/$repo/releases/download/content-$sha/$asset"
+    }
+
     companion object {
         private val urlRegex = Regex("""^https://github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9._-]{1,100}?)(?:\.git)?/?$""")
         private val branchRegex = Regex("""^[A-Za-z0-9._][A-Za-z0-9._/-]{0,99}$""")

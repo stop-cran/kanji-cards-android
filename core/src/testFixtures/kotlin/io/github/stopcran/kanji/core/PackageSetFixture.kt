@@ -38,6 +38,7 @@ class PackageSetFixture private constructor(
     companion object {
         const val REPOSITORY = "owner/content"
         const val COMMIT = "0123456789abcdef0123456789abcdef01234567"
+        private const val FIXED_TIME = 1_262_304_000_000L
 
         /** One package per kind (core, images, audio), taking each path's kind from [files]' own `manifest.json`. */
         fun write(directory: File, files: Map<String, ByteArray>, repository: String = REPOSITORY, commit: String = COMMIT): PackageSetFixture {
@@ -124,6 +125,8 @@ class PackageSetFixture private constructor(
                             size = bytes.size.toLong()
                             compressedSize = bytes.size.toLong()
                             this.crc = crc.value
+                            // Fixed timestamps keep an unchanged package byte-identical across sets (blob reuse).
+                            time = FIXED_TIME
                         },
                     )
                     zip.write(bytes)

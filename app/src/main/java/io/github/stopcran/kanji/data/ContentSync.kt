@@ -7,11 +7,9 @@ import io.github.stopcran.kanji.core.content.rejectedContent
 import io.github.stopcran.kanji.core.content.GrammarCurriculumData
 import io.github.stopcran.kanji.core.content.GrammarCurriculumState
 import io.github.stopcran.kanji.core.content.RepoSource
-import io.github.stopcran.kanji.core.content.ContentStaging
 import io.github.stopcran.kanji.core.content.SceneCatalog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -58,6 +56,8 @@ data class ValidatedSourceCandidate internal constructor(
     internal val head: String,
     internal val parsed: io.github.stopcran.kanji.core.content.ParsedContent,
     internal val candidateToken: String?,
+    /** Holds [parsed]'s lazily read media until accepted or released; owned by [ContentSync]. */
+    internal val staged: StagedContent,
 )
 
 internal sealed interface SyncActivity {
@@ -140,17 +140,19 @@ private fun io.github.stopcran.kanji.core.content.ParsedContent.toRows(sourceId:
     }
     return ContentRows(
         kanjiRows, words.map { it.toEntity(sourceId) }, articles.map { ArticleEntity(sourceId, it.slug, it.title, it.body) },
-        counterRows, images.map { (path, bytes) -> ImageEntity(sourceId, path.removePrefix("images/"), bytes) },
+        counterRows, LazyRows(images.keys.toList()) { path -> ImageEntity(sourceId, path.removePrefix("images/"), images.getValue(path)) },
         grammar.toGrammarEntities(sourceId), sceneRows,
         listening.mapIndexed { index, record ->
             ListeningEntity(sourceId, record.passage.id, record.json, record.contentHash,
                 record.passage.audio?.sha256, record.passage.audio?.durationMs, record.ready, record.reason, index)
         },
-        audio.map { (hash, bytes) -> ListeningAudioEntity(sourceId, hash, bytes) },
+        LazyRows(audio.keys.toList()) { hash -> ListeningAudioEntity(sourceId, hash, audio.getValue(hash)) },
         reading.records.mapIndexed { index, record ->
             ReadingEntity(sourceId, record.content.id, record.json, record.hash, record.content.title, record.content.jlpt, index)
         },
-        reading.images.map { (path, bytes) -> ReadingImageEntity(sourceId, path, ContentParser.rawSha256(bytes), bytes) },
+        LazyRows(reading.images.keys.toList()) { path ->
+            reading.images.getValue(path).let { bytes -> ReadingImageEntity(sourceId, path, ContentParser.rawSha256(bytes), bytes) }
+        },
     )
 }
 
@@ -161,18 +163,28 @@ class ContentSync(
     private val selectedSource: (() -> RepoSource?)? = null,
     /** App-private, non-backed-up directory; it holds at most one bounded staging attempt at a time. */
     private val stagingRoot: java.io.File = defaultStagingRoot(),
+    /** Verified package archives reused across revisions; at most one package set ([ContentFetcher]). */
+    packageRoot: java.io.File = java.io.File(stagingRoot, ContentFetcher.PACKAGE_DIR),
 ) {
     private val lock = Mutex()
     private val _activity = MutableStateFlow<Map<RepoSource, SyncActivityEvent>>(emptyMap())
     internal val activity = _activity.asStateFlow()
     internal var beforeCandidateCommit: suspend () -> Unit = {}
     internal var beforeDefaultSelectionMirror: suspend () -> Unit = {}
+    internal var usableSpace: (java.io.File) -> Long = { it.usableSpace }
+    private val fetcher = ContentFetcher(http, stagingRoot, packageRoot) { usableSpace(it) }
+
+    /** The validated candidate's open staging, guarded by [lock]; closed when superseded, accepted or cancelled. */
+    private var openCandidate: ValidatedSourceCandidate? = null
 
     suspend fun beginSourceCandidate(settings: Settings, url: String, branch: String): PendingSourceCandidate? =
         lock.withLock { settings.beginSourceCandidate(url, branch) }
 
     suspend fun cancelSourceCandidate(settings: Settings, token: String? = null) =
-        lock.withLock { settings.cancelSourceCandidate(token) }
+        lock.withLock {
+            openCandidate?.takeIf { token == null || it.candidateToken == token }?.let(::releaseCandidate)
+            settings.cancelSourceCandidate(token)
+        }
 
     suspend fun recoverCommittedCandidate(settings: Settings): String? = withContext(Dispatchers.IO) {
         lock.withLock {
@@ -353,16 +365,27 @@ class ContentSync(
     @Suppress("TooGenericExceptionCaught")
     suspend fun validateSourceCandidate(source: RepoSource, candidateToken: String? = null): SourceCandidateResult = lock.withLock {
         if (isGatedRussianDefault(source)) return@withLock SourceCandidateResult.Rejected(SourceCandidateFailure.InvalidContent)
+        openCandidate?.let(::releaseCandidate)
         try {
             withContext(Dispatchers.IO) {
                 val head = headCommit(source)
                     ?: return@withContext SourceCandidateResult.Rejected(SourceCandidateFailure.UpdatesUnavailable)
-                val parsed = downloadAndParse(source.commitZipUrl(head))
-                val acceptedLanguage = syncState.baseLanguage(source.id) ?: db.content().meta(source.id)?.baseLanguage
-                candidateRejection(parsed, source.id, acceptedLanguage)?.let(SourceCandidateResult::Rejected)
-                    ?: SourceCandidateResult.Validated(
-                        ValidatedSourceCandidate(source, parsed.manifest.baseLanguage, head, parsed, candidateToken),
-                    )
+                val staged = fetcher.fetch(source, head)
+                val parsed = staged.parsed
+                val rejection = try {
+                    val acceptedLanguage = syncState.baseLanguage(source.id) ?: db.content().meta(source.id)?.baseLanguage
+                    candidateRejection(parsed, source.id, acceptedLanguage)
+                } catch (failure: Throwable) {
+                    staged.close()
+                    throw failure
+                }
+                if (rejection != null) {
+                    staged.close()
+                    return@withContext SourceCandidateResult.Rejected(rejection)
+                }
+                val candidate = ValidatedSourceCandidate(source, parsed.manifest.baseLanguage, head, parsed, candidateToken, staged)
+                openCandidate = candidate
+                SourceCandidateResult.Validated(candidate)
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -395,47 +418,62 @@ class ContentSync(
         isCurrent: () -> Boolean,
         activate: (AcceptedSourceEntity) -> Unit,
     ): SyncResult = lock.withLock {
-        withContext(Dispatchers.IO) {
-            if (!isCurrent()) return@withContext SyncResult.Failed("Source selection was cancelled", retryable = true)
-            val knownLanguage = syncState.baseLanguage(candidate.source.id) ?: db.content().meta(candidate.source.id)?.baseLanguage
-            if (knownLanguage != null && knownLanguage != candidate.baseLanguage) {
-                return@withContext SyncResult.Failed("Repository language changed; keeping previous content", retryable = false)
-            }
-            if (candidate.parsed.kanji.isEmpty()) {
-                return@withContext SyncResult.Failed("No valid cards in the selected repository", retryable = false)
-            }
-            if (candidate.parsed.problems.isNotEmpty() && shrinks(candidate.parsed, candidate.source.id)) {
-                return@withContext SyncResult.Failed("Invalid update; keeping previous content", retryable = false)
-            }
-            val accepted = AcceptedSourceEntity(
-                token = currentCandidateToken(candidate, isCurrent) ?: return@withContext SyncResult.Failed(
-                    "Source selection was cancelled", retryable = true,
-                ),
-                sourceId = candidate.source.id,
-                url = "https://github.com/${candidate.source.owner}/${candidate.source.repo}",
-                branch = candidate.source.branch,
-                baseLanguage = candidate.baseLanguage,
-                head = candidate.head,
-                grammarParserEpoch = ContentParser.GRAMMAR_PARSER_EPOCH,
-                counterParserEpoch = io.github.stopcran.kanji.core.counters.CounterExpressions.PARSER_EPOCH,
-                sceneParserEpoch = SceneCatalog.PARSER_EPOCH,
-                listeningParserEpoch = io.github.stopcran.kanji.core.listening.ListeningContent.PARSER_EPOCH,
-                acceptedAtMs = System.currentTimeMillis(),
-            )
-            currentCoroutineContext().ensureActive()
-            val result = try {
-                withContext(kotlinx.coroutines.NonCancellable) {
-                    val imported = replaceContent(candidate.parsed, candidate.source, candidate.head, { isCurrent() }, accepted)
-                    mirrorAcceptedMetadata(accepted)
-                    activate(accepted)
-                    imported
-                }
-            } catch (_: StaleSourceCandidateException) {
-                return@withContext SyncResult.Failed("Source selection was cancelled", retryable = true)
-            }
-            db.rebuildGrammarReadiness(candidate.source.id)
-            result
+        try {
+            withContext(Dispatchers.IO) { importCandidate(candidate, isCurrent, activate) }
+        } catch (_: ContentException) {
+            SyncResult.Failed("Invalid update; keeping previous content", retryable = false)
+        } catch (_: java.io.IOException) {
+            SyncResult.Failed("Could not read the downloaded update; keeping previous content", retryable = true)
+        } finally {
+            releaseCandidate(candidate)
         }
+    }
+
+    private suspend fun importCandidate(
+        candidate: ValidatedSourceCandidate,
+        isCurrent: () -> Boolean,
+        activate: (AcceptedSourceEntity) -> Unit,
+    ): SyncResult {
+        if (!isCurrent()) return SyncResult.Failed("Source selection was cancelled", retryable = true)
+        val knownLanguage = syncState.baseLanguage(candidate.source.id) ?: db.content().meta(candidate.source.id)?.baseLanguage
+        if (knownLanguage != null && knownLanguage != candidate.baseLanguage) {
+            return SyncResult.Failed("Repository language changed; keeping previous content", retryable = false)
+        }
+        if (candidate.parsed.kanji.isEmpty()) {
+            return SyncResult.Failed("No valid cards in the selected repository", retryable = false)
+        }
+        if (candidate.parsed.problems.isNotEmpty() && shrinks(candidate.parsed, candidate.source.id)) {
+            return SyncResult.Failed("Invalid update; keeping previous content", retryable = false)
+        }
+        val accepted = AcceptedSourceEntity(
+            token = currentCandidateToken(candidate, isCurrent) ?: return SyncResult.Failed(
+                "Source selection was cancelled", retryable = true,
+            ),
+            sourceId = candidate.source.id,
+            url = "https://github.com/${candidate.source.owner}/${candidate.source.repo}",
+            branch = candidate.source.branch,
+            baseLanguage = candidate.baseLanguage,
+            head = candidate.head,
+            grammarParserEpoch = ContentParser.GRAMMAR_PARSER_EPOCH,
+            counterParserEpoch = io.github.stopcran.kanji.core.counters.CounterExpressions.PARSER_EPOCH,
+            sceneParserEpoch = SceneCatalog.PARSER_EPOCH,
+            listeningParserEpoch = io.github.stopcran.kanji.core.listening.ListeningContent.PARSER_EPOCH,
+            acceptedAtMs = System.currentTimeMillis(),
+        )
+        currentCoroutineContext().ensureActive()
+        val result = try {
+            withContext(kotlinx.coroutines.NonCancellable) {
+                val imported = replaceContent(candidate.staged, candidate.source, candidate.head, { isCurrent() }, accepted)
+                mirrorAcceptedMetadata(accepted)
+                activate(accepted)
+                imported
+            }
+        } catch (_: StaleSourceCandidateException) {
+            return SyncResult.Failed("Source selection was cancelled", retryable = true)
+        }
+        db.rebuildGrammarReadiness(candidate.source.id)
+        candidate.staged.activated()
+        return result
     }
 
     private suspend fun syncContent(source: RepoSource, force: Boolean): SyncResult = withContext(Dispatchers.IO) {
@@ -445,8 +483,8 @@ class ContentSync(
         }
         val maySkipImport = !force && !needsParserRefresh(source)
         val head = headCommit(source)
-        // Rate-limited or offline: fall back to the branch archive, but at most once per interval so launches and worker retries cannot hammer codeload.
-        val url = head?.let { source.commitZipUrl(it) } ?: source.zipUrl
+        // Rate-limited or offline: fall back to the branch archive (never a package set: without a resolved commit there is no
+        // trust anchor), but at most once per interval so launches and worker retries cannot hammer codeload.
         if (!force && head == null && db.content().meta(source.id) != null) {
             val now = System.currentTimeMillis()
             if (now - syncState.fallbackAttemptMs(source) < LAUNCH_INTERVAL_MS) {
@@ -456,35 +494,37 @@ class ContentSync(
         }
         val headUnchanged = head != null && head == syncState.syncedCommit(source)
         if (maySkipImport && headUnchanged && db.content().meta(source.id) != null) return@withContext SyncResult.UpToDate
-        val parsed = downloadAndParse(url)
+        fetcher.fetch(source, head).use { importOrdinary(it, source, head, force, maySkipImport) }
+    }
+
+    private suspend fun importOrdinary(
+        staged: StagedContent,
+        source: RepoSource,
+        head: String?,
+        force: Boolean,
+        maySkipImport: Boolean,
+    ): SyncResult {
+        val parsed = staged.parsed
         val dao = db.content()
-        val acceptedLanguage = syncState.baseLanguage(source.id) ?: dao.meta(source.id)?.baseLanguage
-        if (acceptedLanguage != null && acceptedLanguage != parsed.manifest.baseLanguage) {
-            return@withContext SyncResult.Failed(
-                "Repository language changed from $acceptedLanguage to ${parsed.manifest.baseLanguage}; keeping previous content",
-                retryable = false,
-                rejected = parsed.rejectedContent(),
-            )
-        }
-        legacyListeningFailure(parsed, source.id)?.let { return@withContext it }
+        rejectOrdinary(parsed, source.id)?.let { return it }
         if (maySkipImport && parsed.listeningTasks.problems.isEmpty() &&
             dao.meta(source.id)?.contentVersion == parsed.manifest.contentVersion) {
             head?.let { syncState.setSyncedCommit(source, it) }
-            return@withContext SyncResult.UpToDate
+            return SyncResult.UpToDate
         }
         if (parsed.kanji.isEmpty()) {
-            return@withContext SyncResult.Failed(
+            return SyncResult.Failed(
                 "No valid cards: ${parsed.problems.firstOrNull() ?: "empty manifest"}",
                 retryable = false, rejected = parsed.rejectedContent(),
             )
         }
         if (!force && parsed.problems.isNotEmpty() && shrinks(parsed, source.id)) {
-            return@withContext SyncResult.Failed(
+            return SyncResult.Failed(
                 "${parsed.problems.size} content issue(s) (${parsed.problems.first()}); keeping previous cards", retryable = true,
                 rejected = parsed.rejectedContent(),
             )
         }
-        val result = replaceOrdinaryContent(parsed, source, head) ?: return@withContext SyncResult.UpToDate
+        val result = replaceOrdinaryContent(staged, source, head) ?: return SyncResult.UpToDate
         check(syncState.bindBaseLanguage(source.id, parsed.manifest.baseLanguage)) {
             "Repository language changed while accepting content"
         }
@@ -494,27 +534,42 @@ class ContentSync(
         syncState.setListeningParserEpoch(source.id, io.github.stopcran.kanji.core.listening.ListeningContent.PARSER_EPOCH)
         head?.let { syncState.setSyncedCommit(source, it) }
         db.rebuildGrammarReadiness(source.id)
-        result
+        staged.activated()
+        return result
+    }
+
+    /** Language binding and legacy Listening integrity: checked before an unchanged snapshot may be skipped. */
+    private suspend fun rejectOrdinary(parsed: io.github.stopcran.kanji.core.content.ParsedContent, sourceId: String): SyncResult? {
+        val acceptedLanguage = syncState.baseLanguage(sourceId) ?: db.content().meta(sourceId)?.baseLanguage
+        if (acceptedLanguage != null && acceptedLanguage != parsed.manifest.baseLanguage) {
+            return SyncResult.Failed(
+                "Repository language changed from $acceptedLanguage to ${parsed.manifest.baseLanguage}; keeping previous content",
+                retryable = false,
+                rejected = parsed.rejectedContent(),
+            )
+        }
+        return legacyListeningFailure(parsed, sourceId)
     }
 
     private suspend fun replaceOrdinaryContent(
-        parsed: io.github.stopcran.kanji.core.content.ParsedContent,
+        staged: StagedContent,
         source: RepoSource,
         head: String?,
     ): SyncResult.Updated? {
         if (!ordinarySourceIsCurrent(source)) return null
         return try {
-            replaceContent(parsed, source, head, isCurrent = { ordinarySourceIsCurrent(source) })
+            replaceContent(staged, source, head, isCurrent = { ordinarySourceIsCurrent(source) })
         } catch (_: StaleSourceCandidateException) {
             null
         }
     }
 
     private suspend fun replaceContent(
-        parsed: io.github.stopcran.kanji.core.content.ParsedContent, source: RepoSource, head: String?,
+        staged: StagedContent, source: RepoSource, head: String?,
         isCurrent: suspend () -> Boolean = { true },
         accepted: AcceptedSourceEntity? = null,
     ): SyncResult.Updated = db.withTransaction {
+        val parsed = staged.parsed
         if (!isCurrent()) throw StaleSourceCandidateException()
         val rows = parsed.toRows(source.id)
         val meta = parsed.toSyncMeta(source.id).copy(contentRevision = head)
@@ -522,6 +577,7 @@ class ContentSync(
         db.content().replaceContent(source.id, rows, meta.copy(problems = meta.problems + tasks.problems.size))
         db.cancelUnavailableTransitionChecks(source.id, System.currentTimeMillis())
         db.listening().pruneAudio(source.id)
+        staged.verifyReads()
         if (!isCurrent()) throw StaleSourceCandidateException()
         accepted?.let { db.sourceAcceptance().put(it) }
         if (accepted != null) beforeCandidateCommit()
@@ -597,43 +653,14 @@ class ContentSync(
             parsed.counters.size < dao.counterCount(sourceId) || parsed.grammar.size < dao.grammarCount(sourceId)
     }
 
-    /**
-     * Streams the archive into a fresh staging attempt and parses it from disk. Staging is removed before returning, on
-     * failure and on cancellation; nothing here touches Room, so the accepted snapshot stays intact until the caller's
-     * single replacement transaction. Abandoned attempts from an interrupted process are swept first (under [lock]).
-     */
-    private suspend fun downloadAndParse(url: String): io.github.stopcran.kanji.core.content.ParsedContent {
-        val job = currentCoroutineContext()[Job]
-        ContentStaging.sweepAbandoned(stagingRoot)
-        val parsed = download(url) { input ->
-            ContentStaging.stage(input, stagingRoot, checkpoint = { job?.ensureActive() }).use { staged ->
-                ContentParser.parse(staged.files, SceneImages::problem).also { staged.verifyReads() }
-            }
-        }
-        currentCoroutineContext().ensureActive()
-        return parsed
+    /** Closes a candidate's staging (idempotent); its parsed media can no longer be read afterwards. */
+    private fun releaseCandidate(candidate: ValidatedSourceCandidate) {
+        if (openCandidate === candidate) openCandidate = null
+        candidate.staged.close()
     }
 
-    /** Streams the archive to [block] without holding it in memory; the compressed size is capped. */
-    private fun <T> download(url: String, block: (java.io.InputStream) -> T): T =
-        http.open(url, emptyMap(), 15_000, 30_000).use { r ->
-            if (r.code == 404) throw ContentException("Repository or branch not found (or private)")
-            if (r.code !in 200..299) throw java.io.IOException("HTTP ${r.code}")
-            block(CappedInputStream(r.body))
-        }
-    internal class CappedInputStream(private val inner: java.io.InputStream) : java.io.FilterInputStream(inner) {
-        private var total = 0L
-
-        override fun read(): Int = inner.read().also { if (it >= 0) count(1) }
-        override fun read(b: ByteArray, off: Int, len: Int): Int = inner.read(b, off, len).also { if (it > 0) count(it) }
-        private fun count(n: Int) {
-            total += n
-            if (total > MAX_DOWNLOAD_BYTES) throw ContentException("Archive is too large")
-        }
-    }
     private companion object {
         const val SOURCE_SELECTION_PENDING_PREFIX = "source-selection-pending:"
-        const val MAX_DOWNLOAD_BYTES = 48L * 1024 * 1024
         const val LAUNCH_INTERVAL_MS = 6L * 60 * 60 * 1000
 
         fun defaultStagingRoot() = java.io.File(System.getProperty("java.io.tmpdir"), "kanji-content-staging")

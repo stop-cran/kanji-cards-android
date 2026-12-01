@@ -6,6 +6,7 @@ import io.github.stopcran.kanji.core.content.IndexedSnapshotStore
 import io.github.stopcran.kanji.core.content.Manifest
 import io.github.stopcran.kanji.core.content.ManifestInventory
 import io.github.stopcran.kanji.core.content.PackageIndex
+import io.github.stopcran.kanji.core.content.UnsupportedIndexVersionException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -71,6 +72,8 @@ class IndexedSnapshotImportTest {
             val expected = File(case, "EXPECTED_ERROR.txt").readText().trim()
             val error = assertThrows(case.name, ContentException::class.java) { stageDirectory(case, IndexedSnapshotStore(root)).close() }
             assertTrue("${case.name}: '${error.message}' should contain '$expected'", error.message.orEmpty().contains(expected))
+            // Only a newer format version may fall back to the legacy archive (#69); every other rejection keeps old content.
+            assertEquals(case.name, case.name == "unsupported-index-version", error is UnsupportedIndexVersionException)
         }
         assertTrue(root.listFiles().orEmpty().isEmpty())
     }
@@ -103,6 +106,19 @@ class IndexedSnapshotImportTest {
         val otherManifest = set.manifest.decodeToString().replace("\"v\"", "\"w\"").toByteArray()
         val other = ManifestInventory.of(otherManifest)
         assertThrows(ContentException::class.java) { set.index.bind(PackageSetFixture.REPOSITORY, PackageSetFixture.COMMIT, other) }
+    }
+
+    @Test
+    fun manifestHasItsOwnLimitAboveTheCorePerFileCap() {
+        val files = smallFiles()
+        // JSON whitespace keeps the manifest valid while taking it past the 2 MiB core cap (#68, bac24a95).
+        val manifest = files.getValue(ManifestInventory.MANIFEST) + ByteArray(3 * 1024 * 1024) { ' '.code.toByte() }
+        assertTrue(manifest.size > PackageIndex.Kind.Core.maxFileBytes && manifest.size <= PackageIndex.MAX_MANIFEST_BYTES)
+        val set = smallSet(files + (ManifestInventory.MANIFEST to manifest))
+        IndexedSnapshotStore(temp.newFolder("store")).stage(set.bound(), set::archive).use { snapshot ->
+            assertTrue(snapshot.files.getValue(ManifestInventory.MANIFEST).contentEquals(manifest))
+            assertEquals(3, ContentParser.parse(snapshot.files).images.size)
+        }
     }
 
     /** Replaces package [id]'s archive with [write]'s ZIP, keeping the index's file list, and returns the new bound index. */
