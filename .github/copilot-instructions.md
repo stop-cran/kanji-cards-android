@@ -341,6 +341,12 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
   androidTest `UnpublishedPackages.kt`), or the fetch fails instead of falling back. The parser drops unreferenced images, so an
   image-bytes assertion needs a word/scene referencing it. `PackageSetFixture` uses fixed ZIP entry times so an unchanged
   package is byte-identical across commits (blob-reuse tests depend on it).
+  Indexed limits (512 MiB set, 40 MiB per package; `docs/DESIGN.md`) are separate from the unchanged ZIP caps (48/64 MiB, 20,000
+  entries); never route indexed snapshots through `SafeZip`'s totals. On a device, logcat tag `ContentFetcher` prints
+  `Indexed set <repo>@<sha>: N packages verified, R reused` or `Archive fallback for ...`. No UI forces a sync, and Ordinary/Launch
+  skip an unchanged head: to observe same-head blob reuse on an emulator, force-stop and remove only the `sha:<repo>@<branch>` key
+  from `shared_prefs/settings.xml`, then Settings > Save & sync. Real-release acceptance: download the `content-<sha>` assets and
+  that commit's `manifest.json`, then set `KANJI_CARDS_PACKAGE_SET`/`KANJI_CARDS_PACKAGE_MANIFEST` for `IndexedSnapshotImportTest`.
 - Real-corpus fixtures share `PublishableContentFixture`: use NUL-delimited Git publication selection and reject excluded manifest
   dependencies before loading the corpus. Walking all non-`.git` files retained 1.56 GiB of contributor evidence and exhausted a
   2 GiB test heap (#130); preserve that evidence in Git rather than deleting it or raising heap limits as documentation grows.

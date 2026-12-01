@@ -34,7 +34,9 @@ compressed, 56 MiB retained and 20 MiB combined task audio/images. Inflation rem
 100 MiB app/80 MiB publishing, entries 20,000/18,000, audio files 512 KiB and images 150 KiB.
 Path, codec, hash, exact-approval and expansion checks remain strict. The last measured
 baseline and 9-13-MiB new-media projection are in the source ledger; output measurements,
-not the projection, authorize fit.
+not the projection, authorize fit. These archive caps are unchanged and apply only to the
+legacy ZIP path: a commit with a published indexed package set (#149) is limited per package
+(40 MiB, 8,000 entries) and per set (512 MiB, 100,000 entries) instead; see `docs/DESIGN.md`.
 
 An archive above the older 8,000-entry or 30-MiB download cap cannot be fetched by those apps, even though
 they skip schema 2. They retain their last-known-good offline collection and report update
