@@ -145,6 +145,20 @@ class ListeningTaskStudyTest {
         assertTrue(db.reviews().allLog().isEmpty())
     }
 
+    @Test fun audioChoiceTextHelpPermitsLaterVisibleEvidenceCallbacks() = runBlocking {
+        val audio = approvedTask(taskFixture("park-invitation").task.copy(exposureId = "audio-choice"))
+        assertEquals(TaskChoiceMode.Audio, audio.task.choiceMode)
+        assertNull(audio.task.visual)
+        install(listOf(audio))
+        val id = study.start(source, audio.task.id, extra = true)
+        rejected { study.revealEvidence(id) }
+        study.revealEvidence(id, textHelp = true)
+        val helped = row(id)
+        study.revealEvidence(id)
+        assertEquals(setOf("text-help"), state(id).assistance)
+        assertEquals(helped.exposedAtMs, row(id).exposedAtMs)
+    }
+
     @Test fun vocabularyHelpIsGradedPreSubmitAssistanceThatExposesTheStoryWithoutRevealingText() = runBlocking {
         val withWords = approvedTask(fixture.task.copy(vocabulary = listOf(ListeningWord("窓", "まど", "window"))))
         install(listOf(withWords))

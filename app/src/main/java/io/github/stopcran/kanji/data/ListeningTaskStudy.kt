@@ -186,7 +186,7 @@ class ListeningTaskStudy(
     }
 
     suspend fun revealEvidence(id: String, textHelp: Boolean = false) = mutate(id) { row, state, task ->
-        require(textHelp || row.kind == "study" || row.reviewLogId != null ||
+        require(textHelp || "text-help" in state.assistance || row.kind == "study" || row.reviewLogId != null ||
             task.choiceMode != TaskChoiceMode.Audio || task.visual?.role == "required") { "This task has no permitted visual evidence" }
         val next = if (textHelp && row.kind == "graded" && row.reviewLogId == null) {
             state.copy(assistance = state.assistance + "text-help")
