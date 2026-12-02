@@ -114,7 +114,9 @@ internal fun ListeningAssessmentView(vm: ListeningAssessmentViewModel, onBack: (
                         }
                         Text(task.title, style = MaterialTheme.typography.titleLarge)
                         ListeningTaskFeedbackBody(task, current.result?.responses?.find { it.encounterId == vm.detail?.id }?.answer,
-                            evidence, vm.words, { vm.pause("Reading captured word"); article = it }, { vm.replay(it) }, !vm.busy && !vm.playing)
+                            evidence, vm.words, { vm.pause("Reading captured word"); article = it }, { vm.replay(it) }, !vm.busy && !vm.playing,
+                            vocabulary = ListeningVocabularyFilter(vm.detailFamiliarity, vm.detailShowAll, vm::showAllDetailVocabulary,
+                                vm::loadDetailFamiliarity))
                         TextButton(onClick = vm::hideDetail) { Text(stringResource(R.string.listening_back_to_results)) }
                     } else {
                         ListeningAssessmentItem(vm, evidence)

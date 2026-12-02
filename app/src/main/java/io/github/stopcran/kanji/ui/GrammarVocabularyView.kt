@@ -68,7 +68,10 @@ fun GrammarVocabularyHelp(vm: GrammarQuizViewModel) {
                 Column(Modifier.heightIn(max = 400.dp).verticalScroll(rememberScrollState())) {
                     val lookUp = stringResource(R.string.grammar_look_up)
                     val notFamiliar = stringResource(R.string.grammar_not_familiar_look_up)
-                    vm.currentExercise?.vocabulary?.spans.orEmpty().forEach { span ->
+                    ProvidedVocabulary(
+                        vm.currentExercise?.vocabulary?.spans.orEmpty(), { it.word }, vm.familiarity,
+                        vm.vocabularyShowAll, vm::showAllVocabulary, onRetry = null,
+                    ) { span ->
                         TextButton(onClick = { vm.openLookup(span) }, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
                             Text(buildAnnotatedString {
                                 with(RareHan) { appendWithRare(span.text) }

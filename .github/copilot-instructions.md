@@ -464,6 +464,8 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
   Picture exposure cannot start a worked explanation's clock. Finalized raw results must remain readable
   when media recovery fails; only opening captured feedback needs its media.
   Fixtures and simulated elapsed time never satisfy approved Japanese-media or physical-device acceptance.
+  Pre-submit provided vocabulary is its own `vocabulary-help` assistance (Hard on success, exposes the story); never reuse
+  `text-help`, which also reveals transcript and spoken-choice labels, and never offer it inside active diagnostics (#151).
 - **Quiz semantics:** options are meaning titles and unique by title (one correct answer). Wrong = Again (re-asked after 3 cards),
   right = Good, "I guessed" = Hard. Time-based Easy was dropped: with 4 options a fast answer is often luck.
 - Keep Next neutral: feedback precedes retry insertion, and a final item can omit its retry.

@@ -340,8 +340,10 @@ class GrammarQuizViewModelTest {
         runBlocking { db.changeGrammarGuided(services.settings, sourceId, true) }
         val vm = launch()
         val question = vm.ui as GrammarUi.Choose
+        vm.showAllVocabulary(true)
         vm.pick(question.exercise.answer)
         advance(vm)
+        assertFalse(vm.vocabularyShowAll)
         advance(vm)
         assertEquals(1, logs().size)
         assertEquals(1, details().size)

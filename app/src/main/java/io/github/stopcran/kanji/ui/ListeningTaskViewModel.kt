@@ -25,6 +25,7 @@ class ListeningTaskViewModel(
     private val id: String,
     private val player: ListeningPlayer = AndroidListeningPlayer(services.context),
     private val study: ListeningTaskStudy = services.listeningTasks,
+    private val clock: () -> java.time.Instant = java.time.Instant::now,
 ) : ViewModel() {
     var encounter: ListeningTaskEncounterEntity? by mutableStateOf(null)
         private set
@@ -40,6 +41,9 @@ class ListeningTaskViewModel(
         private set
     var vocabularyBodies: Map<String, String> by mutableStateOf(emptyMap())
         private set
+    var familiarity: WordFamiliarity by mutableStateOf(WordFamiliarity.Loading)
+        private set
+    private var familiarityJob: Job? = null
     var error: String? by mutableStateOf(null)
         private set
     var playing by mutableStateOf(false)
@@ -67,6 +71,7 @@ class ListeningTaskViewModel(
             require(captured.taskType in ListeningTaskPolicy.supportedTypes) { "Update the app to present this captured task type" }
             task = captured
             vocabularyBodies = Json.decodeFromString(row.vocabularyJson)
+            retryFamiliarity()
             if (row.closedAtMs != null) { accept(row); return@action }
             study.recover(id)
             picture = study.image(id)?.let { bytes ->
@@ -103,6 +108,23 @@ class ListeningTaskViewModel(
     fun help() {
         pause()
         action { accept(study.revealEvidence(id, textHelp = true)) }
+    }
+
+    /** Opens provided vocabulary before submission; recorded as assistance (#151). */
+    fun vocabularyHelp() {
+        pause()
+        action { accept(study.revealVocabulary(id)) }
+    }
+
+    /** Read-only Word familiarity snapshot for the captured vocabulary; failures leave the list available unfiltered. */
+    fun retryFamiliarity() {
+        val sourceId = encounter?.sourceId ?: return
+        val candidates = vocabularyBodies.keys
+        familiarityJob?.cancel()
+        familiarity = WordFamiliarity.Loading
+        familiarityJob = viewModelScope.launch {
+            familiarity = services.db.wordFamiliarity(sourceId, candidates, clock())
+        }
     }
 
     fun play(wholeReplay: Boolean = false, stage: Int? = null, slower: Boolean = false) {

@@ -146,6 +146,9 @@ class ListeningViewModel(
         private set
     var positionMs by mutableStateOf(0L)
         private set
+    var familiarity: WordFamiliarity by mutableStateOf(WordFamiliarity.Loading)
+        private set
+    private var familiarityJob: Job? = null
     private var pending by mutableStateOf(0)
     val busy get() = pending > 0
     private var bytes: ByteArray? = null
@@ -164,7 +167,7 @@ class ListeningViewModel(
             capturedLanguage = app.settings.sync.baseLanguage(row.sourceId)
                 ?: app.db.content().meta(row.sourceId)?.baseLanguage ?: "en"
             passage = app.listening.record(row).passage
-            if (row.closedAtMs != null) { accept(row); return@action }
+            if (row.closedAtMs != null) { accept(row); retryFamiliarity(); return@action }
             bytes = app.listening.audio(id)
             picture = row.imageBytes?.let { image ->
                 when (val decoded = withContext(Dispatchers.Default) { SceneImages.decode(image) }) {
@@ -173,6 +176,7 @@ class ListeningViewModel(
                 }
             }
             accept(if (row.kind == "study" || row.reviewLogId != null) app.listening.revealStudy(id) else row)
+            retryFamiliarity()
             watcher?.cancel()
             watcher = viewModelScope.launch {
                 listeningAction(::failed) {
@@ -189,6 +193,17 @@ class ListeningViewModel(
         attempt = app.listening.attempt(row)
         response = app.listening.response(row)
         if (!playing) positionMs = requireNotNull(attempt).positionMs
+    }
+
+    /** Read-only Word familiarity snapshot for the captured feedback vocabulary (#151). */
+    fun retryFamiliarity() {
+        val sourceId = encounter?.sourceId ?: return
+        val candidates = attempt?.vocabularyBodies?.keys.orEmpty()
+        familiarityJob?.cancel()
+        familiarity = WordFamiliarity.Loading
+        familiarityJob = viewModelScope.launch {
+            familiarity = app.db.wordFamiliarity(sourceId, candidates, java.time.Instant.now())
+        }
     }
 
     fun play(restart: Boolean = false, slower: Boolean = false, turnId: String? = null) {

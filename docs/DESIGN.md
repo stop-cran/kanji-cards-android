@@ -404,6 +404,10 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   At session preparation, one Room transaction captures Grammar data, referenced word-article text and same-source `WordJpEn` states
   across stacks. Any state satisfying `Advancement.isSolid` makes that canonical word familiar for the session; other modes/sources,
   kanji knowledge and JLPT do not. This is a word-level hint, not proof of knowing every sense/reading.
+  The vocabulary list defaults to **Not yet familiar**, hiding linked entries whose word is solid by that rule (unlinked/local-gloss
+  entries always stay), with a one-tap **Show all** reset per exercise (#151). Inline links are unchanged. The shared
+  `ProvidedVocabulary` filter (core `VocabularyFamiliarity`) also serves Listening task and legacy feedback and the pre-submit
+  Listening help; there, a familiarity read failure keeps the list available through Retry/Show all and never writes SRS state.
   Lookup/list/article state lives beside (not inside) the question state. Captured word-article text opens in a saveable panel within
   the same session; deeper document links and the answer-side grammar article use a source-pinned document route. Sync/source changes
   cannot retarget a lookup or replace its captured text. The existing grammar draft/options/order remain intact across panel and

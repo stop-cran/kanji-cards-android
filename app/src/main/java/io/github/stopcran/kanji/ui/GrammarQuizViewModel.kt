@@ -11,7 +11,6 @@ import io.github.stopcran.kanji.Services
 import io.github.stopcran.kanji.core.content.GrammarExercise
 import io.github.stopcran.kanji.core.content.GrammarOption
 import io.github.stopcran.kanji.core.content.GrammarVocabularySpan
-import io.github.stopcran.kanji.core.words.Advancement
 import io.github.stopcran.kanji.core.grammar.GrammarChoices
 import io.github.stopcran.kanji.core.grammar.GrammarChoiceSnapshot
 import io.github.stopcran.kanji.core.grammar.GrammarPracticePreview
@@ -39,8 +38,9 @@ import io.github.stopcran.kanji.data.grammarStudy
 import io.github.stopcran.kanji.data.recordGrammarAnswer
 import io.github.stopcran.kanji.data.practiceMinimum
 import io.github.stopcran.kanji.data.toEntity
-import io.github.stopcran.kanji.data.toSrs
 import io.github.stopcran.kanji.data.WordEntity
+import io.github.stopcran.kanji.data.WordFamiliarity
+import io.github.stopcran.kanji.data.familiarWords
 import kotlinx.coroutines.launch
 import java.time.Instant
 import kotlin.random.Random
@@ -94,6 +94,9 @@ class GrammarQuizViewModel(
     var lookupArticle: WordEntity? by mutableStateOf(null)
         private set
     var vocabularyListOpen: Boolean by mutableStateOf(false)
+        private set
+    /** Per-exercise "Show all" choice for the provided-vocabulary list; resets with each exercise. */
+    var vocabularyShowAll: Boolean by mutableStateOf(false)
         private set
 
     private lateinit var exercises: Map<String, GrammarExercise>
@@ -230,10 +233,7 @@ class GrammarQuizViewModel(
         val ids = study.sets.flatMap { it.exercises }.filter { it.id in queuedIds }.flatMap { it.vocabulary?.spans.orEmpty() }
             .mapNotNull { it.word }.distinct()
         vocabularyWords = ids.chunked(900).flatMap { app.db.content().referencedWords(source, it) }.associateBy { it.word }
-        familiarWords = if (ids.isEmpty()) emptySet() else {
-            app.db.reviews().statesAcrossStacks(source, StudyMode.WordJpEn.name)
-                .filter { it.kanji in vocabularyWords && Advancement.isSolid(it.toSrs(), now) }.map { it.kanji }.toSet()
-        }
+        familiarWords = app.db.familiarWords(source, vocabularyWords.keys, now)
     }
 
     private suspend fun activate(study: GrammarStudy, queue: List<QueueItem>, extra: Boolean) {
@@ -279,6 +279,10 @@ class GrammarQuizViewModel(
 
     fun isFamiliar(span: GrammarVocabularySpan): Boolean = span.word in familiarWords
 
+    val familiarity: WordFamiliarity get() = WordFamiliarity.Ready(familiarWords)
+
+    fun showAllVocabulary(all: Boolean) { vocabularyShowAll = all }
+
     fun openVocabularyList() { vocabularyListOpen = true }
     fun closeVocabularyList() { vocabularyListOpen = false }
 
@@ -297,6 +301,7 @@ class GrammarQuizViewModel(
         lookup = null
         lookupArticle = null
         vocabularyListOpen = false
+        vocabularyShowAll = false
         val id = session.take()
         if (id == null) {
             finishSession()

@@ -38,6 +38,11 @@ internal class ListeningAssessmentViewModel(
         private set
     var help by mutableStateOf(false)
         private set
+    var detailFamiliarity: WordFamiliarity by mutableStateOf(WordFamiliarity.Loading)
+        private set
+    var detailShowAll by mutableStateOf(false)
+        private set
+    private var familiarityJob: Job? = null
     private var controls by mutableStateOf(0)
     val busy get() = controls > 0
     val displayRow get() = detail ?: snapshot?.encounter
@@ -221,8 +226,23 @@ internal class ListeningAssessmentViewModel(
         error = null
         detail = study.feedbackItem(id, index)
         detailIndex = index
+        detailShowAll = false
+        loadDetailFamiliarity()
         loadPicture()
     }
+
+    /** Finalized feedback only: never loaded for active diagnostic items (#151). */
+    fun loadDetailFamiliarity() {
+        val row = detail ?: return
+        val candidates = words.keys
+        familiarityJob?.cancel()
+        detailFamiliarity = WordFamiliarity.Loading
+        familiarityJob = viewModelScope.launch {
+            detailFamiliarity = services.db.wordFamiliarity(row.sourceId, candidates, java.time.Instant.now())
+        }
+    }
+
+    fun showAllDetailVocabulary(all: Boolean) { detailShowAll = all }
     fun hideDetail() = stop("Leaving feedback") {
         detail = null
         detailIndex = null

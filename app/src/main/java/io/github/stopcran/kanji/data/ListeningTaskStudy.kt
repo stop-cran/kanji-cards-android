@@ -18,6 +18,9 @@ import java.util.UUID
 
 data class ListeningTaskStart(val study: Boolean = false, val extra: Boolean = false, val described: Boolean = false)
 
+/** Assistance marker for provided vocabulary opened before a scored answer (#151). */
+const val VOCABULARY_HELP = "vocabulary-help"
+
 class ListeningTaskStudy(
     private val db: AppDatabase, private val settings: Settings,
     private val clock: () -> Instant = Instant::now, private val zone: () -> ZoneId = ZoneId::systemDefault,
@@ -189,6 +192,14 @@ class ListeningTaskStudy(
             state.copy(assistance = state.assistance + "text-help")
         } else state
         expose(row).copy(stateJson = encode(next))
+    }
+
+    /** Opens provided vocabulary before submission (#151): marks the story exposed and records assistance, so success is Hard. */
+    suspend fun revealVocabulary(id: String) = mutate(id) { row, state, task ->
+        require(row.assessmentId == null && row.kind == "graded" && row.reviewLogId == null && task.vocabulary.isNotEmpty()) {
+            "Vocabulary help is unavailable here"
+        }
+        expose(row).copy(stateJson = encode(state.copy(assistance = state.assistance + VOCABULARY_HELP)))
     }
 
     private suspend fun expose(row: ListeningTaskEncounterEntity): ListeningTaskEncounterEntity =

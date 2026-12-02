@@ -113,6 +113,10 @@ The initial pass includes every required stage. Generic instruction replay is no
 does not expose the story. One complete replay of the **whole item evidence sequence**, excluding
 the generic instruction, remains normal. A partial/targeted replay, further complete replay,
 slowing, revealed question/transcript/translation, or declared guessing is recorded assistance.
+Opening the task's provided vocabulary before submission (#151) is separate `vocabulary-help`
+assistance: it needs a confirmation warning, exposes the story and never reveals transcript or
+spoken-choice text. It is offered only for unsubmitted scored guided attempts with authored
+vocabulary, never inside assessment diagnostics; finalized feedback/detail shows the list freely.
 The first required plays of three choice clips are never mistaken for three replays.
 Guided help may reveal content deliberately; feedback remains hidden until submission.
 

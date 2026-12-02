@@ -229,6 +229,7 @@ internal fun ListeningEncounterView(vm: ListeningViewModel, onBack: () -> Unit, 
     var discard by remember { mutableStateOf(false) }
     var vocabulary by rememberSaveable { mutableStateOf<String?>(null) }
     var article by rememberSaveable { mutableStateOf<String?>(null) }
+    var vocabularyAll by rememberSaveable { mutableStateOf(false) }
     val row = vm.encounter
     val passage = vm.passage
     val attempt = vm.attempt
@@ -347,10 +348,14 @@ internal fun ListeningEncounterView(vm: ListeningViewModel, onBack: () -> Unit, 
                         Text(stringResource(R.string.listening_replay_turn, turn.id))
                     }
                 }
-                if (passage.vocabulary.isNotEmpty()) Text(stringResource(R.string.listening_vocabulary), style = MaterialTheme.typography.titleLarge)
-                passage.vocabulary.forEach { word ->
-                    TextButton(onClick = { vocabulary = word.surface }, modifier = Modifier.fillMaxWidth()) {
-                        Text("${word.surface} - ${word.reading}")
+                if (passage.vocabulary.isNotEmpty()) {
+                    Text(stringResource(R.string.listening_vocabulary), style = MaterialTheme.typography.titleLarge)
+                    val bodies = attempt?.vocabularyBodies.orEmpty()
+                    ProvidedVocabulary(passage.vocabulary, { it.word?.takeIf(bodies::containsKey) }, vm.familiarity, vocabularyAll,
+                        { vocabularyAll = it }, vm::retryFamiliarity) { word ->
+                        TextButton(onClick = { vocabulary = word.surface }, modifier = Modifier.fillMaxWidth()) {
+                            Text("${word.surface} - ${word.reading}")
+                        }
                     }
                 }
             }

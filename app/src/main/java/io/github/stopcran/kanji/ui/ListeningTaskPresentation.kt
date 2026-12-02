@@ -3,6 +3,7 @@ package io.github.stopcran.kanji.ui
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.res.stringResource
 import io.github.stopcran.kanji.R
+import io.github.stopcran.kanji.data.VOCABULARY_HELP
 import io.github.stopcran.kanji.core.listening.ListeningTaskType
 import io.github.stopcran.kanji.core.listening.ListeningTaskPackage
 import io.github.stopcran.kanji.core.listening.TaskStage
@@ -59,6 +60,7 @@ internal fun listeningAssistanceLabel(value: String): String = stringResource(wh
     "slower-playback" -> R.string.listening_help_slower_playback
     "recovery-replay" -> R.string.listening_help_recovery_replay
     "text-help" -> R.string.listening_help_transcript
+    VOCABULARY_HELP -> R.string.listening_help_vocabulary
     else -> R.string.listening_help_other
 })
 

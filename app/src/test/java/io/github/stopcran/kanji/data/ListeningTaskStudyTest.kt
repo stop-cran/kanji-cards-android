@@ -145,6 +145,34 @@ class ListeningTaskStudyTest {
         assertTrue(db.reviews().allLog().isEmpty())
     }
 
+    @Test fun vocabularyHelpIsGradedPreSubmitAssistanceThatExposesTheStoryWithoutRevealingText() = runBlocking {
+        val withWords = approvedTask(fixture.task.copy(vocabulary = listOf(ListeningWord("窓", "まど", "window"))))
+        install(listOf(withWords))
+        val unscored = study.start(source, fixture.task.id, study = true)
+        rejected { study.revealVocabulary(unscored) }
+        study.close(unscored)
+        now = now.plusMillis(ListeningPolicy.COOLDOWN_MS + 1)
+        val id = study.start(source, fixture.task.id, extra = true)
+        assertNull(row(id).exposedAtMs)
+        study.revealVocabulary(id)
+        assertNotNull(row(id).exposedAtMs)
+        assertEquals(setOf(VOCABULARY_HELP), state(id).assistance)
+        hearAll(id)
+        study.answer(id, fixture.task.answer)
+        study.submit(id)
+        val frozen = requireNotNull(row(id).responseJson)
+        assertEquals(Grade.Hard.value, state(id).grade)
+        assertTrue(VOCABULARY_HELP in Json.decodeFromString(ListeningTaskAttempt.serializer(), frozen).assistance)
+        rejected { study.revealVocabulary(id) }
+        assertEquals(frozen, row(id).responseJson)
+        study.close(id)
+        install()
+        now = now.plusMillis(ListeningPolicy.COOLDOWN_MS + 1)
+        val plain = study.start(source, fixture.task.id, extra = true)
+        rejected { study.revealVocabulary(plain) }
+        assertTrue(state(plain).assistance.isEmpty())
+    }
+
     @Test fun hiddenLevelAndFormatCandidatesCannotConsumeVisibleFreshSlots() = runBlocking {
         val n4 = (0..9).map { index -> approvedTask(fixture.task.copy(
             id = "n4-hidden-$index", exposureId = "n4-hidden-$index", schemaVersion = 2, jlpt = 4)) }

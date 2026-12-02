@@ -20,6 +20,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import io.github.stopcran.kanji.R
 import io.github.stopcran.kanji.core.listening.*
+import io.github.stopcran.kanji.data.VOCABULARY_HELP
 import io.github.stopcran.kanji.data.presentedOptions
 
 @Composable
@@ -42,6 +43,8 @@ internal fun ListeningTaskEncounterView(vm: ListeningTaskViewModel, onBack: () -
     }
     var discard by remember { mutableStateOf(false) }
     var article by rememberSaveable { mutableStateOf<String?>(null) }
+    var vocabularyPrompt by rememberSaveable { mutableStateOf(false) }
+    var vocabularyAll by rememberSaveable { mutableStateOf(false) }
     val pages = rememberSaveableStateHolder()
     val row = vm.encounter
     val task = vm.task
@@ -107,8 +110,18 @@ internal fun ListeningTaskEncounterView(vm: ListeningTaskViewModel, onBack: () -
                             else OutlinedButton(onClick = vm::help, enabled = !vm.busy) {
                                 Text(stringResource(R.string.listening_help_transcript_translation))
                             }
+                            if (task.vocabulary.isNotEmpty() && row.assessmentId == null) {
+                                if (VOCABULARY_HELP in state.assistance) {
+                                    // revealVocabulary already recorded exposure; the evidence hook would reject audio-choice rows.
+                                    ListeningTaskVocabulary(task, Modifier, words,
+                                        ListeningVocabularyFilter(vm.familiarity, vocabularyAll, { vocabularyAll = it },
+                                            vm::retryFamiliarity)) { word -> vm.pause(); article = word }
+                                } else OutlinedButton(onClick = { vocabularyPrompt = true }, enabled = !vm.busy) {
+                                    Text(stringResource(R.string.listening_vocabulary_help))
+                                }
+                            }
                         } else {
-                            ListeningTaskFeedback(vm) { word -> vm.pause(); article = word }
+                            ListeningTaskFeedback(vm, vocabularyAll, { vocabularyAll = it }) { word -> vm.pause(); article = word }
                             ListeningTaskControls(vm)
                         }
                         if (row.reviewLogId == null) TextButton(onClick = { discard = true }, enabled = !vm.busy) {
@@ -124,6 +137,19 @@ internal fun ListeningTaskEncounterView(vm: ListeningTaskViewModel, onBack: () -
             }
         }
     }
+    if (vocabularyPrompt) AlertDialog(
+        onDismissRequest = { vocabularyPrompt = false },
+        title = { Text(stringResource(R.string.listening_vocabulary_help_title)) },
+        text = { Text(stringResource(R.string.listening_vocabulary_help_warning)) },
+        confirmButton = {
+            TextButton(onClick = { vocabularyPrompt = false; vm.vocabularyHelp() }) {
+                Text(stringResource(R.string.listening_vocabulary_help_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = { vocabularyPrompt = false }) { Text(stringResource(R.string.listening_vocabulary_help_cancel)) }
+        },
+    )
     if (discard) AlertDialog(
         onDismissRequest = { discard = false }, title = { Text(stringResource(R.string.listening_discard_this_encounter)) },
         text = { Text(stringResource(R.string.listening_discard_no_failure)) },
