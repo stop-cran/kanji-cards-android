@@ -55,8 +55,9 @@ fun KanaStudyScreen(
             KanaMode.QuizRomajiToKana -> stringResource(R.string.kana_choose_kana, subject)
             else -> stringResource(kanaModeLabel(mode))
         }
+        val anchor = rememberOptionAnchor()
         Page(title, onBack, ime = mode == KanaMode.TypeKanaToRomaji || mode == KanaMode.TypeRomajiToKana,
-            scrollToTopOnBack = true) {
+            scrollToTopOnBack = true, scroll = anchor.scroll) {
             when (val state = vm.ui) {
                 KanaStudyUi.Loading -> Text(stringResource(R.string.kana_loading))
                 is KanaStudyUi.Empty -> Text(stringResource(when (state.reason) {
@@ -75,8 +76,8 @@ fun KanaStudyScreen(
                         Text(stringResource(R.string.practice_more))
                     }
                 }
-                is KanaStudyUi.QuizQuestion -> QuizQuestion(state, mode, subject, vm)
-                is KanaStudyUi.QuizAnswer -> QuizAnswer(state, mode, vm)
+                is KanaStudyUi.QuizQuestion -> QuizQuestion(state, mode, subject, vm, anchor)
+                is KanaStudyUi.QuizAnswer -> QuizAnswer(state, mode, vm, anchor)
                 is KanaStudyUi.TypeQuestion -> TypeQuestion(state.card.kana, state.card.romaji, state.remaining, mode, subject, vm)
                 is KanaStudyUi.TypeAnswer -> TypeAnswer(state, mode, vm)
                 is KanaStudyUi.DrawQuestion -> DrawQuestion(state, script, vm)
@@ -88,7 +89,7 @@ fun KanaStudyScreen(
 }
 
 @Composable
-private fun QuizQuestion(state: KanaStudyUi.QuizQuestion, mode: KanaMode, subject: String, vm: KanaStudyViewModel) {
+private fun QuizQuestion(state: KanaStudyUi.QuizQuestion, mode: KanaMode, subject: String, vm: KanaStudyViewModel, anchor: OptionAnchor) {
     SessionRemaining(state.remaining)
     val forward = mode == KanaMode.QuizKanaToRomaji
     KanaQuizPrompt(state.card, forward)
@@ -97,9 +98,11 @@ private fun QuizQuestion(state: KanaStudyUi.QuizQuestion, mode: KanaMode, subjec
         textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth(),
     )
-    state.options.forEach { option ->
-        OutlinedButton(onClick = { vm.pick(option) }, modifier = Modifier.fillMaxWidth()) {
-            Text(option, fontSize = 24.sp)
+    AnchoredOptions(anchor.question()) {
+        state.options.forEach { option ->
+            OutlinedButton(onClick = { vm.pick(option) }, modifier = Modifier.fillMaxWidth()) {
+                Text(option, fontSize = 24.sp)
+            }
         }
     }
     OutlinedButton(onClick = { vm.pick(NO_ANSWER) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.kana_dont_know)) }
@@ -117,7 +120,7 @@ private fun KanaQuizPrompt(card: KanaCard, forward: Boolean) {
 }
 
 @Composable
-private fun QuizAnswer(state: KanaStudyUi.QuizAnswer, mode: KanaMode, vm: KanaStudyViewModel) {
+private fun QuizAnswer(state: KanaStudyUi.QuizAnswer, mode: KanaMode, vm: KanaStudyViewModel, anchor: OptionAnchor) {
     val forward = mode == KanaMode.QuizKanaToRomaji
     val expected = if (forward) state.card.romaji else state.card.kana
     val correct = state.picked == expected
@@ -130,16 +133,19 @@ private fun QuizAnswer(state: KanaStudyUi.QuizAnswer, mode: KanaMode, vm: KanaSt
         color = if (correct) correctTextColor() else wrongTextColor(),
         style = MaterialTheme.typography.titleMedium,
         textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(anchor.feedback()),
     )
-    state.options.forEach { option ->
-        AnswerOption(option, when (option) {
-            expected -> Verdict.Correct
-            state.picked -> Verdict.Wrong
-            else -> Verdict.Neutral
-        }, fontSize = 24.sp)
+    AnchoredOptions(anchor.answer()) {
+        state.options.forEach { option ->
+            AnswerOption(option, when (option) {
+                expected -> Verdict.Correct
+                state.picked -> Verdict.Wrong
+                else -> Verdict.Neutral
+            }, fontSize = 24.sp)
+        }
     }
     NextButtons(correct, vm)
+    anchor.Reserve()
 }
 
 @Composable

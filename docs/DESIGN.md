@@ -883,10 +883,13 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
 - **Stable answer layout (#152):** a choice quiz's answer state keeps the question state's vertical geometry so learners find
   the option they just tapped where it was. Answer states retain `SessionRemaining` and the same prompt size/content; the shared
   `AnswerOption` uses `minimumInteractiveComponentSize()` plus `ButtonDefaults.ContentPadding`, matching an `OutlinedButton`'s
-  footprint at any font scale (`PageChromeTest`). Known residual shifts: result/"You chose" lines inserted above the options,
-  Word En→Jp and reading-help prompts that differ between states, and verdict glyph rows (✓/✗) a few dp taller. The planned
-  follow-up keeps result text at the top but scrolls so the tapped option stays at its screen position; Grammar's per-phase
-  scroll reset (#114) keeps the result reachable and can combine with that anchoring.
+  footprint at any font scale (`PageChromeTest`). Result/"You chose" lines stay above the options; `OptionAnchor` (Kanji
+  meaning/readings, Kana choice, Word choices/pictures, Counter choose/noun) then scrolls once per answer by the options'
+  displacement, adds a temporary bottom reserve when the page is too short to scroll that far, and adds blank space above the
+  options when less text precedes them than in the question at scroll 0. The scroll never hides the result line (#114 intent):
+  when the question was already scrolled down, the options may still move. Leaving the answer for a question, intro or summary
+  restores the question's scroll; returning from an article opened in the answer shows the unanchored answer layout.
+  Grammar keeps its per-phase scroll reset (#114) and is not anchored.
 - **Grammar browser (#62, building on #61):** one Browse section follows the ordinary study/scope/focus controls.
   Chapters, topics and article sets are alternate discovery kinds, not a containment hierarchy. All have lists; chapters and
   groups also have roadmaps. Article sets never acquire invented prerequisite arrows; their details show their actual groups'

@@ -237,6 +237,10 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
   Type-in quiz autofocus tests must assert field focus and a settled visible IME before tapping the field; existing click-first checks
   hid Kana's missing focus request. Scope focus effects to question entry, not draft changes, so dismissal remains respected.
   The debug test host also needs manifest `adjustResize`: setting it only after launch still panned on API 29.
+- **Answer option anchoring (#152):** choice screens pass `anchor.scroll` to `Page`, wrap both states' options in
+  `AnchoredOptions(anchor.question()/answer())`, mark the result line (a direct child of Page's content, measured with
+  `positionInParent`) with `feedback()` and compose `anchor.Reserve()` once in every answer layout; without `Reserve` the
+  question's scroll is never restored. Robolectric geometry tests need `@GraphicsMode(NATIVE)` (`PageChromeTest`).
 - **System back:** `BackHandler` in `AppNav` pops the route stack; without it back closes the app.
 - Stateful Back callbacks must be lambdas, not references to local functions capturing snapshots.
   Function-reference equality can hide changed captures from `rememberUpdatedState`, retaining a null loading row.

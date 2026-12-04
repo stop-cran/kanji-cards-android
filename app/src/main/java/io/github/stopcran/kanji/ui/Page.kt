@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -41,9 +42,9 @@ fun Page(
     scrollToTopOnBack: Boolean = false,
     footer: (@Composable ColumnScope.() -> Unit)? = null,
     actionsBelowTitle: Boolean = false,
+    scroll: ScrollState = rememberScrollState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val scroll = rememberScrollState()
     val scope = rememberCoroutineScope()
     val backDescription = stringResource(R.string.back_accessibility)
     // Session pages: Back first returns to the top, so retracing article links does not exit the session by a stray extra tap.

@@ -49,8 +49,10 @@ fun CounterQuizScreen(
     LaunchedEffect(sessionKey) {
         vm.ensureStarted(mode, extra, CounterGroup.fromRoute(sessionKey), CounterScope.fromRoute(sessionKey))
     }
+    val anchor = rememberOptionAnchor()
     Page(stringResource(R.string.counter_quiz_title, stringResource(counterModeLabel(mode))), onBack,
-        ime = mode in listOf(CounterMode.Type, CounterMode.Expression, CounterMode.Reading), scrollToTopOnBack = true) {
+        ime = mode in listOf(CounterMode.Type, CounterMode.Expression, CounterMode.Reading), scrollToTopOnBack = true,
+        scroll = anchor.scroll) {
         if (extra) {
             Text(stringResource(R.string.counter_extra_practice_help), style = MaterialTheme.typography.bodySmall)
         }
@@ -72,22 +74,27 @@ fun CounterQuizScreen(
                 SessionRemaining(s.remaining)
                 Sentence(vm, s.card, filled = false)
                 Text(stringResource(R.string.counter_choose_which), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                s.options.forEach { o -> OutlinedButton(onClick = { vm.pick(o) }, modifier = Modifier.fillMaxWidth()) { Text(vm.index.counterLabel(o)) } }
+                AnchoredOptions(anchor.question()) {
+                    s.options.forEach { o -> OutlinedButton(onClick = { vm.pick(o) }, modifier = Modifier.fillMaxWidth()) { Text(vm.index.counterLabel(o)) } }
+                }
                 DontKnowButton { vm.pick(NO_ANSWER) }
             }
             is CounterUi.ChooseAnswer -> {
                 SessionRemaining(s.remaining)
-                Result(correct = s.correct, gaveUp = s.picked == NO_ANSWER)
+                Result(correct = s.correct, gaveUp = s.picked == NO_ANSWER, anchor)
                 Sentence(vm, s.card, filled = true)
-                s.options.forEach { o ->
-                    AnswerOption(vm.index.counterLabel(o), when {
-                        o == s.file.counter -> Verdict.Correct
-                        o == s.picked -> Verdict.Wrong
-                        else -> Verdict.Neutral
-                    })
+                AnchoredOptions(anchor.answer()) {
+                    s.options.forEach { o ->
+                        AnswerOption(vm.index.counterLabel(o), when {
+                            o == s.file.counter -> Verdict.Correct
+                            o == s.picked -> Verdict.Wrong
+                            else -> Verdict.Neutral
+                        })
+                    }
                 }
                 Details(s.card, s.file.title)
                 NextRow(s.correct, canGuess = true, vm)
+                anchor.Reserve()
             }
             is CounterUi.TypeQuestion -> TypeQuestion(s, vm)
             is CounterUi.ExpressionQuestion -> {
@@ -133,31 +140,36 @@ fun CounterQuizScreen(
                 Text(s.file.counter, fontSize = 72.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 Text(s.file.reading, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Text(stringResource(R.string.counter_which_noun), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                s.options.forEach { o -> OutlinedButton(onClick = { vm.pick(o.id) }, modifier = Modifier.fillMaxWidth()) { Text(o.label) } }
+                AnchoredOptions(anchor.question()) {
+                    s.options.forEach { o -> OutlinedButton(onClick = { vm.pick(o.id) }, modifier = Modifier.fillMaxWidth()) { Text(o.label) } }
+                }
                 DontKnowButton { vm.pick(NO_ANSWER) }
             }
             is CounterUi.NounAnswer -> {
                 SessionRemaining(s.remaining)
                 Text(s.file.counter, fontSize = 72.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 Text(s.file.reading, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                Result(correct = s.correct, gaveUp = s.picked == NO_ANSWER)
-                s.options.forEach { o ->
-                    AnswerOption(o.label, when {
-                        o.id == s.answer.id -> Verdict.Correct
-                        o.id == s.picked -> Verdict.Wrong
-                        else -> Verdict.Neutral
-                    })
+                Result(correct = s.correct, gaveUp = s.picked == NO_ANSWER, anchor)
+                AnchoredOptions(anchor.answer()) {
+                    s.options.forEach { o ->
+                        AnswerOption(o.label, when {
+                            o.id == s.answer.id -> Verdict.Correct
+                            o.id == s.picked -> Verdict.Wrong
+                            else -> Verdict.Neutral
+                        })
+                    }
                 }
                 Sentence(vm, s.answer, filled = true)
                 Details(s.answer, s.file.title)
                 NextRow(s.correct, canGuess = true, vm)
+                anchor.Reserve()
             }
         }
     }
 }
 
 @Composable
-private fun Result(correct: Boolean, gaveUp: Boolean) {
+private fun Result(correct: Boolean, gaveUp: Boolean, anchor: OptionAnchor? = null) {
     Text(
         when {
             correct -> stringResource(R.string.counter_correct)
@@ -165,7 +177,8 @@ private fun Result(correct: Boolean, gaveUp: Boolean) {
             else -> stringResource(R.string.counter_not_quite)
         },
         color = if (correct) correctTextColor() else wrongTextColor(),
-        style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.titleMedium,
+        modifier = Modifier.fillMaxWidth().then(anchor?.feedback() ?: Modifier), textAlign = TextAlign.Center,
     )
 }
 

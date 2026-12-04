@@ -69,11 +69,13 @@ fun WordQuizScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (String) -
     vm.readingTip?.let { tip ->
         WordReadingTipDialog(tip) { vm.closeReadingTip(tip) }
     }
+    val anchor = rememberOptionAnchor()
     Page(
         stringResource(R.string.word_mode_title, stringResource(wordDirectionLabel(direction))),
         onBack,
         ime = direction == WordDirection.Type,
         scrollToTopOnBack = true,
+        scroll = anchor.scroll,
     ) {
         if (extra) {
             Text(stringResource(R.string.word_extra_practice), style = MaterialTheme.typography.bodySmall)
@@ -131,8 +133,10 @@ fun WordQuizScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (String) -
                     textAlign = TextAlign.Center,
                 )
                 if (s.direction == WordDirection.WordToPicture) {
-                    PictureChoices(requireNotNull(s.picture), onPick = { vm.pick(it, origin = s) })
-                } else WordQuizChoices(s) { vm.pick(it, origin = s) }
+                    AnchoredOptions(anchor.question()) {
+                        PictureChoices(requireNotNull(s.picture), onPick = { vm.pick(it, origin = s) })
+                    }
+                } else WordQuizChoices(s, anchor.question()) { vm.pick(it, origin = s) }
                 DontKnowButton { vm.pick(NO_ANSWER, origin = s) }
                 if (s.direction == WordDirection.JpToEn && vm.readingTip == null) {
                     val generation = vm.voiceGeneration
@@ -143,20 +147,22 @@ fun WordQuizScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (String) -
                     }
                 }
             }
-            is WordQuizUi.Answer -> Answer(s, vm, onOpenDoc)
+            is WordQuizUi.Answer -> Answer(s, vm, anchor, onOpenDoc)
         }
     }
 }
 
 @Composable
-internal fun WordQuizChoices(question: WordQuizUi.Question, onPick: (String) -> Unit) {
+internal fun WordQuizChoices(question: WordQuizUi.Question, anchor: Modifier = Modifier, onPick: (String) -> Unit) {
     val japaneseOptions = question.direction in setOf(WordDirection.EnToJp, WordDirection.Picture)
     if (japaneseOptions && question.kanjiHelp.isNotEmpty()) {
         Text(stringResource(R.string.word_kanji_options_legend), style = MaterialTheme.typography.bodySmall)
     }
-    question.options.forEach { option ->
-        OutlinedButton(onClick = { onPick(option.word) }, modifier = Modifier.fillMaxWidth()) {
-            WordOptionLabel(option.label, if (japaneseOptions) question.kanjiHelp[option.word] else null)
+    AnchoredOptions(anchor) {
+        question.options.forEach { option ->
+            OutlinedButton(onClick = { onPick(option.word) }, modifier = Modifier.fillMaxWidth()) {
+                WordOptionLabel(option.label, if (japaneseOptions) question.kanjiHelp[option.word] else null)
+            }
         }
     }
 }
@@ -312,7 +318,7 @@ private fun TypeAnswer(s: WordQuizUi.TypeAnswer, vm: WordQuizViewModel, onOpenDo
 }
 
 @Composable
-private fun Answer(s: WordQuizUi.Answer, vm: WordQuizViewModel, onOpenDoc: (String) -> Unit) {
+private fun Answer(s: WordQuizUi.Answer, vm: WordQuizViewModel, anchor: OptionAnchor, onOpenDoc: (String) -> Unit) {
     SessionRemaining(s.remaining)
     if (s.direction == WordDirection.Picture) {
         val picture = requireNotNull(s.picture)
@@ -333,20 +339,22 @@ private fun Answer(s: WordQuizUi.Answer, vm: WordQuizViewModel, onOpenDoc: (Stri
         },
         color = if (s.correct) correctTextColor() else wrongTextColor(),
         style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(anchor.feedback()),
         textAlign = TextAlign.Center,
     )
     s.pickedWord?.takeIf { !s.correct && s.direction != WordDirection.Reading }?.let {
         Text(stringResource(R.string.you_chose, it.word, it.reading, it.title), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
-    if (s.direction == WordDirection.WordToPicture) {
-        PictureChoices(requireNotNull(s.picture), picked = s.picked)
-    } else s.options.forEach { o ->
-        AnswerOption(o.label, when {
-            o.word == s.key -> Verdict.Correct
-            o.word == s.picked -> Verdict.Wrong
-            else -> Verdict.Neutral
-        })
+    AnchoredOptions(anchor.answer()) {
+        if (s.direction == WordDirection.WordToPicture) {
+            PictureChoices(requireNotNull(s.picture), picked = s.picked)
+        } else s.options.forEach { o ->
+            AnswerOption(o.label, when {
+                o.word == s.key -> Verdict.Correct
+                o.word == s.picked -> Verdict.Wrong
+                else -> Verdict.Neutral
+            })
+        }
     }
     s.heard?.let { VoiceHeard(it) { vm.retry(s) } }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
@@ -354,6 +362,7 @@ private fun Answer(s: WordQuizUi.Answer, vm: WordQuizViewModel, onOpenDoc: (Stri
         if (s.correct) OutlinedButton(onClick = { vm.next(guessed = true, origin = s) }) { Text(stringResource(R.string.i_guessed)) }
     }
     ArticleSection(s.correct, "w:${s.word.word}:${s.picked}:${s.remaining}", s.word.body, "words/${s.word.word}.md", onOpenDoc)
+    anchor.Reserve()
 }
 
 @Composable

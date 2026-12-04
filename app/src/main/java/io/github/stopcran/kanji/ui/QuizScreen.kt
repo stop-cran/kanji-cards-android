@@ -34,7 +34,8 @@ import io.github.stopcran.kanji.data.splitSep
 @Composable
 fun QuizScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (String) -> Unit, onPracticeMore: () -> Unit, vm: QuizViewModel = serviceViewModel(sessionKey) { QuizViewModel(it) }) {
     LaunchedEffect(sessionKey) { vm.ensureStarted(sessionKey.endsWith(":extra")) }
-    Page(stringResource(R.string.quiz_title), onBack, scrollToTopOnBack = true) {
+    val anchor = rememberOptionAnchor()
+    Page(stringResource(R.string.quiz_title), onBack, scrollToTopOnBack = true, scroll = anchor.scroll) {
         when (val s = vm.ui) {
             QuizUi.Loading -> Text(stringResource(R.string.loading), Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
             is QuizUi.Empty -> Text(stringResource(s.messageId))
@@ -49,13 +50,15 @@ fun QuizScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (String) -> Un
                 SessionRemaining(s.remaining)
                 Text(s.card.kanji, fontSize = bigKanjiSize(120), fontFamily = s.font.family(), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 Text(stringResource(R.string.what_does_it_mean), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-                s.options.forEach { o ->
-                    OutlinedButton(onClick = { vm.pick(o.kanji) }, modifier = Modifier.fillMaxWidth()) { Text(o.title) }
+                AnchoredOptions(anchor.question()) {
+                    s.options.forEach { o ->
+                        OutlinedButton(onClick = { vm.pick(o.kanji) }, modifier = Modifier.fillMaxWidth()) { Text(o.title) }
+                    }
                 }
                 DontKnowButton { vm.pick(NO_ANSWER) }
                 VoiceButton(s.options.map { it.title }, { i, heard -> vm.pick(s.options[i].kanji, heard) }, language = vm.contentLanguage)
             }
-            is QuizUi.Answer -> AnswerState(s, vm, onOpenDoc)
+            is QuizUi.Answer -> AnswerState(s, vm, anchor, onOpenDoc)
         }
     }
 }
@@ -75,7 +78,7 @@ private fun StudyState(s: QuizUi.Study, vm: QuizViewModel, onOpenDoc: (String) -
 }
 
 @Composable
-private fun AnswerState(s: QuizUi.Answer, vm: QuizViewModel, onOpenDoc: (String) -> Unit) {
+private fun AnswerState(s: QuizUi.Answer, vm: QuizViewModel, anchor: OptionAnchor, onOpenDoc: (String) -> Unit) {
     SessionRemaining(s.remaining)
     Text(s.card.kanji, fontSize = bigKanjiSize(120), fontFamily = s.font.family(), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     Text(
@@ -86,18 +89,20 @@ private fun AnswerState(s: QuizUi.Answer, vm: QuizViewModel, onOpenDoc: (String)
         },
         color = if (s.correct) correctTextColor() else wrongTextColor(),
         style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(anchor.feedback()),
         textAlign = TextAlign.Center,
     )
     s.options.firstOrNull { it.kanji == s.picked && !s.correct }?.let {
         Text(stringResource(R.string.you_chose_that_is, it.title, it.kanji), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
-    s.options.forEach { o ->
-        AnswerOption(o.title, when {
-            o.kanji == s.card.kanji -> Verdict.Correct
-            o.kanji == s.picked -> Verdict.Wrong
-            else -> Verdict.Neutral
-        })
+    AnchoredOptions(anchor.answer()) {
+        s.options.forEach { o ->
+            AnswerOption(o.title, when {
+                o.kanji == s.card.kanji -> Verdict.Correct
+                o.kanji == s.picked -> Verdict.Wrong
+                else -> Verdict.Neutral
+            })
+        }
     }
     s.heard?.let { VoiceHeard(it, vm::retry) }
     Text(stringResource(R.string.plain_value, s.card.title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 4.dp))
@@ -106,4 +111,5 @@ private fun AnswerState(s: QuizUi.Answer, vm: QuizViewModel, onOpenDoc: (String)
         if (s.correct) OutlinedButton(onClick = { vm.next(guessed = true) }) { Text(stringResource(R.string.i_guessed)) }
     }
     ArticleSection(s.correct, "q:${s.card.kanji}:${s.picked}:${s.remaining}", s.card.body, "kanji/${s.card.kanji}.md", onOpenDoc)
+    anchor.Reserve()
 }

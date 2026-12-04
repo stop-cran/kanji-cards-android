@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -127,6 +128,100 @@ class PageChromeTest {
             val answer = rule.onNodeWithTag("answer").getUnclippedBoundsInRoot().height
             assertEquals("${case.first} at ${scale}x", button.value, answer.value, 0.5f)
         }
+    }
+
+    /**
+     * Question (phase 0), answer (1) and intro card (2) in a fixed-height Page below a session counter; the answer adds a result
+     * line and [inserted] above the options, while [hint] precedes only the question's.
+     */
+    private fun anchoredQuiz(prompt: Int, inserted: Int, tail: Int, hint: Int = 0): androidx.compose.runtime.MutableIntState {
+        val phase = androidx.compose.runtime.mutableIntStateOf(0)
+        rule.setContent {
+            MaterialTheme {
+                Box(Modifier.height(480.dp)) {
+                    val anchor = rememberOptionAnchor()
+                    Page("Quiz", scroll = anchor.scroll) {
+                        SessionRemaining(3)
+                        if (phase.intValue == 2) {
+                            repeat(40) { Text("Intro $it") }
+                        } else if (phase.intValue == 0) {
+                            Box(Modifier.height((prompt + hint).dp))
+                            AnchoredOptions(anchor.question()) {
+                                repeat(4) { Box(Modifier.testTag("option$it")) { OutlinedButton({}, Modifier.fillMaxWidth()) { Text("q$it") } } }
+                            }
+                        } else {
+                            Text("Not quite", Modifier.fillMaxWidth().testTag("result").then(anchor.feedback()))
+                            Box(Modifier.height(prompt.dp))
+                            Box(Modifier.height(inserted.dp))
+                            AnchoredOptions(anchor.answer()) {
+                                repeat(4) { Box(Modifier.testTag("option$it")) { AnswerOption("a$it", Verdict.Neutral) } }
+                            }
+                            repeat(tail) { Text("Detail $it") }
+                            anchor.Reserve()
+                        }
+                    }
+                }
+            }
+        }
+        return phase
+    }
+
+    private fun counterTop() = rule.onNodeWithText("Questions left: 3").getUnclippedBoundsInRoot().top
+
+    private fun optionTop(index: Int) = rule.onNodeWithTag("option$index").getUnclippedBoundsInRoot().top
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun answerKeepsOptionsWhereTheyWereOnALongPage() {
+        val phase = anchoredQuiz(prompt = 200, inserted = 0, tail = 30)
+        val before = optionTop(3)
+        val counter = counterTop()
+        phase.intValue = 1
+        rule.waitForIdle()
+        assertEquals(before.value, optionTop(3).value, 1f)
+        rule.onNodeWithTag("result").assertIsDisplayed()
+        assert(counterTop() < counter) { "anchoring was expected to scroll the counter up" }
+        phase.intValue = 2
+        rule.waitForIdle()
+        assertEquals(counter.value, counterTop().value, 1f)
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun shortAnswerPageReservesRoomToKeepOptionsInPlace() {
+        val phase = anchoredQuiz(prompt = 80, inserted = 0, tail = 0)
+        val before = optionTop(0)
+        phase.intValue = 1
+        rule.waitForIdle()
+        assertEquals(before.value, optionTop(0).value, 1f)
+        rule.onNodeWithTag("result").assertIsDisplayed()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun resultLineStaysVisibleWhenOptionsCannotStayInPlace() {
+        val phase = anchoredQuiz(prompt = 300, inserted = 200, tail = 10)
+        rule.onNodeWithTag("option3").performScrollTo()
+        val before = optionTop(0)
+        phase.intValue = 1
+        rule.waitForIdle()
+        val result = rule.onNodeWithTag("result").assertIsDisplayed().getUnclippedBoundsInRoot()
+        val page = rule.onNodeWithText("Quiz").getUnclippedBoundsInRoot()
+        assert(result.top >= page.bottom) { "result at ${result.top} hidden under title ending at ${page.bottom}" }
+        assert(optionTop(0) > before) { "options were expected to move down when the result line limits scrolling" }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun answerWithLessTextAboveKeepsOptionsInPlace() {
+        val phase = anchoredQuiz(prompt = 100, inserted = 0, tail = 0, hint = 120)
+        val before = optionTop(0)
+        phase.intValue = 1
+        rule.waitForIdle()
+        assertEquals(before.value, optionTop(0).value, 1f)
+        phase.intValue = 0
+        rule.waitForIdle()
+        assertEquals(before.value, optionTop(0).value, 1f)
     }
 
     @Test

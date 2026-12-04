@@ -36,7 +36,8 @@ fun KanjiReadingScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (Strin
     LaunchedEffect(sessionKey) { vm.ensureStarted(sessionKey.endsWith(":extra")) }
     val app = LocalContext.current.applicationContext as KanjiApp
     val unlockRule by app.settings.unlockRule.collectAsState()
-    Page(stringResource(R.string.kanji_readings_title), onBack, scrollToTopOnBack = true) {
+    val anchor = rememberOptionAnchor()
+    Page(stringResource(R.string.kanji_readings_title), onBack, scrollToTopOnBack = true, scroll = anchor.scroll) {
         when (val s = vm.ui) {
             ReadingUi.Loading -> Text(stringResource(R.string.loading), Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
             is ReadingUi.Empty -> Text(
@@ -54,18 +55,20 @@ fun KanjiReadingScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (Strin
                 Text(s.card.kanji, fontSize = bigKanjiSize(120), fontFamily = s.font.family(), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 Text(stringResource(R.string.pick_the, stringResource(readingKindLabel(s.question.kind))),
                     modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)
-                s.question.options.forEach { o ->
-                    OutlinedButton(onClick = { vm.pick(o.key) }, modifier = Modifier.fillMaxWidth()) { Text(o.label) }
+                AnchoredOptions(anchor.question()) {
+                    s.question.options.forEach { o ->
+                        OutlinedButton(onClick = { vm.pick(o.key) }, modifier = Modifier.fillMaxWidth()) { Text(o.label) }
+                    }
                 }
                 DontKnowButton { vm.pick(NO_ANSWER) }
             }
-            is ReadingUi.Answer -> AnswerState(s, vm, onOpenDoc)
+            is ReadingUi.Answer -> AnswerState(s, vm, anchor, onOpenDoc)
         }
     }
 }
 
 @Composable
-private fun AnswerState(s: ReadingUi.Answer, vm: KanjiReadingViewModel, onOpenDoc: (String) -> Unit) {
+private fun AnswerState(s: ReadingUi.Answer, vm: KanjiReadingViewModel, anchor: OptionAnchor, onOpenDoc: (String) -> Unit) {
     val kind = s.question.kind
     val right = s.question.options.first { it.key == s.question.correctKey }.label
     val kindLabel = stringResource(readingKindLabel(kind))
@@ -79,19 +82,21 @@ private fun AnswerState(s: ReadingUi.Answer, vm: KanjiReadingViewModel, onOpenDo
         },
         color = if (s.correct) correctTextColor() else wrongTextColor(),
         style = MaterialTheme.typography.titleMedium,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().then(anchor.feedback()),
         textAlign = TextAlign.Center,
     )
     if (!s.correct && s.pickedBelongsTo.isNotEmpty()) {
         Text(stringResource(R.string.reading_chosen_kanji_readings, s.pickedBelongsTo.joinToString("、")),
             style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
-    s.question.options.forEach { o ->
-        AnswerOption(o.label, when {
-            o.key == s.question.correctKey -> Verdict.Correct
-            o.key == s.picked -> Verdict.Wrong
-            else -> Verdict.Neutral
-        })
+    AnchoredOptions(anchor.answer()) {
+        s.question.options.forEach { o ->
+            AnswerOption(o.label, when {
+                o.key == s.question.correctKey -> Verdict.Correct
+                o.key == s.picked -> Verdict.Wrong
+                else -> Verdict.Neutral
+            })
+        }
     }
     Text(stringResource(R.string.reading_all_card_readings, s.card.title, s.allReadings.joinToString("、")),
         style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
@@ -100,6 +105,7 @@ private fun AnswerState(s: ReadingUi.Answer, vm: KanjiReadingViewModel, onOpenDo
         if (s.correct) OutlinedButton(onClick = { vm.next(guessed = true) }) { Text(stringResource(R.string.i_guessed)) }
     }
     ArticleSection(s.correct, "r:${s.card.kanji}:${s.picked}:${s.remaining}", s.card.body, "kanji/${s.card.kanji}.md", onOpenDoc)
+    anchor.Reserve()
 }
 
 private fun readingKindLabel(kind: io.github.stopcran.kanji.core.reading.ReadingKind): Int =
