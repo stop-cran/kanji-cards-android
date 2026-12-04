@@ -1,8 +1,26 @@
 package io.github.stopcran.kanji.ui
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.height
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -18,6 +36,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28], application = Application::class)
@@ -77,6 +96,37 @@ class PageChromeTest {
         ).assertIsDisplayed()
         rule.onNodeWithText("Close").performClick()
         rule.onNodeWithText("About questions left").assertDoesNotExist()
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun answerOptionOccupiesTheSameHeightAsTheQuestionButton() {
+        val long = "a rather long meaning that wraps onto a second line on a narrow screen"
+        val cases = listOf("wind" to TextUnit.Unspecified, "か" to 24.sp, long to TextUnit.Unspecified)
+        val fontScale = mutableFloatStateOf(1f)
+        val current = mutableStateOf(cases.first())
+        rule.setContent {
+            val density = LocalDensity.current
+            CompositionLocalProvider(LocalDensity provides Density(density.density, fontScale.floatValue)) {
+                MaterialTheme {
+                    val (text, fontSize) = current.value
+                    Column(Modifier.width(240.dp)) {
+                        Box(Modifier.testTag("button")) {
+                            OutlinedButton(onClick = {}, modifier = Modifier.fillMaxWidth()) { Text(text, fontSize = fontSize) }
+                        }
+                        Box(Modifier.testTag("answer")) { AnswerOption(text, Verdict.Neutral, fontSize) }
+                    }
+                }
+            }
+        }
+        for (scale in listOf(1f, 2f)) for (case in cases) {
+            fontScale.floatValue = scale
+            current.value = case
+            rule.waitForIdle()
+            val button = rule.onNodeWithTag("button").getUnclippedBoundsInRoot().height
+            val answer = rule.onNodeWithTag("answer").getUnclippedBoundsInRoot().height
+            assertEquals("${case.first} at ${scale}x", button.value, answer.value, 0.5f)
+        }
     }
 
     @Test

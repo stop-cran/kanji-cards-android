@@ -313,12 +313,14 @@ private fun TypeAnswer(s: WordQuizUi.TypeAnswer, vm: WordQuizViewModel, onOpenDo
 
 @Composable
 private fun Answer(s: WordQuizUi.Answer, vm: WordQuizViewModel, onOpenDoc: (String) -> Unit) {
+    SessionRemaining(s.remaining)
     if (s.direction == WordDirection.Picture) {
         val picture = requireNotNull(s.picture)
         val target = picture.question.target.scene
         SceneBitmap(picture.images.getValue(target.image), target.description)
     }
-    WordQuizWord(AnnotatedString(s.word.word), s.font, 56.sp)
+    val wordFirst = s.direction == WordDirection.JpToEn || s.direction == WordDirection.Reading || s.direction == WordDirection.WordToPicture
+    WordQuizWord(AnnotatedString(s.word.word), s.font, if (wordFirst) 64.sp else 56.sp)
     Text(stringResource(R.string.value_dash_detail, s.word.reading, s.word.title), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     s.picture?.question?.target?.scene?.let {
         Text("${it.sense}: ${it.description}", style = MaterialTheme.typography.bodyMedium)

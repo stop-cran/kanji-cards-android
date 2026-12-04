@@ -1,5 +1,6 @@
 package io.github.stopcran.kanji.ui
 
+import io.github.stopcran.kanji.core.kana.KanaCard
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
@@ -90,12 +91,7 @@ fun KanaStudyScreen(
 private fun QuizQuestion(state: KanaStudyUi.QuizQuestion, mode: KanaMode, subject: String, vm: KanaStudyViewModel) {
     SessionRemaining(state.remaining)
     val forward = mode == KanaMode.QuizKanaToRomaji
-    Text(
-        if (forward) state.card.kana else state.card.romaji,
-        fontSize = if (forward) 104.sp else 54.sp,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-    )
+    KanaQuizPrompt(state.card, forward)
     Text(
         if (forward) stringResource(R.string.kana_choose_romaji) else stringResource(R.string.kana_choose_kana, subject),
         textAlign = TextAlign.Center,
@@ -109,11 +105,24 @@ private fun QuizQuestion(state: KanaStudyUi.QuizQuestion, mode: KanaMode, subjec
     OutlinedButton(onClick = { vm.pick(NO_ANSWER) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.kana_dont_know)) }
 }
 
+/** The question prompt, repeated unchanged on the answer screen so the options keep their position. */
+@Composable
+private fun KanaQuizPrompt(card: KanaCard, forward: Boolean) {
+    Text(
+        if (forward) card.kana else card.romaji,
+        fontSize = if (forward) 104.sp else 54.sp,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+    )
+}
+
 @Composable
 private fun QuizAnswer(state: KanaStudyUi.QuizAnswer, mode: KanaMode, vm: KanaStudyViewModel) {
-    val expected = if (mode == KanaMode.QuizKanaToRomaji) state.card.romaji else state.card.kana
+    val forward = mode == KanaMode.QuizKanaToRomaji
+    val expected = if (forward) state.card.romaji else state.card.kana
     val correct = state.picked == expected
-    Text(state.card.kana, fontSize = 80.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    SessionRemaining(state.remaining)
+    KanaQuizPrompt(state.card, forward)
     Text(
         if (correct) stringResource(R.string.kana_correct) else if (state.picked == NO_ANSWER) {
             stringResource(R.string.kana_answer_is, expected)
@@ -124,18 +133,11 @@ private fun QuizAnswer(state: KanaStudyUi.QuizAnswer, mode: KanaMode, vm: KanaSt
         modifier = Modifier.fillMaxWidth(),
     )
     state.options.forEach { option ->
-        val answer = option == expected
-        Text(
-            option,
-            color = when {
-                answer -> correctTextColor()
-                option == state.picked -> wrongTextColor()
-                else -> MaterialTheme.colorScheme.onSurface
-            },
-            style = MaterialTheme.typography.bodyLarge,
-            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-            textAlign = TextAlign.Center,
-        )
+        AnswerOption(option, when (option) {
+            expected -> Verdict.Correct
+            state.picked -> Verdict.Wrong
+            else -> Verdict.Neutral
+        }, fontSize = 24.sp)
     }
     NextButtons(correct, vm)
 }

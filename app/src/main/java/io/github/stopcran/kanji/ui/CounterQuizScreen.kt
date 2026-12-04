@@ -76,6 +76,7 @@ fun CounterQuizScreen(
                 DontKnowButton { vm.pick(NO_ANSWER) }
             }
             is CounterUi.ChooseAnswer -> {
+                SessionRemaining(s.remaining)
                 Result(correct = s.correct, gaveUp = s.picked == NO_ANSWER)
                 Sentence(vm, s.card, filled = true)
                 s.options.forEach { o ->
@@ -136,11 +137,10 @@ fun CounterQuizScreen(
                 DontKnowButton { vm.pick(NO_ANSWER) }
             }
             is CounterUi.NounAnswer -> {
+                SessionRemaining(s.remaining)
+                Text(s.file.counter, fontSize = 72.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                Text(s.file.reading, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Result(correct = s.correct, gaveUp = s.picked == NO_ANSWER)
-                Text(
-                    vm.index.counterLabel(s.file.counter), style = MaterialTheme.typography.headlineMedium,
-                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth(),
-                )
                 s.options.forEach { o ->
                     AnswerOption(o.label, when {
                         o.id == s.answer.id -> Verdict.Correct

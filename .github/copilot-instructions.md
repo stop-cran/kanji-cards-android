@@ -186,6 +186,8 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
   plural resources) for separators and punctuation. Check both locales for duplicate IDs and placeholder/plural parity.
   Home help geometry tests need Robolectric native graphics and the real Page padding. For button labels, compare actual
   line bounds and complete, non-ellipsized text: `hasVisualOverflow` can flag a wider paragraph allocation even when glyphs fit.
+  Without `@GraphicsMode(NATIVE)` every height came out equal, so `PageChromeTest`'s answer-footprint check passed unfixed.
+  If Gradle reports a just-edited test task as up to date, rerun with `--no-watch-fs` and check the result XML for the case.
 - **Method findings during localization:** reproduce and adjudicate failures before changing app behavior (the API-29
   autofocus test host needed manifest resize, not a production layout rewrite). In the same fix batch, record reusable
   verified mechanisms in the relevant app/content instructions with the finding/evidence; correct/review code and run

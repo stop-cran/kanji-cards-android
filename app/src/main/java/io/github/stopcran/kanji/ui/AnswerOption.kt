@@ -17,6 +17,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 
@@ -35,9 +37,13 @@ private val WrongRed = Color(0xFFC62828)
 
 enum class Verdict { Correct, Wrong, Neutral }
 
-/** An option row on the answer screen. Not a disabled button: the verdict is also spelled out in text and for screen readers, not colour alone. */
+/**
+ * An option row on the answer screen. Not a disabled button: the verdict is also spelled out in text and for screen readers, not colour alone.
+ * It occupies the same height as the question's [OutlinedButton] (40 dp plus the 48 dp touch-target margin), so options do not move
+ * between the two states; [fontSize] matches a question button with enlarged text.
+ */
 @Composable
-fun AnswerOption(label: String, verdict: Verdict) {
+fun AnswerOption(label: String, verdict: Verdict, fontSize: TextUnit = TextUnit.Unspecified) {
     val look = when (verdict) {
         Verdict.Correct -> Look(CorrectGreen, Color.White, "✓ ")
         Verdict.Wrong -> Look(WrongRed, Color.White, "✗ ")
@@ -52,10 +58,11 @@ fun AnswerOption(label: String, verdict: Verdict) {
         color = look.container,
         contentColor = look.content,
         shape = ButtonDefaults.shape,
-        modifier = Modifier.fillMaxWidth().semantics(mergeDescendants = true) { contentDescription = spoken },
+        modifier = Modifier.minimumInteractiveComponentSize().fillMaxWidth()
+            .semantics(mergeDescendants = true) { contentDescription = spoken },
     ) {
-        Box(Modifier.heightIn(min = ButtonDefaults.MinHeight).padding(horizontal = 24.dp, vertical = 8.dp), contentAlignment = Alignment.Center) {
-            Text(look.mark + label, style = MaterialTheme.typography.labelLarge)
+        Box(Modifier.heightIn(min = ButtonDefaults.MinHeight).padding(ButtonDefaults.ContentPadding), contentAlignment = Alignment.Center) {
+            Text(look.mark + label, style = MaterialTheme.typography.labelLarge, fontSize = fontSize)
         }
     }
 }

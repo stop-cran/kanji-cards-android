@@ -76,7 +76,8 @@ private fun StudyState(s: QuizUi.Study, vm: QuizViewModel, onOpenDoc: (String) -
 
 @Composable
 private fun AnswerState(s: QuizUi.Answer, vm: QuizViewModel, onOpenDoc: (String) -> Unit) {
-    Text(s.card.kanji, fontSize = bigKanjiSize(96), fontFamily = s.font.family(), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    SessionRemaining(s.remaining)
+    Text(s.card.kanji, fontSize = bigKanjiSize(120), fontFamily = s.font.family(), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     Text(
         when {
             s.correct -> stringResource(R.string.answer_correct)

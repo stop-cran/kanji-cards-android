@@ -69,7 +69,8 @@ private fun AnswerState(s: ReadingUi.Answer, vm: KanjiReadingViewModel, onOpenDo
     val kind = s.question.kind
     val right = s.question.options.first { it.key == s.question.correctKey }.label
     val kindLabel = stringResource(readingKindLabel(kind))
-    Text(s.card.kanji, fontSize = bigKanjiSize(96), fontFamily = s.font.family(), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    SessionRemaining(s.remaining)
+    Text(s.card.kanji, fontSize = bigKanjiSize(120), fontFamily = s.font.family(), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     Text(
         when {
             s.correct -> stringResource(R.string.correct_reading_kind, kindLabel)
