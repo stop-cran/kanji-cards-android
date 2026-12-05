@@ -247,12 +247,28 @@ private data class WordTextAutoSize(val maximum: TextUnit) : TextAutoSize {
     }
 }
 
+/**
+ * Content-supplied spelling hint for typed answers only. It must never join [WordQuizPrompt], which English-to-Japanese
+ * choices share: there it would point at the correct option among same-reading spellings.
+ */
+@Composable
+internal fun WordTypingHint(word: WordEntity) {
+    val hint = word.typingHint ?: return
+    Text(
+        stringResource(R.string.word_type_spelling_hint, hint),
+        style = MaterialTheme.typography.bodyMedium,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
 @Composable
 private fun TypeQuestion(s: WordQuizUi.TypeQuestion, vm: WordQuizViewModel) {
     val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(s) { runCatching { focus.requestFocus() } }
     SessionRemaining(s.remaining)
     WordQuizPrompt(s.word, WordDirection.Type, s.font, big = true)
+    WordTypingHint(s.word)
     Text(stringResource(R.string.word_type_spelling_prompt), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     if (s.word.word != s.word.reading) {
         Text(stringResource(R.string.word_type_reading_partial), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)

@@ -84,6 +84,12 @@ object ContentParser {
     const val GRAMMAR_PARSER_EPOCH = 6
     const val KANJI_READING_PARSER_EPOCH = 1
     const val KANJI_MEANING_PARSER_EPOCH = 1
+    /** Advances when newly retained word metadata (e.g. `typing_hint`) must be reimported from an unchanged revision. */
+    const val WORD_PARSER_EPOCH = 1
+    const val MAX_TYPING_HINT_CODE_POINTS = 32
+    /** Characters that would make `typing_hint` anything other than one plain YAML scalar. */
+    const val TYPING_HINT_FORBIDDEN = "[]{}'\"#:&*!|>%@`\\"
+    private val TYPING_HINT_YAML_NULLS = setOf("~", "null", "Null", "NULL")
     const val MAX_QUIZ_DISTRACTORS = 3
     const val MAX_IMAGE_BYTES = 150 * 1024
     val IMAGE_PATH = Regex("images/[^/\\\\\\s]+\\.webp")
@@ -637,6 +643,7 @@ object ContentParser {
             },
             image = image,
             imageScene = if (image != null) scene else null,
+            typingHint = fm.wordTypingHint(),
         )
     }
 
@@ -687,6 +694,20 @@ object ContentParser {
             throw ContentException("'jlpt' must be $expected")
         }
         return field.rawValue.toInt()
+    }
+
+    /**
+     * Optional plain-text spelling hint for typed answers. Like a malformed picture reference, a malformed or duplicated
+     * hint costs the word its hint only, so a bad hint can never remove an otherwise valid card.
+     */
+    private fun FrontMatter.Parsed.wordTypingHint(): String? {
+        val field = entries.filter { it.key == "typing_hint" }.singleOrNull()?.takeIf { !it.indented } ?: return null
+        val hint = field.rawValue
+        val codePoints = hint.codePointCount(0, hint.length)
+        val valid = hint.isNotBlank() && codePoints <= MAX_TYPING_HINT_CODE_POINTS &&
+            hint.none { it.isISOControl() || it in TYPING_HINT_FORBIDDEN } &&
+            hint !in TYPING_HINT_YAML_NULLS && !hint.startsWith("- ") && !hint.startsWith("? ")
+        return hint.takeIf { valid }
     }
 
     private fun FrontMatter.Parsed.wordIdList(key: String, word: String): List<String> {

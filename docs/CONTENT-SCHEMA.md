@@ -97,6 +97,15 @@ What the app enforces when importing (`core/content/ContentParser.kt`, `FrontMat
   aliases/tags, escape sequences, embedded commas/matching quotes, duplicate declarations and multiline shadowing are rejected. This is not full YAML.
   References must resolve to successfully imported words in the same snapshot; invalid referencing files are skipped with path-specific
   problems, including references made dangling when another invalid word is skipped. Kanji front-matter behavior is unchanged.
+- Optional word `typing_hint: 扌` is a short spelling hint shown only under the English prompt of Words → Type (#153), for example to
+  tell 搾る (`扌`) from 絞る (`糸`). It is never shown in English → Japanese choices, other directions, study cards or the article view,
+  because those share the prompt's title and tags and a hint there would identify the correct option. It does not change options,
+  grading, accepted spellings or tags. Write one top-level, unindented `typing_hint:` with a plain, unquoted, single-line value of
+  1–32 code points; it must not contain `[ ] { } ' " # : & * ! | > % @` `` ` `` `\` or control characters, must not be `~` or a `null`
+  spelling, and must not start with `- ` or `? `. An invalid or duplicated value drops only the hint (the word still imports).
+  Block/multi-line forms (`typing_hint: |`, an indented continuation line) break the existing plain-key header rule and skip the whole
+  file, in old and new clients alike. Older clients ignore the key. The value is shown verbatim after a localized "Spelling hint:"
+  caption, so author it in a form that reads in every UI language (a radical or kanji component rather than an English sentence).
 - Word stacks stay cumulative: N5 contains level 5, N4 contains levels 4 and 5, and "All words" includes unlevelled words too. The same
   selection drives quiz sessions, home counts, reminders and N5 advancement. Existing unlock and per-direction scheduling rules still apply.
 - Review state is keyed by (content source `owner/repo` lowercased, stack, item, mode, reading), so content edits never reset scheduling;

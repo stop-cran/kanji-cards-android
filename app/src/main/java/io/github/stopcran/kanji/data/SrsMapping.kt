@@ -47,7 +47,7 @@ fun KanjiEntity.toQuizCard() = QuizCard(kanji, title, tags.splitSep(), distracto
 
 fun WordArticle.toEntity(sourceId: String) = WordEntity(
     sourceId, word, reading, title, type, kanji.joinSep(), tags.joinSep(), body, jlpt,
-    quizExclusions.joinSep(), quizDistractors.joinSep(), image, imageScene, quizImage,
+    quizExclusions.joinSep(), quizDistractors.joinSep(), image, imageScene, quizImage, typingHint,
 )
 
 fun WordEntity.toCard() = WordCard(

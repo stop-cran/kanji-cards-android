@@ -44,6 +44,7 @@ Historical rows below are not claims that every version was shipped.
 | 24 | ecadf2177c260909da03914c88b08759 | Reading checkpoint | 2132a02 | reserved | yes |
 | 25 | bb4bd6ed0ae5d551d26ef9d695be95b2 | Main, Reading schema retained | c4314c6 | released | yes |
 | 26 | ecadf2177c260909da03914c88b08759 | Main, Reading captures and quizzes | 03cd1d91 | released | yes |
+| 27 | 8d6699dc505422ca392b56cab08970c3 | Typing-only spelling hints (#153) | this branch | reserved | yes |
 
 Version 26 is published in **main's source and schema export**, including Reading integration `03cd1d91`.
 V23's debug/test APK native integration and preservation acceptance passed; the signed release remains uninstalled

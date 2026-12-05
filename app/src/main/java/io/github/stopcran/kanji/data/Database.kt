@@ -59,6 +59,8 @@ data class WordEntity(
     val image: String? = null,
     val imageScene: String? = null,
     val quizImage: String? = image,
+    /** Typed-answer-only spelling hint; null when the content supplies none. */
+    val typingHint: String? = null,
 )
 
 /** A verified scene picture (WebP bytes), replaced together with the rest of the snapshot. */
@@ -199,6 +201,7 @@ data class SyncMetaEntity(
     @ColumnInfo(defaultValue = "0") val readingParserEpoch: Int = 0,
     val readingProblem: String? = null,
     val contentRevision: String? = null,
+    @ColumnInfo(defaultValue = "0") val wordParserEpoch: Int = 0,
 )
 
 /** Durable source authority for the last accepted candidate or intentional built-in selection. */
@@ -270,14 +273,14 @@ interface ContentDao {
     fun observeKanjiLite(sourceId: String): Flow<List<KanjiEntity>>
 
     @Query(
-        "SELECT sourceId, word, reading, title, type, kanji, tags, '' AS body, jlpt, quizExclusions, quizDistractors, image, imageScene, quizImage " +
-            "FROM words WHERE sourceId = :sourceId ORDER BY word"
+        "SELECT sourceId, word, reading, title, type, kanji, tags, '' AS body, jlpt, quizExclusions, quizDistractors, image, imageScene, quizImage, " +
+            "typingHint FROM words WHERE sourceId = :sourceId ORDER BY word"
     )
     fun observeWordsLite(sourceId: String): Flow<List<WordEntity>>
 
     @Query(
-        "SELECT sourceId, word, reading, title, type, kanji, tags, '' AS body, jlpt, quizExclusions, quizDistractors, image, imageScene, quizImage " +
-            "FROM words WHERE sourceId = :sourceId ORDER BY word"
+        "SELECT sourceId, word, reading, title, type, kanji, tags, '' AS body, jlpt, quizExclusions, quizDistractors, image, imageScene, quizImage, " +
+            "typingHint FROM words WHERE sourceId = :sourceId ORDER BY word"
     )
     suspend fun wordsLite(sourceId: String): List<WordEntity>
 
@@ -703,7 +706,7 @@ interface ReviewDao {
         ReadingEntity::class, ReadingImageEntity::class, ReadingReaderEntity::class, ReadingReaderImageEntity::class, ReadingReaderWordEntity::class,
         ReadingWordIntentEntity::class, ReadingProgressEntity::class, ReadingQuizEntity::class,
     ],
-    version = 26,
+    version = 27,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -713,6 +716,14 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun listeningTasks(): ListeningTaskDao
     abstract fun sourceAcceptance(): SourceAcceptanceDao
     abstract fun reading(): ReadingDao
+}
+
+/** Typing-only spelling hints (#153); the epoch forces a reimport so hints reach caches of unchanged revisions. */
+val MIGRATION_26_27 = object : androidx.room.migration.Migration(26, 27) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE words ADD COLUMN typingHint TEXT")
+        db.execSQL("ALTER TABLE sync_meta ADD COLUMN wordParserEpoch INTEGER NOT NULL DEFAULT 0")
+    }
 }
 
 val MIGRATION_22_23 = object : androidx.room.migration.Migration(22, 23) {

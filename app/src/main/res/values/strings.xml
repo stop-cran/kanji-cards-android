@@ -987,6 +987,7 @@
     <string name="word_question_picture_word">Which word fits this picture?</string>
     <string name="word_question_word_picture">Which picture fits this word?</string>
     <string name="word_type_spelling_prompt">Type the word’s Japanese spelling.</string>
+    <string name="word_type_spelling_hint">Spelling hint: %1$s</string>
     <string name="word_type_reading_partial">Reading alone counts as partial recall.</string>
     <string name="word_type_answer_give_up">No problem — here it is</string>
     <string name="word_type_answer_kana_only">Reading recalled — spelling needs practice</string>

@@ -112,6 +112,7 @@ private fun io.github.stopcran.kanji.core.content.ParsedContent.toSyncMeta(sourc
     (curriculum as? GrammarCurriculumState.Invalid)?.reason,
     kanjiReadingParserEpoch = ContentParser.KANJI_READING_PARSER_EPOCH,
     kanjiMeaningParserEpoch = ContentParser.KANJI_MEANING_PARSER_EPOCH,
+    wordParserEpoch = ContentParser.WORD_PARSER_EPOCH,
     baseLanguage = manifest.baseLanguage,
     targetLanguage = manifest.targetLanguage,
     readingParserEpoch = io.github.stopcran.kanji.core.readingtext.ReadingContent.PARSER_EPOCH,
@@ -302,7 +303,8 @@ class ContentSync(
         val meta = db.content().meta(source.id)
         return (meta?.kanjiReadingParserEpoch ?: 0) < ContentParser.KANJI_READING_PARSER_EPOCH ||
             (meta?.readingParserEpoch ?: 0) < io.github.stopcran.kanji.core.readingtext.ReadingContent.PARSER_EPOCH ||
-            (meta?.kanjiMeaningParserEpoch ?: 0) < ContentParser.KANJI_MEANING_PARSER_EPOCH
+            (meta?.kanjiMeaningParserEpoch ?: 0) < ContentParser.KANJI_MEANING_PARSER_EPOCH ||
+            (meta?.wordParserEpoch ?: 0) < ContentParser.WORD_PARSER_EPOCH
     }
 
     private suspend fun needsParserRefresh(source: RepoSource): Boolean =

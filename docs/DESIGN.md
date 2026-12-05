@@ -105,7 +105,7 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   frozen 17 client only after the structural 17→18→19 bridge; schema 18/19 identities must not be repurposed.
   Older readers ignore the field and remain unprotected; bounded upgraded owner testing does not certify
   installed older APKs, universal semantic uniqueness, physical devices or general release.
-- Word `words/<word>.md` (`word`, `reading`, `title`, `type`, `kanji` list, `tags`, optional `jlpt`, `quiz_exclusions` and `quiz_distractors`).
+- Word `words/<word>.md` (`word`, `reading`, `title`, `type`, `kanji` list, `tags`, optional `jlpt`, `quiz_exclusions`, `quiz_distractors` and `typing_hint`).
   An explicit community vocabulary level takes precedence over kanji difficulty; only omission enables the legacy fallback (see §5).
   Word tags remain free-form: no JLPT tags are required or generated, and level metadata does not affect quiz tag scoring.
 - `articles/*.md` free-form; `strokes/<char>.json` KanjiVG-derived geometry in a 109-unit box with optional `orderVariants`.
@@ -339,6 +339,10 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
 - **Typed words** (`WordType`, `core/words/TypedAnswer.kt`): English prompt, free-text answer, no options. Gate is `WordDirection.gate` (established Review memory in EnToJp).
   Exact written form or a same-title/same-type synonym = Good; kana reading of a kanji word = Hard (re-asked); else Again. IME conversion is accepted as typed;
   kana-to-kanji recall is left to other modes. No first-success cap. Its new items share the daily `newBudget`.
+  A content-supplied `typing_hint` (#153) appears only below the Type prompt (`WordTypingHint`), never in the shared `WordQuizPrompt`:
+  EnToJp shows the same title/tags beside choices such as 搾る/絞る, so a hint or an ordinary tag there would reveal the answer.
+  The hint does not change grading or make alternate spellings equivalent. Room v27 stores `words.typingHint`; `sync_meta.wordParserEpoch`
+  (`ContentParser.WORD_PARSER_EPOCH`) makes an upgraded client reimport an unchanged revision once to pick up hints old clients dropped.
 - Grades: wrong = Again (FSRS schedules it about 10 minutes later in a learning state; the quiz view models also re-insert it about 3 cards
   later in the same session, and that re-insert is session-only); right = Good; "I guessed" = Hard. Easy is never used (with 4 options a
   fast answer is often luck). Drawing: clean = Good, recognised with stroke mistakes = Hard, not recognised or given up = Again.

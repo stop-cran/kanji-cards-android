@@ -34,7 +34,7 @@ class ReadingSchemaMigrationTest {
 
     private fun openDatabase(): AppDatabase = Room.databaseBuilder(context, AppDatabase::class.java, name)
         .openHelperFactory(PreservingSQLiteOpenHelperFactory())
-        .addMigrations(MIGRATION_21_25, MIGRATION_22_25, MIGRATION_23_26, MIGRATION_24_26, MIGRATION_25_26)
+        .addMigrations(MIGRATION_21_25, MIGRATION_22_25, MIGRATION_23_26, MIGRATION_24_26, MIGRATION_25_26, MIGRATION_26_27)
         .allowMainThreadQueries()
         .build()
 
@@ -170,7 +170,7 @@ class ReadingSchemaMigrationTest {
         repeat(2) {
             val db = openDatabase()
             try {
-                assertEquals(26, db.openHelper.writableDatabase.version)
+                assertEquals(27, db.openHelper.writableDatabase.version)
                 val reader = checkNotNull(db.reading().reader(source, "article", "capture"))
                 assertEquals("revision", reader.revision)
                 assertEquals(25, reader.scrollOffset)
