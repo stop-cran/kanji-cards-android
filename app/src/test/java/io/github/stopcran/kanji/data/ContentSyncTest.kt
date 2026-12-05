@@ -728,17 +728,22 @@ class KanjiReadingSyncTest {
         assertEquals(downloads + 1, http.downloads)
     }
 
-    /** #153: a same-head, same-version deck that already carried `typing_hint` is reimported once after the upgrade. */
+    /** #153/#155: a same-head, same-version deck is reimported once when word typing metadata is newly retained. */
     @Test
-    fun wordEpochRefreshesTypingHintsOnceForSameHeadVersionThroughFullAndLiteMappings() = runBlocking {
-        fun word(word: String, hint: String?) = ("---\nword: $word\nreading: しぼる\ntitle: to squeeze $word\nkanji: []\n" +
-            (if (hint == null) "" else "typing_hint: $hint\n") + "---\nBody\n").toByteArray()
+    fun wordEpochRefreshesTypingMetadataOnceForSameHeadVersionThroughFullAndLiteMappings() = runBlocking {
+        fun word(word: String, hint: String?, alternative: String? = null) =
+            ("---\nword: $word\nreading: しぼる\ntitle: to squeeze $word\nkanji: []\n" +
+                (if (hint == null) "" else "typing_hint: $hint\n") +
+                (if (alternative == null) "" else "typing_alternatives: [$alternative]\n") + "---\nBody\n").toByteArray()
         http.archiveBytes = archiveFiles("v1", mapOf(
             "kanji/日.md" to kanjiMd("日", "sun").toByteArray(),
-            "words/搾る.md" to word("搾る", "扌"), "words/絞る.md" to word("絞る", "糸"), "words/猫.md" to word("猫", null),
+            "words/搾る.md" to word("搾る", "扌", "絞る"),
+            "words/絞る.md" to word("絞る", "糸"),
+            "words/猫.md" to word("猫", null),
         ))
         assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
         val hints = mapOf("搾る" to "扌", "絞る" to "糸", "猫" to null)
+        val alternatives = mapOf("搾る" to listOf("絞る"), "絞る" to emptyList(), "猫" to emptyList())
         // Simulates the pre-#153 import of the same snapshot: the hint column was not populated then.
         db.openHelper.writableDatabase.execSQL("UPDATE words SET typingHint = NULL")
         assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
@@ -756,6 +761,10 @@ class KanjiReadingSyncTest {
         assertEquals(hints, db.content().wordsLite(source.id).associate { it.word to it.typingHint })
         assertEquals(hints, db.content().observeWordsLite(source.id).first().associate { it.word to it.typingHint })
         assertEquals(hints, db.content().observeWords(source.id).first().associate { it.word to it.typingHint })
+        assertEquals(alternatives, db.content().words(source.id).associate { it.word to it.toCard().typingAlternatives })
+        assertEquals(alternatives, db.content().wordsLite(source.id).associate { it.word to it.toCard().typingAlternatives })
+        assertEquals(alternatives, db.content().observeWordsLite(source.id).first().associate { it.word to it.toCard().typingAlternatives })
+        assertEquals(alternatives, db.content().observeWords(source.id).first().associate { it.word to it.toCard().typingAlternatives })
         assertEquals(history, db.reviews().allStates() to db.reviews().allLog())
         assertEquals(ContentParser.WORD_PARSER_EPOCH, db.content().meta(source.id)!!.wordParserEpoch)
         assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)

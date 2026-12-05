@@ -15,7 +15,13 @@ import org.junit.Test
 import java.time.Instant
 
 class TypedAnswerTest {
-    private fun card(word: String, reading: String, title: String, type: String? = "wago") = WordCard(word, reading, title, type, emptyList())
+    private fun card(
+        word: String,
+        reading: String,
+        title: String,
+        type: String? = "wago",
+        alternatives: List<String> = emptyList(),
+    ) = WordCard(word, reading, title, type, emptyList(), typingAlternatives = alternatives)
 
     private val joke = card("冗談", "じょうだん", "joke; jest")
     private val look = card("見る", "みる", "to see")
@@ -50,6 +56,28 @@ class TypedAnswerTest {
         assertEquals(TypedVerdict.Exact, verdict("観る", look))
         assertEquals(TypedVerdict.KanaOnly, verdict("みる", look))
         assertEquals(watch, TypedAnswer.grade("観る", look, all).matched)
+    }
+
+    @Test
+    fun explicitAlternativeIsExactOnlyForItsOwningPromptAndDoesNotImplyTransitivity() {
+        val target = card("ちょっと", "ちょっと", "a little; somewhat", alternatives = listOf("少し"))
+        val alternative = card("少し", "すこし", "a little; a bit")
+        val transitiveOnly = card("少々", "しょうしょう", "a little")
+        val cards = listOf(target, alternative, transitiveOnly)
+
+        val accepted = TypedAnswer.grade("少し", target, cards)
+        assertEquals(TypedVerdict.Alternative, accepted.verdict)
+        assertEquals(alternative, accepted.matched)
+        assertTrue(accepted.ok)
+        assertEquals(TypedVerdict.Wrong, TypedAnswer.grade("ちょっと", alternative, cards).verdict)
+        assertEquals(TypedVerdict.Wrong, TypedAnswer.grade("少々", target, cards).verdict)
+    }
+
+    @Test
+    fun anAlternativeReadingAloneRemainsKanaOnly() {
+        val target = card("見る", "みる", "to see", alternatives = listOf("観る"))
+        val alternative = card("観る", "みる", "to watch")
+        assertEquals(TypedVerdict.KanaOnly, TypedAnswer.grade("みる", target, listOf(target, alternative)).verdict)
     }
 
     @Test

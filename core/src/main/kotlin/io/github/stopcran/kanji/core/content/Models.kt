@@ -64,6 +64,8 @@ data class WordArticle(
     val scenes: List<WordScene> = emptyList(),
     /** Short spelling hint shown only when the learner types the word; never in choice or reverse prompts. */
     val typingHint: String? = null,
+    /** Exact written-word IDs accepted only for this word's Type prompt. */
+    val typingAlternatives: List<String> = emptyList(),
 ) {
     val quizImage: String? get() = scenes.firstOrNull { it.quizEligible }?.image
 }

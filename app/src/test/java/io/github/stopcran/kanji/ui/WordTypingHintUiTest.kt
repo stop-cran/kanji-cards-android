@@ -20,6 +20,7 @@ import io.github.stopcran.kanji.data.AppDatabase
 import io.github.stopcran.kanji.data.ReviewStateEntity
 import io.github.stopcran.kanji.data.Settings
 import io.github.stopcran.kanji.data.WordEntity
+import io.github.stopcran.kanji.data.joinSep
 import java.util.Locale
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -49,6 +50,7 @@ class WordTypingHintUiTest {
 
     private lateinit var db: AppDatabase
     private lateinit var services: Services
+    private lateinit var viewModel: WordQuizViewModel
     private val source get() = services.settings.source.value.id
     private val stack = WordStacks.n5.id
 
@@ -78,15 +80,23 @@ class WordTypingHintUiTest {
         db.close()
     }
 
-    private val readings = mapOf("搾る" to "しぼる", "絞る" to "しぼる", "締める" to "しめる", "閉める" to "しめる", "猫" to "ねこ")
+    private val readings = mapOf(
+        "搾る" to "しぼる", "絞る" to "しぼる", "締める" to "しめる", "閉める" to "しめる", "猫" to "ねこ",
+        "ちょっと" to "ちょっと", "少し" to "すこし",
+    )
 
     /** Installs [words] due now; [later] words complete the deck but are not due in this session. */
-    private fun install(vararg words: Pair<String, String?>, direction: WordDirection, later: List<String> = emptyList()) =
+    private fun install(
+        vararg words: Pair<String, String?>,
+        direction: WordDirection,
+        later: List<String> = emptyList(),
+        alternatives: Map<String, List<String>> = emptyMap(),
+    ) =
         runBlocking {
             (words.toList() + later.map { it to null }).forEachIndexed { index, (word, hint) ->
                 db.content().insertWords(listOf(
                     WordEntity(source, word, readings.getValue(word), "Meaning $index", "verb", "", "", "Body", 5,
-                        typingHint = hint),
+                        typingHint = hint, typingAlternatives = alternatives[word].orEmpty().joinSep()),
                 ))
                 val due = if (word in later) Long.MAX_VALUE / 2 else 999L
                 for (mode in setOf(WordDirection.JpToEn.mode, direction.gate.mode, direction.mode)) {
@@ -99,6 +109,7 @@ class WordTypingHintUiTest {
     private fun mount(direction: WordDirection): androidx.compose.runtime.MutableState<Context> {
         val context = mutableStateOf(english)
         val vm = WordQuizViewModel(services)
+        viewModel = vm
         rule.setContent {
             CompositionLocalProvider(
                 LocalContext provides context.value,
@@ -167,6 +178,28 @@ class WordTypingHintUiTest {
             for (radical in listOf("扌", "糸", "門")) {
                 rule.onNodeWithText(radical, substring = true).assertDoesNotExist()
             }
+        }
+    }
+
+    @Test
+    fun authoredAlternativeIsExplicitlyAcceptedInEnglishAndRussianFeedback() {
+        install(
+            "ちょっと" to null,
+            direction = WordDirection.Type,
+            later = listOf("少し"),
+            alternatives = mapOf("ちょっと" to listOf("少し")),
+        )
+        val context = mount(WordDirection.Type)
+        viewModel.onDraft("少し")
+        viewModel.submit()
+        for (locale in listOf(english, russian, english)) {
+            rule.runOnIdle { context.value = locale }
+            val russianLocale = locale === russian
+            rule.onNodeWithText(
+                if (russianLocale) "Правильно — допустимый вариант ответа: 少し"
+                else "Correct — accepted alternative: 少し",
+            ).assertIsDisplayed()
+            rule.onNodeWithText(if (russianLocale) "Вы ввели: 少し" else "You typed 少し").assertIsDisplayed()
         }
     }
 }

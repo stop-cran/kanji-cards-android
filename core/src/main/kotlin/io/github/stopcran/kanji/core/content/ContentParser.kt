@@ -84,8 +84,8 @@ object ContentParser {
     const val GRAMMAR_PARSER_EPOCH = 6
     const val KANJI_READING_PARSER_EPOCH = 1
     const val KANJI_MEANING_PARSER_EPOCH = 1
-    /** Advances when newly retained word metadata (e.g. `typing_hint`) must be reimported from an unchanged revision. */
-    const val WORD_PARSER_EPOCH = 1
+    /** Advances when newly retained word metadata (e.g. `typing_hint`, `typing_alternatives`) needs reimport. */
+    const val WORD_PARSER_EPOCH = 2
     const val MAX_TYPING_HINT_CODE_POINTS = 32
     /** Characters that would make `typing_hint` anything other than one plain YAML scalar. */
     const val TYPING_HINT_FORBIDDEN = "[]{}'\"#:&*!|>%@`\\"
@@ -259,9 +259,15 @@ object ContentParser {
         while (true) {
             val wordIds = words.mapTo(hashSetOf()) { it.word }
             val removed = words.removeAll { word ->
-                val missing = word.quizExclusions.filter { it !in wordIds }
-                if (missing.isEmpty()) false else {
-                    problems += "words/${word.word}.md: 'quiz_exclusions' references missing words: ${missing.joinToString(", ")}"
+                val missingExclusions = word.quizExclusions.filter { it !in wordIds }
+                val missingAlternatives = word.typingAlternatives.filter { it !in wordIds }
+                if (missingExclusions.isEmpty() && missingAlternatives.isEmpty()) false else {
+                    if (missingExclusions.isNotEmpty()) {
+                        problems += "words/${word.word}.md: 'quiz_exclusions' references missing words: ${missingExclusions.joinToString(", ")}"
+                    }
+                    if (missingAlternatives.isNotEmpty()) {
+                        problems += "words/${word.word}.md: 'typing_alternatives' references missing words: ${missingAlternatives.joinToString(", ")}"
+                    }
                     true
                 }
             }
@@ -644,6 +650,7 @@ object ContentParser {
             image = image,
             imageScene = if (image != null) scene else null,
             typingHint = fm.wordTypingHint(),
+            typingAlternatives = fm.wordIdList("typing_alternatives", word),
         )
     }
 

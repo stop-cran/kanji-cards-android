@@ -338,13 +338,14 @@ private fun TypeAnswer(s: WordQuizUi.TypeAnswer, vm: WordQuizViewModel, onOpenDo
         when {
             s.gaveUp -> stringResource(R.string.word_type_answer_give_up)
             verdict == TypedVerdict.Exact -> stringResource(R.string.answer_correct)
+            verdict == TypedVerdict.Alternative -> stringResource(R.string.word_type_answer_alternative, s.typed)
             verdict == TypedVerdict.KanaOnly -> stringResource(R.string.word_type_answer_kana_only)
             else -> stringResource(R.string.answer_not_quite)
         },
         color = when (verdict) {
             TypedVerdict.Wrong -> wrongTextColor()
             TypedVerdict.KanaOnly -> MaterialTheme.colorScheme.onSurface
-            TypedVerdict.Exact -> correctTextColor()
+            TypedVerdict.Exact, TypedVerdict.Alternative -> correctTextColor()
         },
         style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.fillMaxWidth(),

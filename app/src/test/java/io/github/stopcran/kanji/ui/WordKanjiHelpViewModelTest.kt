@@ -440,6 +440,45 @@ class WordKanjiHelpViewModelTest {
     }
 
     @Test
+    fun authoredTypedAlternativeRecordsOneGoodOnlyForTheAskedWord() = runBlocking {
+        val target = "ちょっと"
+        val accepted = "少し"
+        db.content().insertWords(listOf(
+            WordEntity(source, target, target, "a little; somewhat", "adverb", "", "", "target body", 5,
+                typingAlternatives = accepted),
+            WordEntity(source, accepted, "すこし", "a little; a bit", "adverb", "", "", "alternate body", 5),
+        ))
+        for (word in listOf(target, accepted)) {
+            for (mode in listOf("WordJpEn", "WordEnJp")) {
+                db.reviews().putState(ReviewStateEntity(source, stack, word, mode, "Review", 3.0, 5.0, 999, 500, 2, 0))
+            }
+            val due = if (word == target) 999L else Long.MAX_VALUE / 2
+            db.reviews().putState(
+                ReviewStateEntity(source, stack, word, "WordType", "Review", 3.0, 5.0, due, 500, 2, 0),
+            )
+        }
+        val vm = WordQuizViewModel(services)
+        vm.ensureStarted(WordDirection.Type, false)
+        withTimeout(10_000) { while (vm.ui is WordQuizUi.Loading) delay(10) }
+        val question = vm.ui as WordQuizUi.TypeQuestion
+        assertEquals(target, question.word.word)
+        vm.onDraft(accepted)
+        vm.submit()
+        val answer = vm.ui as WordQuizUi.TypeAnswer
+        assertEquals(io.github.stopcran.kanji.core.words.TypedVerdict.Alternative, answer.result.verdict)
+        assertTrue(db.reviews().allLog().isEmpty())
+
+        vm.next(origin = answer)
+        withTimeout(10_000) { db.withTransaction {} }
+        assertEquals(listOf(target), db.reviews().allLog().map { it.kanji })
+        assertEquals(3, db.reviews().allLog().single().grade)
+        assertEquals(3, db.reviews().states(source, stack, "WordType").single { it.kanji == target }.reps)
+        assertEquals(2, db.reviews().states(source, stack, "WordType").single { it.kanji == accepted }.reps)
+        vm.leaveSession()
+        db.withTransaction {}
+    }
+
+    @Test
     fun readingTypingAllAndThematicDecksDoNotOfferAnswerHelp() {
         install()
         gate()

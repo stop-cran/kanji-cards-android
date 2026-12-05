@@ -77,6 +77,8 @@ data class WordCard(
     val quizDistractors: List<String> = emptyList(),
     /** images/<name>.webp of the scene picture, or null. */
     val image: String? = null,
+    /** Exact written-word IDs accepted only for this word's Type prompt. */
+    val typingAlternatives: List<String> = emptyList(),
 )
 
 /** Ask for a separate reading only when the written word contains kanji, not just a different kana script. */

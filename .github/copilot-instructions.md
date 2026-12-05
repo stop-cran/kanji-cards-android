@@ -278,7 +278,10 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
 - Word `typing_hint` (#153) renders only in Words → Type (`WordTypingHint`), never in the shared `WordQuizPrompt`: EnToJp shows the
   same title/tags beside 搾る/絞る-style choices, so a hint or tag there leaks the answer. Word header keys must stay plain single-line
   entries; a block value fails the whole file through `FrontMatter`, while invalid single-line hints drop only the hint.
-  Advance `ContentParser.WORD_PARSER_EPOCH` when newly retained word metadata must be reimported from an unchanged revision.
+  `typing_alternatives` is separate exact-answer metadata scoped to the owning Type prompt; it is authored by explicit word ID, never
+  inferred or made reciprocal/transitive, and credits only the asked word. Its strict list parsing skips malformed words and dangling
+  references cascade through the retained snapshot. Room v28 stores alternatives while preserving v27 hints. Advance
+  `ContentParser.WORD_PARSER_EPOCH` when newly retained word metadata must be reimported from an unchanged revision.
 - Word Reading requires an ideograph in the written word, not just different spelling/reading or nonempty kanji metadata.
   Use the shared code-point-aware `hasReadingToLearn` filter for all admission paths; retain excluded kana-only words' saved progress.
 - Word unlock counts reuse `WordQueues.eligible`, not queue length (which is budget/due constrained). Review phase, repetition count

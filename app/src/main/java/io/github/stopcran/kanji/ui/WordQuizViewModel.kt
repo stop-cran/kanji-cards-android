@@ -411,7 +411,12 @@ class WordQuizViewModel(
 
     private fun nextTyped(a: WordQuizUi.TypeAnswer) {
         val verdict = a.result.verdict
-        val result = session.answer(a.word.word, a.result.ok, weak = verdict == TypedVerdict.KanaOnly, countsAsCorrect = verdict == TypedVerdict.Exact)
+        val result = session.answer(
+            a.word.word,
+            a.result.ok,
+            weak = verdict == TypedVerdict.KanaOnly,
+            countsAsCorrect = verdict == TypedVerdict.Exact || verdict == TypedVerdict.Alternative,
+        )
         if (result.record) record(a.word.word, result.grade, null)
         showNext()
     }

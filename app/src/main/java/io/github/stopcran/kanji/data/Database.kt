@@ -61,6 +61,8 @@ data class WordEntity(
     val quizImage: String? = image,
     /** Typed-answer-only spelling hint; null when the content supplies none. */
     val typingHint: String? = null,
+    /** Exact word IDs accepted only for this word's Type prompt; joined with the existing list separator. */
+    @ColumnInfo(defaultValue = "''") val typingAlternatives: String = "",
 )
 
 /** A verified scene picture (WebP bytes), replaced together with the rest of the snapshot. */
@@ -274,13 +276,13 @@ interface ContentDao {
 
     @Query(
         "SELECT sourceId, word, reading, title, type, kanji, tags, '' AS body, jlpt, quizExclusions, quizDistractors, image, imageScene, quizImage, " +
-            "typingHint FROM words WHERE sourceId = :sourceId ORDER BY word"
+            "typingHint, typingAlternatives FROM words WHERE sourceId = :sourceId ORDER BY word"
     )
     fun observeWordsLite(sourceId: String): Flow<List<WordEntity>>
 
     @Query(
         "SELECT sourceId, word, reading, title, type, kanji, tags, '' AS body, jlpt, quizExclusions, quizDistractors, image, imageScene, quizImage, " +
-            "typingHint FROM words WHERE sourceId = :sourceId ORDER BY word"
+            "typingHint, typingAlternatives FROM words WHERE sourceId = :sourceId ORDER BY word"
     )
     suspend fun wordsLite(sourceId: String): List<WordEntity>
 
@@ -706,7 +708,7 @@ interface ReviewDao {
         ReadingEntity::class, ReadingImageEntity::class, ReadingReaderEntity::class, ReadingReaderImageEntity::class, ReadingReaderWordEntity::class,
         ReadingWordIntentEntity::class, ReadingProgressEntity::class, ReadingQuizEntity::class,
     ],
-    version = 27,
+    version = 28,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -723,6 +725,13 @@ val MIGRATION_26_27 = object : androidx.room.migration.Migration(26, 27) {
     override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE words ADD COLUMN typingHint TEXT")
         db.execSQL("ALTER TABLE sync_meta ADD COLUMN wordParserEpoch INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+/** Prompt-specific accepted word spellings (#155). The new metadata defaults empty for every existing word. */
+val MIGRATION_27_28 = object : androidx.room.migration.Migration(27, 28) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE words ADD COLUMN typingAlternatives TEXT NOT NULL DEFAULT ''")
     }
 }
 

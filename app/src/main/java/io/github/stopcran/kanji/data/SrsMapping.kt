@@ -47,12 +47,12 @@ fun KanjiEntity.toQuizCard() = QuizCard(kanji, title, tags.splitSep(), distracto
 
 fun WordArticle.toEntity(sourceId: String) = WordEntity(
     sourceId, word, reading, title, type, kanji.joinSep(), tags.joinSep(), body, jlpt,
-    quizExclusions.joinSep(), quizDistractors.joinSep(), image, imageScene, quizImage, typingHint,
+    quizExclusions.joinSep(), quizDistractors.joinSep(), image, imageScene, quizImage, typingHint, typingAlternatives.joinSep(),
 )
 
 fun WordEntity.toCard() = WordCard(
     word, reading, title, type, kanji.splitSep(), tags.splitSep(), jlpt,
-    quizExclusions.splitSep(), quizDistractors.splitSep(), quizImage,
+    quizExclusions.splitSep(), quizDistractors.splitSep(), quizImage, typingAlternatives = typingAlternatives.splitSep(),
 )
 
 fun WordSceneEntity.toPictureScene() = PictureScene(

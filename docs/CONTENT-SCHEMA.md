@@ -106,6 +106,14 @@ What the app enforces when importing (`core/content/ContentParser.kt`, `FrontMat
   Block/multi-line forms (`typing_hint: |`, an indented continuation line) break the existing plain-key header rule and skip the whole
   file, in old and new clients alike. Older clients ignore the key. The value is shown verbatim after a localized "Spelling hint:"
   caption, so author it in a form that reads in every UI language (a radical or kanji component rather than an English sentence).
+- Optional word `typing_alternatives: [other-word]` explicitly lists exact written-word IDs accepted for this word's Words → Type prompt
+  only. It is not inferred from titles, tags, readings, gloss overlap or `quiz_exclusions`; each direction must be authored separately,
+  with no automatic reciprocity or transitive closure. The listed spelling earns Good for the asked word only; it does not change the
+  alternate word's review state. A reading by itself remains partial recall unless that exact written form is separately listed.
+  Declare it once as an unquoted, unindented key and an inline string list, using the same strict ID syntax as `quiz_exclusions`.
+  Malformed declarations reject that word; references to missing or otherwise rejected words skip the referencing word with a
+  path-specific problem, cascading until all retained references resolve. Room v28 stores this metadata, and word parser epoch 2
+  reimports unchanged revisions. Older clients ignore it, so publish a compatible client before relying on accepted alternatives.
 - Word stacks stay cumulative: N5 contains level 5, N4 contains levels 4 and 5, and "All words" includes unlevelled words too. The same
   selection drives quiz sessions, home counts, reminders and N5 advancement. Existing unlock and per-direction scheduling rules still apply.
 - Review state is keyed by (content source `owner/repo` lowercased, stack, item, mode, reading), so content edits never reset scheduling;

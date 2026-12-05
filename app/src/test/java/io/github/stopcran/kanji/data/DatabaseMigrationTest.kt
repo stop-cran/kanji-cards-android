@@ -85,7 +85,7 @@ class KanjiReadingMigrationTest {
             MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12,
             MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
             MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_25, MIGRATION_22_25,
-            MIGRATION_25_26, MIGRATION_26_27,
+            MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
         )
         .allowMainThreadQueries()
         .build()
@@ -181,7 +181,7 @@ class KanjiReadingMigrationTest {
             db.content().putMeta(db.content().meta(sources.first())!!.copy(kanjiMeaningParserEpoch = 1))
         }
         withDatabase { db ->
-            assertEquals(27, db.openHelper.readableDatabase.version)
+            assertEquals(28, db.openHelper.readableDatabase.version)
             assertEquals("月", db.content().kanji(sources.first()).single().quizExclusions)
             assertEquals("月", db.content().kanjiLite(sources.first()).single().quizExclusions)
             assertEquals("", db.content().kanji(sources.last()).single().quizExclusions)
@@ -293,7 +293,7 @@ class DatabaseMigrationTest {
             MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12,
             MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16, MIGRATION_16_17,
             MIGRATION_17_18, MIGRATION_18_19, MIGRATION_19_20, MIGRATION_20_21, MIGRATION_21_25, MIGRATION_22_25,
-            MIGRATION_25_26, MIGRATION_26_27,
+            MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
         )
         .allowMainThreadQueries()
         .build()
@@ -446,7 +446,7 @@ class DatabaseMigrationTest {
         }
         repeat(2) {
             withDatabase { db ->
-                assertEquals(27, db.openHelper.writableDatabase.version)
+                assertEquals(28, db.openHelper.writableDatabase.version)
                 assertEquals(
                     ReviewStateEntity(sources.first(), "all", "日", "KanjiOn", "Review", 12.5, 5.0, 999, 500, 3, 1, "にち"),
                     db.reviews().allStates().single(),
@@ -522,7 +522,7 @@ class DatabaseMigrationTest {
         }
         repeat(2) {
             withDatabase { db ->
-                assertEquals(27, db.openHelper.writableDatabase.version)
+                assertEquals(28, db.openHelper.writableDatabase.version)
                 assertEquals(
                     ReviewStateEntity(source, GRAMMAR_STACK, "alpha-a-0", "Grammar", "Review", 12.5, 5.0, 999, 500, 3, 1),
                     db.reviews().allStates().single(),
