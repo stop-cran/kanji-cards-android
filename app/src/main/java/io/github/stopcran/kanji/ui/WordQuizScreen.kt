@@ -89,8 +89,7 @@ fun WordQuizScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (String) -
                 SessionRemaining(s.remaining)
                 Text(stringResource(R.string.new_word), style = MaterialTheme.typography.labelMedium)
                 WordQuizPrompt(s.word, WordDirection.JpToEn, s.font, big = true, help = s.help, onRead = { vm.openReadingTip(s) })
-                Text(s.word.reading, style = MaterialTheme.typography.titleMedium,
-                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+                WordReadingLabel(s.word)
                 Text(s.word.title, style = MaterialTheme.typography.headlineSmall,
                     textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().semantics { heading() })
                 s.word.type?.takeIf { it.isNotBlank() }?.let {
@@ -263,6 +262,44 @@ internal fun WordTypingHint(word: WordEntity) {
 }
 
 @Composable
+internal fun WordReadingLabel(word: WordEntity) {
+    if (word.reading != word.word) {
+        Text(word.reading, style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+@Composable
+internal fun WordFeedbackTitle(word: WordEntity) {
+    val detail = if (word.reading == word.word) word.title
+    else stringResource(R.string.value_dash_detail, word.reading, word.title)
+    Text(detail, style = MaterialTheme.typography.titleMedium,
+        textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+}
+
+@Composable
+internal fun WordChosenDetail(word: String, reading: String, title: String) {
+    val detail = if (reading == word) {
+        stringResource(R.string.you_chose_that_is, word, title)
+    } else {
+        stringResource(R.string.you_chose, word, reading, title)
+    }
+    Text(detail, style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+}
+
+@Composable
+internal fun WordTypedMatchDetail(typed: String, reading: String, title: String) {
+    val detail = if (typed == reading) {
+        stringResource(R.string.word_you_typed_match_no_duplicate_reading, typed, title)
+    } else {
+        stringResource(R.string.word_you_typed_match, typed, reading, title)
+    }
+    Text(detail, style = MaterialTheme.typography.bodyMedium,
+        modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+}
+
+@Composable
 private fun TypeQuestion(s: WordQuizUi.TypeQuestion, vm: WordQuizViewModel) {
     val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(s) { runCatching { focus.requestFocus() } }
@@ -296,7 +333,7 @@ private fun TypeQuestion(s: WordQuizUi.TypeQuestion, vm: WordQuizViewModel) {
 private fun TypeAnswer(s: WordQuizUi.TypeAnswer, vm: WordQuizViewModel, onOpenDoc: (String) -> Unit) {
     val verdict = s.result.verdict
     WordQuizWord(AnnotatedString(s.word.word), s.font, 56.sp)
-    Text(stringResource(R.string.value_dash_detail, s.word.reading, s.word.title), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    WordFeedbackTitle(s.word)
     Text(
         when {
             s.gaveUp -> stringResource(R.string.word_type_answer_give_up)
@@ -318,9 +355,9 @@ private fun TypeAnswer(s: WordQuizUi.TypeAnswer, vm: WordQuizViewModel, onOpenDo
     }
     if (!s.gaveUp) {
         val matched = s.result.matched?.takeIf { verdict == TypedVerdict.Wrong }
-        val text = if (matched != null) stringResource(R.string.word_you_typed_match, s.typed, matched.reading, matched.title)
-            else stringResource(R.string.word_you_typed, s.typed)
-        Text(text, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+        if (matched != null) WordTypedMatchDetail(s.typed, matched.reading, matched.title)
+        else Text(stringResource(R.string.word_you_typed, s.typed), style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
     val ok = verdict != TypedVerdict.Wrong
     Button(onClick = { vm.next(origin = s) }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) { Text(stringResource(R.string.next)) }
@@ -335,7 +372,7 @@ private fun Answer(s: WordQuizUi.Answer, vm: WordQuizViewModel, onOpenDoc: (Stri
         SceneBitmap(picture.images.getValue(target.image), target.description)
     }
     WordQuizWord(AnnotatedString(s.word.word), s.font, 56.sp)
-    Text(stringResource(R.string.value_dash_detail, s.word.reading, s.word.title), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+    WordFeedbackTitle(s.word)
     s.picture?.question?.target?.scene?.let {
         Text("${it.sense}: ${it.description}", style = MaterialTheme.typography.bodyMedium)
     }
@@ -351,7 +388,7 @@ private fun Answer(s: WordQuizUi.Answer, vm: WordQuizViewModel, onOpenDoc: (Stri
         textAlign = TextAlign.Center,
     )
     s.pickedWord?.takeIf { !s.correct && s.direction != WordDirection.Reading }?.let {
-        Text(stringResource(R.string.you_chose, it.word, it.reading, it.title), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+        WordChosenDetail(it.word, it.reading, it.title)
     }
     if (s.direction == WordDirection.WordToPicture) {
         PictureChoices(requireNotNull(s.picture), picked = s.picked)

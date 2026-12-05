@@ -276,6 +276,7 @@
     <string name="select_a_word">Выберите слово.</string>
     <string name="value_dash_detail">%1$s — %2$s</string>
     <string name="you_chose">Вы выбрали %1$s (%2$s) — %3$s.</string>
+    <string name="word_you_typed_match_no_duplicate_reading">Вы ввели: %1$s — %2$s</string>
     <string name="word_kanji_prompt_legend">Полужирное подчёркивание: кандзи сложнее уровня колоды. Подчёркивание: уровень неизвестен. Нажмите на подчёркнутый кандзи или покажите чтение слова.</string>
     <string name="word_kanji_options_legend">Полужирное подчёркивание: кандзи сложнее уровня колоды. Подчёркивание: уровень неизвестен. Чтения уже показаны рядом со словами.</string>
     <string name="word_kanji_beyond">Кандзи сложнее уровня колоды: %1$s.</string>

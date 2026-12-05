@@ -457,6 +457,7 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   Large Japanese words in prompts and both feedback forms fit the available width using the renderer's actual font/annotation metrics.
   Short words retain their original maximum size. The 28sp floor preserves readable enlarged text; longer words wrap with proportional
   line spacing rather than overlapping, clipping or ellipsizing. Reading-help links and full semantic text remain intact.
+  Generated reading labels are omitted when spelling and reading are identical; authored reading metadata is retained.
   Options deduplicate exact titles and written forms. A curated `quiz_exclusions` declaration on either word keeps the pair apart,
   both against the target and among chosen options, in both directions; exclusions are not transitive and do not infer synonyms.
   Scoring applies only to eligible candidates. A small pool yields fewer options, possibly only the target, rather than restoring an excluded word.
