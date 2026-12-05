@@ -126,17 +126,22 @@ class WordTypingHintUiTest {
         rule.onNodeWithText("Подсказка к написанию", substring = true).assertDoesNotExist()
     }
 
-    @Test
-    fun typedQuestionShowsTheContentHintInEnglishAndRussian() {
-        install("搾る" to "扌", direction = WordDirection.Type, later = listOf("猫"))
+    private fun assertTypedHint(word: String, hint: String) {
+        install(word to hint, direction = WordDirection.Type, later = listOf("猫"))
         val context = mount(WordDirection.Type)
         for (locale in listOf(english, russian, english)) {
             rule.runOnIdle { context.value = locale }
             val ru = locale === russian
-            rule.onNodeWithText(if (ru) "Подсказка к написанию: 扌" else "Spelling hint: 扌").assertIsDisplayed()
-            rule.onNodeWithText(if (ru) "Spelling hint: 扌" else "Подсказка к написанию: 扌").assertDoesNotExist()
+            rule.onNodeWithText(if (ru) "Подсказка к написанию: $hint" else "Spelling hint: $hint").assertIsDisplayed()
+            rule.onNodeWithText(if (ru) "Spelling hint: $hint" else "Подсказка к написанию: $hint").assertDoesNotExist()
         }
     }
+
+    @Test
+    fun typedQuestionShowsTheContentHintInEnglishAndRussian() = assertTypedHint("搾る", "扌")
+
+    @Test
+    fun typedQuestionShowsTheOtherSpellingsHintInEnglishAndRussian() = assertTypedHint("絞る", "糸")
 
     @Test
     fun typedQuestionWithoutAHintShowsNoCaption() {

@@ -728,6 +728,40 @@ class KanjiReadingSyncTest {
         assertEquals(downloads + 1, http.downloads)
     }
 
+    /** #153: a same-head, same-version deck that already carried `typing_hint` is reimported once after the upgrade. */
+    @Test
+    fun wordEpochRefreshesTypingHintsOnceForSameHeadVersionThroughFullAndLiteMappings() = runBlocking {
+        fun word(word: String, hint: String?) = ("---\nword: $word\nreading: しぼる\ntitle: to squeeze $word\nkanji: []\n" +
+            (if (hint == null) "" else "typing_hint: $hint\n") + "---\nBody\n").toByteArray()
+        http.archiveBytes = archiveFiles("v1", mapOf(
+            "kanji/日.md" to kanjiMd("日", "sun").toByteArray(),
+            "words/搾る.md" to word("搾る", "扌"), "words/絞る.md" to word("絞る", "糸"), "words/猫.md" to word("猫", null),
+        ))
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        val hints = mapOf("搾る" to "扌", "絞る" to "糸", "猫" to null)
+        // Simulates the pre-#153 import of the same snapshot: the hint column was not populated then.
+        db.openHelper.writableDatabase.execSQL("UPDATE words SET typingHint = NULL")
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
+        assertTrue(db.content().words(source.id).all { it.typingHint == null })
+        db.content().putMeta(db.content().meta(source.id)!!.copy(wordParserEpoch = 0))
+        db.reviews().record(
+            ReviewStateEntity(source.id, "all", "搾る", "WordType", "Review", 12.5, 5.0, 999, 500, 3, 1),
+            ReviewLogEntity(0, source.id, "all", "搾る", "WordType", 3, 500),
+        )
+        val history = db.reviews().allStates() to db.reviews().allLog()
+        val downloads = http.downloads
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertEquals(downloads + 1, http.downloads)
+        assertEquals(hints, db.content().words(source.id).associate { it.word to it.typingHint })
+        assertEquals(hints, db.content().wordsLite(source.id).associate { it.word to it.typingHint })
+        assertEquals(hints, db.content().observeWordsLite(source.id).first().associate { it.word to it.typingHint })
+        assertEquals(hints, db.content().observeWords(source.id).first().associate { it.word to it.typingHint })
+        assertEquals(history, db.reviews().allStates() to db.reviews().allLog())
+        assertEquals(ContentParser.WORD_PARSER_EPOCH, db.content().meta(source.id)!!.wordParserEpoch)
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
+        assertEquals(downloads + 1, http.downloads)
+    }
+
     @Test
     fun failedMeaningEpochRefreshPreservesSnapshotAndEpochAndRetriesWithoutHeadOrVersionChange() = runBlocking {
         http.archiveBytes = meaningArchive()
