@@ -1004,6 +1004,7 @@
     <string name="word_type_answer_kana_only">Чтение вспомнили — написание нужно повторить</string>
     <string name="word_type_answer_alternative">Правильно — допустимый вариант ответа: %1$s</string>
     <string name="word_review_spelling">Проверьте написание выше, затем нажмите «Далее».</string>
+    <string name="word_review_alternative_spelling">Повторите написание: %1$s</string>
     <string name="word_you_typed">Вы ввели: %1$s</string>
     <string name="word_you_typed_match">Вы ввели: %1$s — %2$s, %3$s</string>
     <string name="picture_option_number">Изображение %1$d</string>

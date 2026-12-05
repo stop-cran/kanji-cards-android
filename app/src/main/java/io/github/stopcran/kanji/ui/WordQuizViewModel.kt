@@ -130,6 +130,7 @@ class WordQuizViewModel(
     private var wordList: List<WordEntity> = emptyList()
     private var words: Map<String, WordEntity> = emptyMap()
     private var cards: List<WordCard> = emptyList()
+    private var typingPeers: Map<String, WordCard> = emptyMap()
     private var kanjiHelp: Map<String, WordKanjiHelp> = emptyMap()
     private var scenes: List<PictureScene> = emptyList()
     private val unavailableImages = mutableSetOf<String>()
@@ -182,6 +183,10 @@ class WordQuizViewModel(
         wordList = all
         words = all.associateBy { it.word }
         cards = all.forDirection(direction).map { it.toCard() }
+        if (direction == WordDirection.Type) {
+            val peerIds = cards.flatMapTo(mutableSetOf()) { it.typingAlternatives }
+            typingPeers = allWords.filter { it.word in peerIds }.associate { it.word to it.toCard() }
+        }
         app.db.reviews().states(sourceId, stackId, direction.mode.name).forEach { states[it.kanji] = it.toSrs() }
         val other = app.db.reviews().states(sourceId, stackId, direction.gate.mode.name).associate { it.kanji to it.toSrs() }
 
@@ -406,7 +411,8 @@ class WordQuizViewModel(
         val q = ui as? WordQuizUi.TypeQuestion ?: return
         val typed = if (giveUp) "" else draft
         if (!giveUp && typed.isBlank()) return
-        ui = WordQuizUi.TypeAnswer(q.word, typed, TypedAnswer.grade(typed, q.word.toCard(), cards), q.remaining, q.font, giveUp)
+        val result = TypedAnswer.grade(typed, q.word.toCard(), cards, typingPeers::get)
+        ui = WordQuizUi.TypeAnswer(q.word, typed, result, q.remaining, q.font, giveUp)
     }
 
     private fun nextTyped(a: WordQuizUi.TypeAnswer) {

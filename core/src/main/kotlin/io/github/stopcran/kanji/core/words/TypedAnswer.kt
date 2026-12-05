@@ -31,18 +31,21 @@ object TypedAnswer {
 
     private fun kana(s: String) = ReadingKey.fold(normalize(s))
 
-    fun grade(input: String, target: WordCard, all: List<WordCard>): TypedResult {
+    fun grade(
+        input: String, target: WordCard, all: List<WordCard>,
+        resolveAlternative: (String) -> WordCard? = { id -> all.firstOrNull { it.word == id } },
+    ): TypedResult {
         val typed = normalize(input)
         if (typed.isEmpty()) return TypedResult(TypedVerdict.Wrong)
         val kanaWord = target.word == target.reading
         if (typed == normalize(target.word) || (kanaWord && kana(typed) == kana(target.word))) return TypedResult(TypedVerdict.Exact, target)
-        val alternative = target.typingAlternatives.firstOrNull { normalize(it) == typed }
-        if (alternative != null) {
-            return TypedResult(TypedVerdict.Alternative, all.firstOrNull { it.word == alternative })
-        }
+        val alternatives = target.typingAlternatives.mapNotNull(resolveAlternative)
+        alternatives.firstOrNull { normalize(it.word) == typed }?.let { return TypedResult(TypedVerdict.Alternative, it) }
         if (!kanaWord && kana(typed) == kana(target.reading)) return TypedResult(TypedVerdict.KanaOnly, target)
         val known = all.firstOrNull { it.word != target.word && normalize(it.word) == typed }
         val synonym = known?.takeIf { it.title == target.title && it.type == target.type }
-        return if (synonym != null) TypedResult(TypedVerdict.Exact, synonym) else TypedResult(TypedVerdict.Wrong, known)
+        if (synonym != null) return TypedResult(TypedVerdict.Exact, synonym)
+        val readingMatch = alternatives.firstOrNull { it.word != it.reading && kana(typed) == kana(it.reading) }
+        return if (readingMatch != null) TypedResult(TypedVerdict.KanaOnly, readingMatch) else TypedResult(TypedVerdict.Wrong, known)
     }
 }

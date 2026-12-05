@@ -352,7 +352,10 @@ private fun TypeAnswer(s: WordQuizUi.TypeAnswer, vm: WordQuizViewModel, onOpenDo
         textAlign = TextAlign.Center,
     )
     if (verdict == TypedVerdict.KanaOnly) {
-        Text(stringResource(R.string.word_review_spelling), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+        val peer = s.result.matched?.takeIf { it.word != s.word.word }
+        val instruction = if (peer == null) stringResource(R.string.word_review_spelling)
+            else stringResource(R.string.word_review_alternative_spelling, peer.word)
+        Text(instruction, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
     if (!s.gaveUp) {
         val matched = s.result.matched?.takeIf { verdict == TypedVerdict.Wrong }

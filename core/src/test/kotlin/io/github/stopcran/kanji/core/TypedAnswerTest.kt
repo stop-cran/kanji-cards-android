@@ -61,7 +61,7 @@ class TypedAnswerTest {
     @Test
     fun explicitAlternativeIsExactOnlyForItsOwningPromptAndDoesNotImplyTransitivity() {
         val target = card("ちょっと", "ちょっと", "a little; somewhat", alternatives = listOf("少し"))
-        val alternative = card("少し", "すこし", "a little; a bit")
+        val alternative = card("少し", "すこし", "a little; a bit", alternatives = listOf("少々"))
         val transitiveOnly = card("少々", "しょうしょう", "a little")
         val cards = listOf(target, alternative, transitiveOnly)
 
@@ -71,13 +71,26 @@ class TypedAnswerTest {
         assertTrue(accepted.ok)
         assertEquals(TypedVerdict.Wrong, TypedAnswer.grade("ちょっと", alternative, cards).verdict)
         assertEquals(TypedVerdict.Wrong, TypedAnswer.grade("少々", target, cards).verdict)
+        val reciprocal = alternative.copy(typingAlternatives = listOf("ちょっと", "少々"))
+        assertEquals(TypedVerdict.Alternative, TypedAnswer.grade("ちょっと", reciprocal, cards).verdict)
     }
 
     @Test
     fun anAlternativeReadingAloneRemainsKanaOnly() {
-        val target = card("見る", "みる", "to see", alternatives = listOf("観る"))
-        val alternative = card("観る", "みる", "to watch")
-        assertEquals(TypedVerdict.KanaOnly, TypedAnswer.grade("みる", target, listOf(target, alternative)).verdict)
+        val target = card("ちょっと", "ちょっと", "a little; somewhat", alternatives = listOf("少し"))
+        val alternative = card("少し", "すこし", "a little; a bit")
+        val cards = listOf(target, alternative)
+        val partial = TypedAnswer.grade("スコシ", target, cards)
+        assertEquals(TypedVerdict.KanaOnly, partial.verdict)
+        assertEquals(alternative, partial.matched)
+        assertEquals(TypedVerdict.Wrong, TypedAnswer.grade("すこし", target.copy(typingAlternatives = emptyList()), cards).verdict)
+    }
+
+    @Test
+    fun partialCreditForADistinctReadingDoesNotRequireAKanjiSpelling() {
+        val shirt = card("Tシャツ", "ティーシャツ", "T-shirt")
+        val target = card("ティー", "ティー", "tee", alternatives = listOf(shirt.word))
+        assertEquals(TypedVerdict.KanaOnly, TypedAnswer.grade("ティーシャツ", target, listOf(target, shirt)).verdict)
     }
 
     @Test

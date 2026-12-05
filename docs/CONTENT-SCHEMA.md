@@ -109,7 +109,8 @@ What the app enforces when importing (`core/content/ContentParser.kt`, `FrontMat
 - Optional word `typing_alternatives: [other-word]` explicitly lists exact written-word IDs accepted for this word's Words → Type prompt
   only. It is not inferred from titles, tags, readings, gloss overlap or `quiz_exclusions`; each direction must be authored separately,
   with no automatic reciprocity or transitive closure. The listed spelling earns Good for the asked word only; it does not change the
-  alternate word's review state. A reading by itself remains partial recall unless that exact written form is separately listed.
+  alternate word's review state. For example, if ちょっと lists 少し, typing 少し earns Good, while its reading すこし
+  earns partial recall. Both rules apply even when 少し is outside the selected deck.
   Declare it once as an unquoted, unindented key and an inline string list, using the same strict ID syntax as `quiz_exclusions`.
   Malformed declarations reject that word; references to missing or otherwise rejected words skip the referencing word with a
   path-specific problem, cascading until all retained references resolve. Room v28 stores this metadata, and word parser epoch 2

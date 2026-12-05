@@ -182,24 +182,34 @@ class WordTypingHintUiTest {
     }
 
     @Test
-    fun authoredAlternativeIsExplicitlyAcceptedInEnglishAndRussianFeedback() {
+    fun authoredAlternativeIsExplicitlyAcceptedInEnglishAndRussianFeedback() = assertAlternativeFeedback("ちょっと", "少し")
+
+    @Test
+    fun reverseAlternativeIsExplicitlyAcceptedInEnglishAndRussianFeedback() = assertAlternativeFeedback("少し", "ちょっと")
+
+    @Test
+    fun readingFeedbackNamesTheAlternativeSpellingToPractice() = assertAlternativeFeedback("ちょっと", "少し", "すこし")
+
+    private fun assertAlternativeFeedback(target: String, peer: String, typed: String = peer) {
         install(
-            "ちょっと" to null,
+            target to null,
             direction = WordDirection.Type,
-            later = listOf("少し"),
-            alternatives = mapOf("ちょっと" to listOf("少し")),
+            later = listOf(peer),
+            alternatives = mapOf(target to listOf(peer)),
         )
         val context = mount(WordDirection.Type)
-        viewModel.onDraft("少し")
+        viewModel.onDraft(typed)
         viewModel.submit()
         for (locale in listOf(english, russian, english)) {
             rule.runOnIdle { context.value = locale }
-            val russianLocale = locale === russian
-            rule.onNodeWithText(
-                if (russianLocale) "Правильно — допустимый вариант ответа: 少し"
-                else "Correct — accepted alternative: 少し",
-            ).assertIsDisplayed()
-            rule.onNodeWithText(if (russianLocale) "Вы ввели: 少し" else "You typed 少し").assertIsDisplayed()
+            val ru = locale === russian
+            val feedback = if (typed == peer) {
+                if (ru) "Правильно — допустимый вариант ответа: $peer" else "Correct — accepted alternative: $peer"
+            } else {
+                if (ru) "Повторите написание: $peer" else "Review the spelling: $peer"
+            }
+            rule.onNodeWithText(feedback).assertIsDisplayed()
+            rule.onNodeWithText(if (ru) "Вы ввели: $typed" else "You typed $typed").assertIsDisplayed()
         }
     }
 }

@@ -446,7 +446,8 @@ class WordKanjiHelpViewModelTest {
         db.content().insertWords(listOf(
             WordEntity(source, target, target, "a little; somewhat", "adverb", "", "", "target body", 5,
                 typingAlternatives = accepted),
-            WordEntity(source, accepted, "すこし", "a little; a bit", "adverb", "", "", "alternate body", 5),
+            WordEntity(source, accepted, "すこし", "a little; a bit", "adverb", "", "", "out-of-deck alternate", 4),
+            WordEntity(source, "今", "いま", "now", "noun", "", "", "in-deck distractor", 5),
         ))
         for (word in listOf(target, accepted)) {
             for (mode in listOf("WordJpEn", "WordEnJp")) {

@@ -994,6 +994,7 @@
     <string name="word_type_answer_kana_only">Reading recalled — spelling needs practice</string>
     <string name="word_type_answer_alternative">Correct — accepted alternative: %1$s</string>
     <string name="word_review_spelling">Review the spelling above, then choose Next.</string>
+    <string name="word_review_alternative_spelling">Review the spelling: %1$s</string>
     <string name="word_you_typed">You typed %1$s</string>
     <string name="word_you_typed_match">You typed %1$s — %2$s, %3$s</string>
     <string name="picture_option_number">Picture %1$d</string>

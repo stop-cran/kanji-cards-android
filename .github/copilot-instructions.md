@@ -279,7 +279,9 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
   same title/tags beside 搾る/絞る-style choices, so a hint or tag there leaks the answer. Word header keys must stay plain single-line
   entries; a block value fails the whole file through `FrontMatter`, while invalid single-line hints drop only the hint.
   `typing_alternatives` is separate exact-answer metadata scoped to the owning Type prompt; it is authored by explicit word ID, never
-  inferred or made reciprocal/transitive, and credits only the asked word. Its strict list parsing skips malformed words and dangling
+  inferred or made reciprocal/transitive, and credits only the asked word. Resolve declared peers from the source snapshot, not
+  just the selected deck: すこし for ちょっと recalls 少し but not its spelling. Test distinct readings; a shared reading can mask
+  a missing peer lookup. Its strict list parsing skips malformed words and dangling
   references cascade through the retained snapshot. Room v28 stores alternatives while preserving v27 hints. Advance
   `ContentParser.WORD_PARSER_EPOCH` when newly retained word metadata must be reimported from an unchanged revision.
 - Word Reading requires an ideograph in the written word, not just different spelling/reading or nonempty kanji metadata.
