@@ -1,0 +1,358 @@
+"""Build a learning-timeline world (input of learning_timeline_sim.py) from an app progress export and a content checkout.
+
+The export is private learner data: write the world into private scratch space, never into the repository.
+Only the documented subset of app rules is modelled (see .github/skills/learning-timeline-experiment/SKILL.md).
+"""
+
+from __future__ import annotations
+
+import argparse
+from collections import Counter, defaultdict
+import datetime as dt
+import glob
+import json
+import math
+import os
+import re
+
+from learning_timeline_sim import DAY_MS, GUESS_CAP_DAYS, WORLD_FORMAT, logit, retrievability, review, sig
+
+KANJI_STACK = "kanji-jlpt"
+KANJI_MODES = {"Quiz", "Draw", "KanjiOn", "KanjiKun"}
+WORD_MODES = ["WordJpEn", "WordEnJp", "WordType", "WordReading", "WordPicture", "WordToPicture"]
+COUNTER_MODES = ["CounterChoose", "CounterType", "CounterNoun", "CounterExpression", "CounterReading"]
+CAPPED = {"Quiz", "KanjiOn", "KanjiKun", "WordJpEn", "WordEnJp", "WordReading", "WordPicture", "WordToPicture",
+          "CounterChoose", "CounterNoun"}
+EXTERNAL_STACKS = {"listening", "reading-texts"}
+KANA_STACKS = {"hiragana", "katakana"}
+IDEOGRAPH = re.compile("[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003134f々]")
+KANA_ONLY = re.compile("[\u3040-\u30ffー\\s]*")
+
+
+def read_json(path: str):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def front_matter(path: str) -> dict:
+    """Single-line `key: value` / `key: [a, b]` entries of a Markdown header (enough for the fields used here)."""
+    out: dict = {}
+    with open(path, encoding="utf-8") as f:
+        if f.readline().strip() != "---":
+            return out
+        for line in f:
+            if line.strip() == "---":
+                break
+            if ":" not in line or line.startswith(" "):
+                continue
+            k, v = line.split(":", 1)
+            v = v.strip()
+            out[k.strip()] = [x.strip() for x in v[1:-1].split(",") if x.strip()] if v.startswith("[") and v.endswith("]") else v
+    return out
+
+
+def reading_key(raw: str) -> str:
+    folded = "".join(chr(ord(c) - 0x60) if "\u30a1" <= c <= "\u30f6" else c for c in raw)
+    return "".join(c for c in folded if c not in ".-・" and not c.isspace())
+
+
+def quiz_keys(raws: list) -> list:
+    seen_stem, seen_key, out = set(), set(), []
+    for r in raws:
+        k = reading_key(r)
+        stem = reading_key(r.split(".")[0])
+        if not k or stem in seen_stem or k in seen_key:
+            continue
+        seen_stem.add(stem)
+        seen_key.add(k)
+        out.append(k)
+    return out[:3]
+
+
+def state_key(stack: str, mode: str) -> str:
+    if mode in KANJI_MODES and (stack.startswith("jlpt-n") or stack == KANJI_STACK):
+        stack = KANJI_STACK
+    return stack + "|" + mode
+
+
+def item_id(row: dict) -> str:
+    return row["kanji"] + ("/" + row["reading"] if row.get("reading") else "")
+
+
+def load_content(root: str) -> dict:
+    kanji = {}
+    for f in sorted(glob.glob(os.path.join(root, "kanji", "*.md"))):
+        h = front_matter(f)
+        if "kanji" not in h:
+            continue
+        levels = [t for t in h.get("tags", []) if re.fullmatch(r"jlpt-n[1-5]", t)]
+        kanji[h["kanji"]] = dict(level=int(levels[0][-1]) if len(levels) == 1 else None,
+                                 on=quiz_keys(h.get("quizOnyomi") or h.get("onyomi") or []),
+                                 kun=quiz_keys(h.get("quizKunyomi") or h.get("kunyomi") or []))
+    words = {}
+    for f in sorted(glob.glob(os.path.join(root, "words", "*.md"))):
+        h = front_matter(f)
+        wid = os.path.splitext(os.path.basename(f))[0]
+        jlpt = h.get("jlpt")
+        words[wid] = dict(jlpt=int(jlpt) if isinstance(jlpt, str) and jlpt.isdigit() else None, tags=h.get("tags", []),
+                          image=bool(h.get("image")), written=h.get("word", wid))
+    grammar, gconcept = {}, {}
+    for f in sorted(glob.glob(os.path.join(root, "grammar", "*.json"))):
+        d = read_json(f)
+        if "exercises" not in d:
+            continue
+        member = {m["exerciseId"]: g["id"] for g in d.get("introductionGroups", []) for m in g["members"]}
+        for e in d["exercises"]:
+            j = e.get("jlpt")
+            grammar[e["id"]] = dict(jlpt=int(j) if j not in (None, "") else None)
+            gconcept[e["id"]] = member.get(e["id"], "legacy:%s:%s" % (d["id"], e.get("relationship", "")))
+    counters = []
+    for f in sorted(glob.glob(os.path.join(root, "counters", "*.json"))):
+        counters.append(read_json(f))
+    return dict(kanji=kanji, words=words, grammar=grammar, gconcept=gconcept, counters=counters)
+
+
+def build_decks(c: dict, settings: dict) -> tuple[list, dict]:
+    decks, concepts = [], {}
+    # Kanji: meaning, drawing and readings decks per exact JLPT stack; reviews cumulative, new items exact-level.
+    for lvl in (5, 4, 3, 2, 1):
+        stack = "jlpt-n%d" % lvl
+        pool = [k for k, v in c["kanji"].items() if v["level"] and v["level"] >= lvl]
+        exact = {k for k in pool if c["kanji"][k]["level"] == lvl}
+        nxt = lambda m: dict(next="jlpt-n%d:%s" % (lvl - 1, m), advance_when=stack + ":Quiz") if lvl > 1 else {}
+        decks.append(dict(id=stack + ":Quiz", section="kanji", **nxt("Quiz"), agroup="K-meaning", mode="Quiz", cap_first=True,
+                          items=[dict(key=KANJI_STACK + "|Quiz", id=k, label=k + " meaning", charge="K|" + k, new_ok=k in exact)
+                                 for k in pool]))
+        decks.append(dict(id=stack + ":Draw", section="kanji", **nxt("Draw"), agroup="K-draw", mode="Draw",
+                          items=[dict(key=KANJI_STACK + "|Draw", id=k, label=k + " draw", charge="K|" + k, new_ok=k in exact,
+                                      gate=[["learned", k]]) for k in pool]))
+        items = []
+        for k in pool:
+            for mode, keys in (("KanjiOn", c["kanji"][k]["on"]), ("KanjiKun", c["kanji"][k]["kun"])):
+                key = KANJI_STACK + "|" + mode
+                for i, r in enumerate(keys):
+                    rid = k + "/" + r
+                    gate = [["learned", k]] if i == 0 else [["review", key, k + "/" + keys[i - 1]]]
+                    items.append(dict(key=key, id=rid, label="%s %s" % (k, r), new_ok=k in exact, gate=gate,
+                                      charge=("R|%s|%s|%s" % (k, mode, r)) if i == 0 else None))
+        decks.append(dict(id=stack + ":KanjiReadings", section="kanji", **nxt("KanjiReadings"), agroup="K-reading", mode="KanjiReadings", cap_first=True,
+                          noise=0.3, items=items))
+    # Words.
+    stacks = {"words-n5": [w for w, v in c["words"].items() if v["jlpt"] == 5],
+              "words-onomatopoeia": [w for w, v in c["words"].items() if "onomatopoeia" in v["tags"]]}
+    for stack, ids in stacks.items():
+        for mode in WORD_MODES:
+            key = stack + "|" + mode
+            items = []
+            for w in ids:
+                v = c["words"][w]
+                if mode == "WordReading" and not IDEOGRAPH.search(v["written"]):
+                    continue
+                if mode in ("WordPicture", "WordToPicture") and not v["image"]:
+                    continue
+                gate = [] if mode == "WordJpEn" else [["solid", stack + "|" + ("WordEnJp" if mode == "WordType" else "WordJpEn"), w]]
+                items.append(dict(key=key, id=w, label=w, charge="W|%s|%s" % (stack, w), gate=gate))
+            decks.append(dict(id=stack + ":" + mode, section="words", agroup="words", mode=mode, cap_first=mode in CAPPED, items=items))
+    # Grammar: one deck; prompts alternate choose/type, choose first successes are capped.
+    gitems = []
+    for e, v in c["grammar"].items():
+        gitems.append(dict(key="grammar|Grammar", id=e, label=e, charge="G|" + e, new_ok=v["jlpt"] == 5))
+        concepts["grammar|Grammar\u001f" + e] = c["gconcept"][e]
+    decks.append(dict(id="grammar:Grammar", section="grammar", agroup="grammar", mode="Grammar", prompts="alternate",
+                      concepts=True, items=gitems))
+    # Counters (scope n5 = level 5 files).
+    scope = settings.get("counterScope:" + settings.get("repoUrl", "").replace("https://github.com/", ""), "n5")
+    max_level = int(scope[-1]) if scope[-1:].isdigit() else 5
+    per_mode = defaultdict(list)
+    for f in c["counters"]:
+        ok_level = f.get("level", 5) >= max_level
+        cards = [x["id"] for x in f.get("cards", [])]
+        for x in f.get("cards", []):
+            label = (x.get("text", "").replace("{}", "＿") + " (" + x.get("en", "") + ")").strip()
+            per_mode["CounterChoose"].append(dict(key="counters|CounterChoose", id=x["id"], label=label, new_ok=ok_level))
+            per_mode["CounterType"].append(dict(key="counters|CounterType", id=x["id"], label=label + " [type]", new_ok=ok_level,
+                                                gate=[["solid", "counters|CounterChoose", x["id"]]]))
+        for x in f.get("reverse", []):
+            per_mode["CounterNoun"].append(dict(key="counters|CounterNoun", id=x["id"], label="noun for " + f.get("counter", f["id"]),
+                                                new_ok=ok_level, gate=[["count_solid", "counters|CounterChoose", cards, 3]]))
+        for x in f.get("expressions", []) + [c for c in f.get("cards", []) if c.get("phrase")]:
+            written = x.get("written") or x.get("phrase", "")
+            modes = ("CounterExpression", "CounterReading") if "written" in x else ("CounterReading",)
+            for m in modes:
+                if m == "CounterReading" and KANA_ONLY.fullmatch(written):
+                    continue
+                per_mode[m].append(dict(key="counters|" + m, id=x["id"],
+                                        label=(x.get("cue") or x.get("en") or x["id"]) + " [" + m[7:].lower() + "]", new_ok=ok_level))
+        for k in ("cards", "reverse", "expressions"):
+            for x in f.get(k, []):
+                for m in COUNTER_MODES:
+                    concepts["counters|%s\u001f%s" % (m, x["id"])] = f["id"]
+    for m in COUNTER_MODES:
+        for it in per_mode[m]:
+            it["charge"] = "C|" + it["id"]
+        decks.append(dict(id="counters:" + m, section="counters", agroup="counters", mode=m, cap_first=m in CAPPED, concepts=True,
+                          items=per_mode[m]))
+    return decks, concepts
+
+
+def agroup_of(key: str) -> str | None:
+    stack, mode = key.split("|")
+    if stack == KANJI_STACK:
+        return {"Quiz": "K-meaning", "Draw": "K-draw"}.get(mode, "K-reading")
+    if stack.startswith("words-"):
+        return "words"
+    if stack in ("grammar", "counters"):
+        return stack
+    return None
+
+
+def fit_answers(log: list, prompt_type: dict) -> dict:
+    """M2: per answer group, logistic calibration on logit(FSRS R) for gaps >= 1 day; same-day and new-item rates."""
+    states: dict = {}
+    obs, sd, new = defaultdict(list), defaultdict(lambda: [0, 0]), defaultdict(lambda: [0, 0])
+    for r in log:
+        key = state_key(r["stack"], r["mode"])
+        g = agroup_of(key)
+        if not g:
+            continue
+        k = (key, item_id(r))
+        x = states.get(k)
+        ok = r["grade"] > 1
+        if x is None:
+            new[(g, r["mode"])][0] += ok
+            new[(g, r["mode"])][1] += 1
+        else:
+            el = (r["atMs"] - x["last"]) / DAY_MS
+            if el >= 1:
+                obs[g].append((retrievability(x["s"], el), ok))
+            else:
+                sd[g][0] += ok
+                sd[g][1] += 1
+        capped = r["mode"] in CAPPED or prompt_type.get(r["id"]) == "choose"
+        states[k] = review(x, 3 if ok else 1, r["atMs"], GUESS_CAP_DAYS if capped else None)
+    out = {}
+    for g in set(obs) | set(sd) | {g for g, _ in new}:
+        a, b = 0.0, 1.0
+        xs = obs.get(g, [])
+        for _ in range(50):
+            ga = gb = haa = hab = hbb = 0.0
+            for rr, y in xs:
+                z = logit(rr)
+                p = sig(a + b * z)
+                e, w = y - p, p * (1 - p)
+                ga += e
+                gb += e * z
+                haa += w
+                hab += w * z
+                hbb += w * z * z
+            det = haa * hbb - hab * hab
+            if det <= 1e-9:
+                break
+            a += (hbb * ga - hab * gb) / det
+            b += (-hab * ga + haa * gb) / det
+        if len(xs) < 30 or not (math.isfinite(a) and math.isfinite(b)) or abs(a) > 20 or abs(b) > 20:
+            a, b = 0.0, 1.0      # too little or separable evidence: raw FSRS retrievability
+        s = sd.get(g, [0, 0])
+        out[g] = dict(a=a, b=b, n=len(xs), same_day=(s[0] + 1) / (s[1] + 2),
+                      new={m: (v[0] + 1) / (v[1] + 2) for (gg, m), v in new.items() if gg == g})
+    out["default"] = dict(a=0.0, b=1.0, n=0, same_day=0.9, new={"*": 0.85})
+    return out
+
+
+def build_world(export_dir: str, content_dir: str, window_days: int = 28) -> dict:
+    E = lambda n: read_json(os.path.join(export_dir, n))
+    settings = E("settings.json")
+    repo = settings.get("repoUrl", "").replace("https://github.com/", "").lower()
+    log = sorted((r for r in E("review_log.json") if r["sourceId"].lower() == repo), key=lambda r: (r["atMs"], r["id"]))
+    states = [s for s in E("review_state.json") if s["sourceId"].lower() == repo]
+    sessions = [s for s in E("study_sessions.json") if s["sourceId"].lower() == repo]
+    try:
+        prompt_type = {r["reviewLogId"]: r.get("promptType") for r in E("grammar_responses.json")}
+    except FileNotFoundError:
+        prompt_type = {}
+    t0 = max(r["atMs"] for r in log)
+    off = dt.datetime.fromtimestamp(t0 / 1000).astimezone().utcoffset()
+    off_min = int(off.total_seconds() // 60) if off else 0
+    day = lambda t: int((t + off_min * 60_000) // DAY_MS)
+    content = load_content(content_dir)
+    decks, concepts = build_decks(content, settings)
+    # Started items that the modelled content selection misses (legacy level fallbacks, older content) stay review-only.
+    by_key = defaultdict(list)
+    for d in decks:
+        for k in {it["key"] for it in d["items"]}:
+            by_key[k].append(d)
+    have = {(it["key"], it["id"]) for d in decks for it in d["items"]}
+    for s in states:
+        key, iid = state_key(s["stack"], s["mode"]), item_id(s)
+        if len(by_key.get(key, [])) == 1 and (key, iid) not in have and s["phase"] != "New":
+            by_key[key][0]["items"].append(dict(key=key, id=iid, label=iid, charge=None, new_ok=False))
+            have.add((key, iid))
+    deck_ids = {d["id"] for d in decks}
+    known_keys = {it["key"] for d in decks for it in d["items"]}
+    section_of = {it["key"]: d["section"] for d in decks for it in d["items"]}
+    charge_of = {(it["key"], it["id"]): it["charge"] for d in decks for it in d["items"]}
+    history, paid, daily, last_intro, last_sess = [], set(), Counter(), {}, {}
+    externals, firsts = [], set()
+    for r in log:
+        if r["stack"] in KANA_STACKS:
+            continue
+        key = state_key(r["stack"], r["mode"])
+        iid = item_id(r)
+        if r["mode"] != "Listening":
+            daily[day(r["atMs"])] += 1
+        first = (key, iid) not in firsts
+        firsts.add((key, iid))
+        if r["stack"] in EXTERNAL_STACKS:
+            if first and t0 - window_days * DAY_MS < r["atMs"]:
+                externals.append(dict(t=r["atMs"], count=1))
+            continue
+        if key not in known_keys:
+            continue
+        history.append(dict(t=r["atMs"], key=key, item=iid, ok=r["grade"] > 1))
+        ch = charge_of.get((key, iid))
+        if first and ch and ch not in paid and not r.get("previousReadingStarted"):
+            last_intro[section_of[key]] = day(r["atMs"])
+        if ch:
+            paid.add(ch)
+    world_states = []
+    for s in states:
+        key = state_key(s["stack"], s["mode"])
+        if key in known_keys:
+            world_states.append(dict(key=key, item=item_id(s), s=s["stability"], d=s["difficulty"], due=s["dueMs"],
+                                     last=s["lastReviewMs"], reps=s["reps"], lapses=s["lapses"], phase=s["phase"]))
+    planned = []
+    for s in sessions:
+        did = "%s:%s" % ("grammar" if s["stack"] == "grammar" else "counters" if s["stack"] == "counters" else s["stack"], s["mode"])
+        if did not in deck_ids:
+            continue
+        sec = next(d["section"] for d in decks if d["id"] == did)
+        last_sess[sec] = max(last_sess.get(sec, 0), day(s["startedAtMs"]))
+        if t0 - window_days * DAY_MS < s["startedAtMs"] <= t0:
+            planned.append(dict(t=s["startedAtMs"], deck=did, extra=bool(s.get("extra")), answered=s.get("answered")))
+    planned.sort(key=lambda s: s["t"])
+    return dict(format=WORLD_FORMAT, utc_offset_min=off_min, start_ms=t0, cycle_days=window_days,
+                unlock_rule=settings.get("unlockRule", "NextDay"), learned_key=KANJI_STACK + "|Quiz",
+                allowance=dict(base=settings.get("dailyNewCards", 10), week=settings.get("weekPlan", "FFFFFFF"), min_capacity=40),
+                allowance_sections=["kanji", "words", "grammar", "counters"],
+                daily_reviews={str(k): v for k, v in daily.items()}, decks=decks, concepts=concepts, states=world_states,
+                history=history, paid_charges=sorted(paid), last_intro_day=last_intro, last_session_day=last_sess,
+                sessions=planned, external_intros=externals, answers=fit_answers(log, prompt_type))
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("export_dir")
+    ap.add_argument("content_dir")
+    ap.add_argument("out")
+    ap.add_argument("--window-days", type=int, default=28)
+    a = ap.parse_args(argv)
+    w = build_world(a.export_dir, a.content_dir, a.window_days)
+    with open(a.out, "w", encoding="utf-8") as f:
+        json.dump(w, f, ensure_ascii=False)
+    print("world: %d decks, %d states, %d history rows, %d planned sessions, %d external introductions" %
+          (len(w["decks"]), len(w["states"]), len(w["history"]), len(w["sessions"]), len(w["external_intros"])))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

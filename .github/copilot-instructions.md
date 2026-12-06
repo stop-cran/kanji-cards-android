@@ -35,6 +35,8 @@ The current module inventory lives in `settings.gradle.kts`; build tasks and int
   external archive changes, and check XML for actual executions rather than assumption skips.
 - Emulator (Pixel 9, API 35), adb driving, screenshots and copying an APK to the phone: see the `android-emulator` skill in `.github/skills/`.
 - Crash investigation and private phone reports: load the `android-crash-triage` skill.
+- Scheduling, shared-allowance or queue-policy changes: evaluate them first with the `learning-timeline-experiment` skill
+  (`tools/learning_timeline_*.py`; private exports and derived timelines never enter the repository).
 - Reserve new Room versions in `docs/DB-VERSIONS.md` before changing or exporting a schema; record every identity and resolve
   branch collisions explicitly. The registry check runs with Android unit tests.
 - Gradle treats `RealContentTest.parsesRealContentRepoWhenPresent` as up to date when only the sibling content clone changed; re-run it with

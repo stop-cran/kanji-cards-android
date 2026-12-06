@@ -1,0 +1,712 @@
+"""Prospective learning-timeline simulator for shared-allowance and queue-policy experiments.
+
+Data-free: it reads a "world" JSON (see learning_timeline_export.py, or the synthetic fixture) and
+replays a planned attendance under seeded, paired answer outcomes. It models the app's rules only as
+far as documented in .github/skills/learning-timeline-experiment/SKILL.md; every result is MODELLED,
+never an observed outcome. Do not commit worlds, timelines or results derived from a learner export.
+"""
+
+from __future__ import annotations
+
+import argparse
+import bisect
+from collections import Counter, defaultdict
+import hashlib
+import json
+import math
+import statistics
+from typing import Any
+
+DAY_MS = 86_400_000
+WORLD_FORMAT = "learning-timeline-world/1"
+POLICY_VERSION = "ltsim-1"
+
+# ---------- FSRS-5 (mirrors core/srs/Fsrs.kt defaults; fuzz omitted) ----------
+W = [0.40255, 1.18385, 3.173, 15.69105, 7.1949, 0.5345, 1.4604, 0.0046, 1.54575, 0.1192,
+     1.01925, 1.9395, 0.11, 0.29605, 2.2698, 0.2315, 2.9898, 0.51655, 0.6621]
+FACTOR = 19 / 81
+DECAY = -0.5
+GUESS_CAP_DAYS = 1.0
+
+
+def retrievability(s: float, elapsed_days: float) -> float:
+    return (1 + FACTOR * elapsed_days / s) ** DECAY if s > 0 else 0.0
+
+
+def _init_d(g: int) -> float:
+    return min(10.0, max(1.0, W[4] - math.exp(W[5] * (g - 1)) + 1))
+
+
+def interval_days(s: float) -> int:
+    return max(1, round(s / FACTOR * (0.9 ** (1 / DECAY) - 1)))
+
+
+def review(x: dict | None, g: int, t: float, cap: float | None) -> dict:
+    """One FSRS-5 update with grade 1 (Again) or 3 (Good); [cap] limits a new card's first success."""
+    if x is None or x["phase"] == "New":
+        s = max(W[g - 1], 0.1)
+        if g > 1 and cap:
+            s = min(s, cap)
+        n = dict(s=s, d=_init_d(g), reps=0, lapses=0, phase="New")
+    else:
+        el = max(0.0, (t - x["last"]) / DAY_MS)
+        r = retrievability(x["s"], el)
+        d = x["d"]
+        nd = min(10.0, max(1.0, W[7] * _init_d(4) + (1 - W[7]) * (d + (-W[6] * (g - 3)) * (10 - d) / 9)))
+        s = x["s"]
+        if el < 1:
+            f = math.exp(W[17] * (g - 3 + W[18]))
+            s2 = max(s * (max(f, 1) if g >= 3 else f), 0.1)
+        elif g == 1:
+            s2 = min(W[11] * d ** -W[12] * ((s + 1) ** W[13] - 1) * math.exp(W[14] * (1 - r)), s / math.exp(W[17] * W[18]))
+        else:
+            s2 = s * (1 + math.exp(W[8]) * (11 - d) * s ** -W[9] * (math.exp(W[10] * (1 - r)) - 1))
+        n = dict(x, s=s2, d=nd)
+    lapse = g == 1 and x is not None and x["phase"] == "Review"
+    n.update(last=t, reps=(x["reps"] if x else 0) + 1, lapses=(x["lapses"] if x else 0) + (1 if lapse else 0))
+    if g == 1:
+        n.update(phase="Learning", due=t + 600_000)
+    else:
+        n.update(phase="Review", due=t + interval_days(n["s"]) * DAY_MS)
+    return n
+
+
+def solid(x: dict | None) -> bool:
+    return x is not None and x["phase"] == "Review" and x["reps"] >= 2 and x["s"] >= 2.0
+
+
+def started(x: dict | None) -> bool:
+    return x is not None and x["phase"] != "New"
+
+
+def h01(*parts: Any) -> float:
+    """Stable hash in [0, 1): paired seeds and tie order must not depend on Python's hash randomisation."""
+    return int(hashlib.sha256("|".join(map(str, parts)).encode()).hexdigest()[:13], 16) / 16 ** 13
+
+
+class Rng:
+    """Deterministic stream from a label (independent of policy so that paired runs share draws where they can)."""
+
+    def __init__(self, *label: Any):
+        self.label = label
+        self.n = 0
+
+    def random(self) -> float:
+        self.n += 1
+        return h01(*self.label, self.n)
+
+    def randrange(self, k: int) -> int:
+        return min(k - 1, int(self.random() * k))
+
+    def shuffle(self, xs: list) -> None:
+        for i in range(len(xs) - 1, 0, -1):
+            j = self.randrange(i + 1)
+            xs[i], xs[j] = xs[j], xs[i]
+
+
+def sig(z: float) -> float:
+    return 1 / (1 + math.exp(-max(-60.0, min(60.0, z))))
+
+
+def logit(p: float) -> float:
+    p = min(max(p, 1e-4), 1 - 1e-4)
+    return math.log(p / (1 - p))
+
+
+# ---------- policies ----------
+DEFAULT_POLICY: dict[str, Any] = {
+    "allowance": {"policy": "P0"},          # P0 current; P1 soft hold-back; P2 deficit priority
+    "deferral": None,                        # {"section": "counters", "hours": 48, "override": 0.5}
+    "concept": None,                         # None | "C1" (concept-ordered intake)
+    "c2_shadow": None,                       # {"E": 3, "D": 2, "m": 1.3, "addcap": 30}: record, never apply
+    "evidence": {"E": 3, "D": 2},
+    "answers": "M2",                         # M1 raw FSRS R; M2 calibrated; M3 M2 + concept shift
+    "ctau": 0.4,
+    "attendance": "A1",                      # A1 observed answered caps; A2 uncapped queues
+    "cycles": 2,
+}
+
+
+def merged(policy: dict | None) -> dict:
+    p = dict(DEFAULT_POLICY)
+    p.update(policy or {})
+    return p
+
+
+class Evidence:
+    """Lagged concept evidence: answers from prior local days only, within 21 days (the #160 definition)."""
+
+    def __init__(self, day_of):
+        self.by: dict[tuple, list] = defaultdict(list)
+        self.day_of = day_of
+        self.cache: dict[tuple, str] = {}
+
+    def add(self, t: float, key: str, item: str, ok: bool, concept: tuple | None) -> None:
+        if concept:
+            self.by[concept].append((t, key, item, ok))
+
+    def status(self, concept: tuple | None, now: float, e_min: int, d_min: int) -> str:
+        if not concept:
+            return "none"
+        today = self.day_of(now)
+        ck = (concept, today, e_min, d_min)
+        if ck in self.cache:
+            return self.cache[ck]
+        ev = [x for x in self.by.get(concept, []) if self.day_of(x[0]) < today and now - x[0] <= 21 * DAY_MS]
+        if not ev:
+            out = "none"
+        else:
+            per_day: dict[int, list] = defaultdict(list)
+            first: dict[tuple, bool] = {}
+            for t, key, item, ok in ev:
+                per_day[self.day_of(t)].append(ok)
+                first.setdefault((self.day_of(t), key, item), ok)
+            fail_recent = any(not all(v) for d, v in per_day.items() if today - d <= 7)
+            acc = sum(first.values()) / len(first)
+            if fail_recent or acc < 0.8:
+                out = "weak"
+            else:
+                items = {(k, i) for (d, k, i), ok in first.items() if ok}
+                days = {d for d, v in per_day.items() if all(v)}
+                out = "est" if len(items) >= e_min and len(days) >= d_min and acc >= 0.9 else "prog"
+        self.cache[ck] = out
+        return out
+
+
+class Sim:
+    def __init__(self, world: dict, policy: dict | None, seed: int):
+        if world.get("format") != WORLD_FORMAT:
+            raise ValueError("unsupported world format: %r" % world.get("format"))
+        self.w = world
+        self.p = merged(policy)
+        self.seed = seed
+        self.off = world.get("utc_offset_min", 0) * 60_000
+        self.decks = {d["id"]: d for d in world["decks"]}
+        self.state: dict[tuple, dict] = {}
+        for s in world["states"]:
+            self.state[(s["key"], s["item"])] = {k: s[k] for k in ("s", "d", "due", "last", "reps", "lapses", "phase")}
+        self.dues: list = sorted((x["due"], k) for k, x in self.state.items() if x["phase"] != "New")
+        self.paid = set(world.get("paid_charges", []))
+        self.charge_day: Counter = Counter()      # local day -> charged introductions (all sections + external)
+        self.section_intro_day: dict[str, int] = dict(world.get("last_intro_day", {}))
+        self.daily_reviews: Counter = Counter({int(k): v for k, v in world.get("daily_reviews", {}).items()})
+        self.ev = Evidence(self.day)
+        self.own: dict[tuple, list] = defaultdict(list)
+        self.last_any: dict[tuple, list] = defaultdict(list)   # (section, item) -> [(t, key)] for cross-mode spacing
+        self.learn = {"dates": defaultdict(set), "since": defaultdict(list), "index": 0}
+        self.learned: set = set()
+        self.section_of_key = {}
+        for d in world["decks"]:
+            for it in d["items"]:
+                self.section_of_key[it["key"]] = d["section"]
+        for h in sorted(world.get("history", []), key=lambda h: h["t"]):
+            self._observe_history(h)
+        self.ordinal: Counter = Counter()
+        self.records: list = []
+        self.sessions: list = []
+        self.deferred_open: dict[tuple, float] = {}
+        self.deferred_events: list = []
+        self.fresh_seen: dict[str, tuple] = {}     # section -> (day, count) last computed charged-fresh eligibility
+        self.last_session_day: dict[str, int] = {k: int(v) for k, v in world.get("last_session_day", {}).items()}
+        self.used_decks = {s["deck"] for s in world["sessions"]}
+        self.advanced: dict[str, str] = {}
+
+    # ----- time -----
+    def day(self, t: float) -> int:
+        return int((t + self.off) // DAY_MS)
+
+    def hour(self, t: float) -> float:
+        return ((t + self.off) % DAY_MS) / 3_600_000
+
+    def weekday(self, t: float) -> int:
+        return (self.day(t) + 3) % 7      # 1970-01-01 was a Thursday; Monday = 0
+
+    # ----- history-derived bookkeeping -----
+    def _observe_history(self, h: dict) -> None:
+        key, item, ok, t = h["key"], h["item"], h["ok"], h["t"]
+        self.own[(key, item)].append((t, ok))
+        sec = self.section_of_key.get(key)
+        if sec:
+            self.last_any[(sec, item)].append((t, key))
+        self.ev.add(t, key, item, ok, self._concept(key, item))
+        self._learned_update(key, item, ok, t)
+
+    def _concept(self, key: str, item: str) -> tuple | None:
+        c = self.w.get("concepts", {}).get(key + "\u001f" + item)
+        return (self.section_of_key.get(key), c) if c else None
+
+    def _learned_update(self, key: str, item: str, ok: bool, t: float) -> None:
+        lk = self.w.get("learned_key")
+        if not lk or key.split("|")[0] != lk.split("|")[0]:
+            return
+        self.learn["index"] += 1
+        if key != lk:
+            return
+        if ok:
+            self.learn["dates"][item].add(self.day(t))
+            self.learn["since"][item].append((t, self.learn["index"]))
+        else:
+            self.learn["since"][item] = []
+        since = self.learn["since"][item]
+        spaced = len(since) >= 2 and since[-1][0] - since[0][0] >= 600_000 and since[-1][1] - since[0][1] - 1 >= 10
+        if len(self.learn["dates"][item]) >= 2 or (self.w.get("unlock_rule") == "SpacedSameDay" and spaced):
+            self.learned.add(item)
+
+    # ----- eligibility -----
+    def gate_ok(self, it: dict) -> bool:
+        for g in it.get("gate", []):
+            kind = g[0]
+            if kind == "solid" and not solid(self.state.get((g[1], g[2]))):
+                return False
+            if kind == "review":
+                x = self.state.get((g[1], g[2]))
+                if not (x and x["phase"] == "Review"):
+                    return False
+            if kind == "learned" and g[1] not in self.learned:
+                return False
+            if kind == "count_solid" and sum(solid(self.state.get((g[1], i))) for i in g[2]) < g[3]:
+                return False
+        return True
+
+    def split(self, deck: dict) -> tuple[list, list]:
+        seen, fresh = [], []
+        for it in deck["items"]:
+            x = self.state.get((it["key"], it["id"]))
+            if started(x):
+                seen.append(it)
+            elif it.get("new_ok", True) and self.gate_ok(it):
+                fresh.append(it)
+        return seen, fresh
+
+    # ----- allowance -----
+    def due_count(self, now: float) -> int:
+        return bisect.bisect_right(self.dues, (now, (chr(0x10FFFF),)))
+
+    def capacity(self, today: int) -> int:
+        act = sorted(v for v in (self.daily_reviews.get(today - i, 0) for i in range(1, 15)) if v > 0)
+        if not act:
+            return 40
+        n = len(act)
+        med = act[n // 2] if n % 2 else (act[n // 2 - 1] + act[n // 2]) // 2
+        return max(self.w["allowance"].get("min_capacity", 40), med)
+
+    def allowance(self, now: float) -> tuple[int, int]:
+        a = self.w["allowance"]
+        level = a["week"][self.weekday(now)]
+        factor = {"F": 1.0, "L": 0.5, "O": 0.0}[level]
+        today = self.day(now)
+        backlog = min(1.0, max(0.0, 2 - self.due_count(now) / self.capacity(today)))
+        scaled = a["base"] * factor * backlog
+        total = math.ceil(scaled) if level == "L" else round(scaled)
+        return total, max(0, total - self.charge_day[today])
+
+    def fresh_charged(self, section: str, today: int) -> int:
+        """Charged fresh items still eligible in [section]'s decks (cached once per local day; approximation)."""
+        hit = self.fresh_seen.get(section)
+        if hit and hit[0] == today:
+            return hit[1]
+        n = 0
+        for d in self.w["decks"]:
+            if d["section"] != section or d["id"] not in self.used_decks:
+                continue
+            _, fresh = self.split(d)
+            n += sum(1 for it in fresh if it.get("charge") and it["charge"] not in self.paid)
+        self.fresh_seen[section] = (today, n)
+        return n
+
+    def held(self, section: str, now: float, total: int) -> int:
+        pol = self.p["allowance"]
+        if pol["policy"] == "P0" or self.hour(now) >= pol.get("release_hour", 18):
+            return 0
+        today = self.day(now)
+        c = max(1, math.floor(pol.get("share", 0.2) * total))
+        mine = today - self.section_intro_day.get(section, -10_000)
+        hold = 0
+        for w in self.w.get("allowance_sections", []):
+            if w == section or self.section_intro_day.get(w) == today:
+                continue
+            if today - self.last_session_day.get(w, -10_000) > 7:
+                continue
+            gap = today - self.section_intro_day.get(w, -10_000)
+            if pol["policy"] == "P2" and not (gap > mine and gap >= pol.get("d0", 2)):
+                continue
+            hold += min(c, self.fresh_charged(w, today))
+        return hold
+
+    # ----- answers -----
+    def p_correct(self, deck: dict, key: str, x: dict | None, now: float, status: str) -> float:
+        m = self.w["answers"].get(deck["agroup"]) or self.w["answers"]["default"]
+        if not started(x):
+            return m["new"].get(key.split("|")[-1], m["new"].get("*", 0.85))
+        el = (now - x["last"]) / DAY_MS
+        if el < 1:
+            return m["same_day"]
+        r = retrievability(x["s"], el)
+        if self.p["answers"] == "M1":
+            return r
+        z = m["a"] + m["b"] * logit(r)
+        if self.p["answers"] == "M3":
+            z += {"est": self.p["ctau"], "weak": -self.p["ctau"]}.get(status, 0.0)
+        return sig(z)
+
+    # ----- queue -----
+    def urgency(self, x: dict, now: float) -> float:
+        return (now - x["due"]) / max(3_600_000.0, x["due"] - x["last"])
+
+    def defer_hit(self, deck: dict, it: dict, now: float) -> bool:
+        d = self.p["deferral"]
+        if not d or deck["section"] != d["section"]:
+            return False
+        lim = now - d["hours"] * 3_600_000
+        return any(t >= lim and k != it["key"] for t, k in self.last_any.get((deck["section"], it["id"]), ()))
+
+    def build(self, deck: dict, now: float, budget: int, extra: bool, rng: Rng, sidx: int) -> tuple[list, dict]:
+        seen, fresh = self.split(deck)
+        info = {"fresh_eligible": sum(1 for it in fresh if it.get("charge") and it["charge"] not in self.paid), "deferred": 0, "deferred_due": 0}
+        noise = deck.get("noise", 0.3)
+        st = lambda it: self.state[(it["key"], it["id"])]
+        scored = [(it, self.urgency(st(it), now) + noise * (rng.random() * 2 - 1)) for it in seen]
+        due = [it for it, _ in sorted((p for p in scored if st(p[0])["due"] <= now), key=lambda p: -p[1])]
+        upcoming = [it for it, _ in sorted((p for p in scored if st(p[0])["due"] > now), key=lambda p: -p[1])]
+        if deck.get("shuffle_fresh", True):
+            rng.shuffle(fresh)
+        if self.p["concept"] == "C1" and deck.get("concepts"):
+            rank = {"prog": 0, "est": 0, "none": 1, "weak": 2}
+            e = self.p["evidence"]
+            keyed = sorted(fresh, key=lambda it: (rank[self.ev.status(self._concept(it["key"], it["id"]), now, e["E"], e["D"])],
+                                                  h01("tie", self.seed, it["key"], it["id"])))
+            per: Counter = Counter()
+            first, rest = [], []
+            for it in keyed:
+                c = self._concept(it["key"], it["id"])
+                (first if per[c] < 2 else rest).append(it)
+                per[c] += 1
+            fresh = first + rest
+        dpol = self.p["deferral"]
+        if dpol and deck["section"] == dpol["section"]:
+            keep_due, held_due = [], []
+            cap = dpol.get("max_late_days")
+            for it in due:
+                late_ok = cap is None or now - st(it)["due"] < cap * DAY_MS
+                (held_due if self.defer_hit(deck, it, now) and late_ok and self.urgency(st(it), now) < dpol.get("override", 0.5)
+                 else keep_due).append(it)
+            keep_f, held_f = [], []
+            for it in fresh:
+                (held_f if self.defer_hit(deck, it, now) else keep_f).append(it)
+            info["deferred"] = len(held_due) + len(held_f)
+            info["deferred_due"] = len(held_due)
+            for it in held_due:     # fresh items are only reordered, so only deferred due reviews are tracked
+                self.deferred_open.setdefault((it["key"], it["id"]), now)
+            due = keep_due
+            fresh = keep_f + held_f       # deferred fresh items go last: used only when nothing else is eligible
+            usable_f = keep_f if extra else keep_f[:budget]
+            if not due and not usable_f:   # work conservation: never leave a session empty because of deferral
+                due = held_due
+            elif held_due:
+                upcoming = upcoming + held_due
+        if extra:
+            lim = max(deck.get("extra_limit", 10), self.w.get("practice_minimum", 10))
+            nl = deck.get("extra_new_limit")
+            q = (due + (fresh if nl is None else fresh[:nl]) + upcoming)[:lim]
+            return q, info
+        new = fresh[:budget]
+        if not deck.get("interleave", True):
+            return due + new, info
+        q, a, b = [], list(due), list(new)
+        while a or b:
+            q.append(a.pop(0) if (a and (not b or rng.randrange(len(a) + len(b)) < len(a))) else b.pop(0))
+        return q, info
+
+    def deck_for(self, did: str) -> dict:
+        """Planned deck, or (policy "advance") the next level's deck once the planned one has no eligible new item."""
+        while self.p.get("advance") and did in self.advanced:
+            did = self.advanced[did]
+        deck = self.decks[did]
+        nxt = deck.get("next")
+        if self.p.get("advance") and nxt in self.decks:
+            gate = self.decks.get(deck.get("advance_when", did), deck)
+            if not self.split(gate)[1] and not any(it.get("new_ok", True) and not started(self.state.get((it["key"], it["id"])))
+                                                   for it in gate["items"]):
+                self.advanced[did] = nxt
+                self.used_decks.add(nxt)
+                self.fresh_seen.clear()
+                return self.deck_for(nxt)
+        return deck
+
+    # ----- run -----
+    def _set_state(self, k: tuple, n: dict) -> None:
+        old = self.state.get(k)
+        if old is not None and old["phase"] != "New":
+            i = bisect.bisect_left(self.dues, (old["due"], k))
+            if i < len(self.dues) and self.dues[i] == (old["due"], k):
+                self.dues.pop(i)
+        self.state[k] = n
+        if n["phase"] != "New":
+            bisect.insort(self.dues, (n["due"], k))
+
+    def plan(self) -> list:
+        cyc = self.w["cycle_days"] * DAY_MS
+        ev = []
+        for k in range(self.p["cycles"]):
+            for s in self.w["sessions"]:
+                ev.append((s["t"] + (k + 1) * cyc, 1, s))
+            for x in self.w.get("external_intros", []):
+                ev.append((x["t"] + (k + 1) * cyc, 0, x))
+        ev.sort(key=lambda e: (e[0], e[1]))
+        return ev
+
+    def run(self) -> "Sim":
+        e = self.p["evidence"]
+        for si, (now, kind, s) in enumerate(self.plan()):
+            today = self.day(now)
+            if kind == 0:
+                self.charge_day[today] += s["count"]
+                continue
+            deck = self.deck_for(s["deck"])
+            sec = deck["section"]
+            self.last_session_day[sec] = today
+            total, remaining = self.allowance(now)
+            hold = 0 if s["extra"] else self.held(sec, now, total)
+            budget = max(0, remaining - hold)
+            rng = Rng("queue", self.seed, si)
+            q, info = self.build(deck, now, budget, s["extra"], rng, si)
+            cap_ans = s.get("answered") if self.p["attendance"] == "A1" else None
+            queue = list(q)
+            stage: dict[str, int] = {}
+            answered = asked = 0
+            srec = []
+            charged0 = self.charge_day[today]
+            while queue and (cap_ans is None or answered < cap_ans):
+                it = queue.pop(0)
+                k = (it["key"], it["id"])
+                x = self.state.get(k)
+                is_new = not started(x)
+                concept = self._concept(it["key"], it["id"])
+                status = self.ev.status(concept, now, e["E"], e["D"]) if concept else "none"
+                prompt = None
+                if deck.get("prompts") == "alternate":
+                    prompt = "choose" if asked % 2 == 0 else "type"
+                asked += 1
+                p = self.p_correct(deck, it["key"], x, now, status)
+                self.ordinal[k] += 1
+                ok = h01("ans", self.seed, it["key"], it["id"], self.ordinal[k]) < p
+                s0 = stage.get(it["id"], 0)
+                alone = not queue
+                record = True
+                if not ok:
+                    if alone:
+                        stage.pop(it["id"], None)
+                    else:
+                        stage[it["id"]] = 1
+                        queue.insert(min(3, len(queue)), it)
+                elif s0 == 1:
+                    if alone:
+                        stage.pop(it["id"], None)
+                    else:
+                        stage[it["id"]] = 2
+                        queue.insert(min(7, len(queue)), it)
+                elif s0 == 2:
+                    stage.pop(it["id"], None)
+                    record = False
+                answered += 1
+                if not record:
+                    now += 20_000
+                    continue
+                cap = GUESS_CAP_DAYS if (deck.get("cap_first") or prompt == "choose") else None
+                n = review(x, 3 if ok else 1, now, cap)
+                shadow = None
+                c2 = self.p["c2_shadow"]
+                if c2 and deck.get("concepts") and ok and not is_new and x["phase"] == "Review":
+                    own = self.own[k]
+                    lapsed = any((not o) and now - t <= 21 * DAY_MS for t, o in own)
+                    if sum(o for _, o in own) >= 2 and not lapsed and self.ev.status(concept, now, c2["E"], c2["D"]) == "est":
+                        base = interval_days(n["s"])
+                        boosted = min(round(base * c2["m"]), base + c2["addcap"], 365)
+                        if boosted > base:
+                            shadow = boosted - base
+                within = {}
+                for hours in (24, 48, 72):
+                    lim = now - hours * 3_600_000
+                    within[hours] = any(t >= lim and kk != it["key"] for t, kk in self.last_any.get((sec, it["id"]), ()))
+                charged = False
+                if is_new and it.get("charge") and it["charge"] not in self.paid:
+                    self.paid.add(it["charge"])
+                    self.charge_day[today] += 1
+                    self.section_intro_day[sec] = today
+                    charged = True
+                    self.fresh_seen.pop(sec, None)
+                late = 0.0 if is_new else max(0.0, (now - x["due"]) / DAY_MS)
+                if k in self.deferred_open:
+                    self.deferred_open.pop(k)
+                    self.deferred_events.append((sec, late))   # overdue days at answer of a once-deferred review
+                el = None if is_new else (now - x["last"]) / DAY_MS
+                self._set_state(k, n)
+                self.own[k].append((now, ok))
+                self.last_any[(sec, it["id"])].append((now, it["key"]))
+                self.ev.add(now, it["key"], it["id"], ok, concept)
+                self._learned_update(it["key"], it["id"], ok, now)
+                self.daily_reviews[today] += 1
+                r = dict(si=si, t=now, day=today, sec=sec, deck=deck["id"], mode=deck["mode"], key=it["key"], item=it["id"],
+                         label=it.get("label", it["id"]), concept=concept[1] if concept else None, status=status, new=is_new,
+                         charged=charged, ok=ok, p=p, late=late, el=el, iv=(n["due"] - now) / DAY_MS, extra=s["extra"],
+                         within=within, shadow=shadow)
+                self.records.append(r)
+                srec.append(r)
+                now += 20_000
+            self.sessions.append(dict(si=si, t=s["t"], day=today, sec=sec, deck=deck["id"], extra=s["extra"], total=total,
+                                      remaining=remaining, hold=hold, budget=budget, fresh_eligible=info["fresh_eligible"],
+                                      deferred=info["deferred"], deferred_due=info["deferred_due"], charged=self.charge_day[today] - charged0, n=len(srec), recs=srec))
+        self.end = self.plan()[-1][0] if self.plan() else 0
+        return self
+
+
+def metrics(sim: Sim) -> dict:
+    """Aggregate, learner-free metrics for one run (all MODELLED)."""
+    M: dict[str, float] = {}
+    recs, sessions = sim.records, sim.sessions
+    secs = sorted({d["section"] for d in sim.w["decks"]})
+    days = sorted({s["day"] for s in sessions})
+    for sec in secs:
+        rs = [r for r in recs if r["sec"] == sec]
+        old = [r for r in rs if not r["new"]]
+        mature = [r for r in old if r["el"] is not None and r["el"] >= 1]
+        M[sec + ".intro"] = sum(r["charged"] for r in rs)
+        M[sec + ".intro_extra"] = sum(r["charged"] for r in rs if r["extra"])
+        M[sec + ".new_asked"] = sum(r["new"] for r in rs)
+        M[sec + ".reviews"] = len(old)
+        M[sec + ".late_mean"] = statistics.mean([r["late"] for r in old]) if old else 0.0
+        M[sec + ".lapse_exp"] = sum(1 - r["p"] for r in mature)
+        M[sec + ".lapse_rate"] = M[sec + ".lapse_exp"] / max(1, len(mature))
+        ordin = [s for s in sessions if s["sec"] == sec and not s["extra"] and s["fresh_eligible"] > 0]
+        M[sec + ".zero_share"] = sum(1 for s in ordin if s["budget"] == 0) / max(1, len(ordin))
+        M[sec + ".held_share"] = sum(1 for s in ordin if s["hold"] > 0 and s["remaining"] > 0 and s["budget"] < s["remaining"]) / max(1, len(ordin))
+        M[sec + ".backlog_end"] = sum(1 for (key, _), x in sim.state.items()
+                                      if sim.section_of_key.get(key) == sec and started(x) and x["due"] <= sim.end)
+        intro_days = sorted({r["day"] for r in rs if r["charged"]})
+        start = sim.w.get("last_intro_day", {}).get(sec)
+        gaps = []
+        for d in days:
+            prev = [x for x in intro_days if x <= d]
+            last = prev[-1] if prev else start
+            if last is not None:
+                gaps.append(d - last)
+        M[sec + ".gap_mean"] = statistics.mean(gaps) if gaps else 0.0
+        M[sec + ".gap_max"] = max(gaps) if gaps else 0
+        M[sec + ".stale7_days"] = sum(1 for g in gaps if g >= 7)
+        if sim.p["c2_shadow"]:
+            M[sec + ".c2_shadow_n"] = sum(1 for r in rs if r["shadow"])
+            M[sec + ".c2_shadow_days"] = sum(r["shadow"] or 0 for r in rs)
+    by_day: dict[int, Counter] = defaultdict(Counter)
+    for r in recs:
+        if r["charged"]:
+            by_day[r["day"]][r["sec"]] += 1
+    M["days_with_intro"] = len(by_day)
+    M["single_section_days"] = sum(1 for c in by_day.values() if len(c) == 1)
+    last_total: dict[int, tuple] = {}
+    for s in sessions:
+        last_total[s["day"]] = (s["total"], sim.charge_day[s["day"]])
+    M["unused_per_day"] = statistics.mean([max(0, t - c) for t, c in last_total.values()]) if last_total else 0.0
+    M["intro_total"] = sum(r["charged"] for r in recs)
+    dpol = sim.p["deferral"]
+    dsec = dpol["section"] if dpol else "counters"
+    cr = [r for r in recs if r["sec"] == dsec]
+    for h in (24, 48, 72):
+        M["%s.within%d" % (dsec, h)] = sum(r["within"][h] for r in cr) / max(1, len(cr))
+    lat = [d for s, d in sim.deferred_events if s == dsec]
+    M[dsec + ".deferred_n"] = len(lat)
+    M[dsec + ".deferred_late_mean"] = statistics.mean(lat) if lat else 0.0
+    M[dsec + ".deferred_late_max"] = max(lat) if lat else 0.0
+    M[dsec + ".deferred_unresolved"] = len(sim.deferred_open)
+    M[dsec + ".deferred_unresolved_overdue"] = statistics.mean(
+        [(sim.end - sim.state[k]["due"]) / DAY_MS for k in sim.deferred_open]) if sim.deferred_open else 0.0
+    return M
+
+
+def timeline(sim: Sim, title: str) -> str:
+    """Learner-readable Markdown timeline (private when the world comes from a learner export)."""
+    out = ["# " + title, "", "MODELLED timeline (policy %s, seed %d). Legend: + new, ✓ correct, ✗ again, "
+           "↔ same item answered in another mode of this section within 48 h, ~ C2 shadow would extend." % (POLICY_VERSION, sim.seed), ""]
+    cur = None
+    for s in sim.sessions:
+        if s["day"] != cur:
+            cur = s["day"]
+            out += ["", "## day %d (weekday %d)" % (cur - sim.sessions[0]["day"], (cur + 3) % 7)]
+        hdr = "- %s%s: allowance %d/%d%s, %d answers" % (s["deck"], " (extra)" if s["extra"] else "", s["remaining"], s["total"],
+                                                         ", held %d" % s["hold"] if s["hold"] else "", s["n"])
+        if s["deferred"]:
+            hdr += ", deferred %d" % s["deferred"]
+        out.append(hdr)
+        items = []
+        for r in s["recs"]:
+            mark = ("+" if r["new"] else "") + ("✓" if r["ok"] else "✗") + ("↔" if r["within"][48] else "") + ("~" if r["shadow"] else "")
+            items.append(mark + str(r["label"]))
+        if items:
+            out.append("  " + " · ".join(items))
+    return "\n".join(out) + "\n"
+
+
+def _one(args: tuple) -> dict:
+    world, policy, seed = args
+    return metrics(Sim(world, policy, seed).run())
+
+
+def run_world(world: dict, policy: dict | None, seeds: int, jobs: int = 1) -> list[dict]:
+    """Metrics for seeds 0..seeds-1; seeds are paired across policies (same seed, same random streams)."""
+    work = [(world, policy, sd) for sd in range(seeds)]
+    if jobs <= 1:
+        return [_one(w) for w in work]
+    import multiprocessing
+    with multiprocessing.Pool(jobs) as pool:
+        return pool.map(_one, work)
+
+
+def summarize(rows: list[dict]) -> dict:
+    return {k: (statistics.mean(r[k] for r in rows), min(r[k] for r in rows), max(r[k] for r in rows)) for k in rows[0]}
+
+
+def paired(a: list[dict], b: list[dict]) -> dict:
+    return {k: (statistics.mean(x[k] - y[k] for x, y in zip(a, b)), min(x[k] - y[k] for x, y in zip(a, b)),
+                max(x[k] - y[k] for x, y in zip(a, b))) for k in a[0] if k in b[0]}
+
+
+def parse_policy(arg: str) -> tuple[str, dict]:
+    """`name=JSON` or `name=@policy.json` (the file form avoids shell quoting of JSON, e.g. in PowerShell)."""
+    name, spec = arg.split("=", 1)
+    if spec.startswith("@"):
+        with open(spec[1:], encoding="utf-8") as f:
+            return name, json.load(f)
+    return name, json.loads(spec)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("world")
+    ap.add_argument("--policy", action="append", default=[], help="name=JSON policy override; repeat (first is baseline)")
+    ap.add_argument("--seeds", type=int, default=20)
+    ap.add_argument("--jobs", type=int, default=1)
+    ap.add_argument("--timeline", help="write a Markdown timeline of seed 0 for each policy to this prefix")
+    a = ap.parse_args(argv)
+    with open(a.world, encoding="utf-8") as f:
+        world = json.load(f)
+    pols = [parse_policy(s) for s in a.policy] or [("P0", {})]
+    base = None
+    for name, pol in pols:
+        rows = run_world(world, pol, a.seeds, a.jobs)
+        print("##", name, json.dumps(pol, sort_keys=True))
+        for k, (m, lo, hi) in sorted(summarize(rows).items()):
+            print("  %-34s %10.3f [%g, %g]" % (k, m, lo, hi))
+        if base is None:
+            base = rows
+        else:
+            print("  paired vs", pols[0][0])
+            for k, (m, lo, hi) in sorted(paired(rows, base).items()):
+                if m or lo or hi:
+                    print("  Δ %-32s %+10.3f [%+g, %+g]" % (k, m, lo, hi))
+        if a.timeline:
+            with open("%s-%s.md" % (a.timeline, name), "w", encoding="utf-8") as f:
+                f.write(timeline(Sim(world, pol, 0).run(), name))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
