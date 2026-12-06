@@ -15,7 +15,7 @@ import math
 import os
 import re
 
-from learning_timeline_sim import DAY_MS, GUESS_CAP_DAYS, WORLD_FORMAT, logit, retrievability, review, sig
+from learning_timeline_sim import DAY_MS, GUESS_CAP_DAYS, WORLD_FORMAT, TzTable, logit, retrievability, review, sig
 
 KANJI_STACK = "kanji-jlpt"
 KANJI_MODES = {"Quiz", "Draw", "KanjiOn", "KanjiKun"}
@@ -112,7 +112,9 @@ def load_content(root: str) -> dict:
     return dict(kanji=kanji, words=words, grammar=grammar, gconcept=gconcept, counters=counters)
 
 
-def build_decks(c: dict, settings: dict) -> tuple[list, dict]:
+def build_decks(c: dict, settings: dict, word_stacks: set | None = None) -> tuple[list, dict]:
+    repo = settings.get("repoUrl", "").replace("https://github.com/", "").lower()
+    word_stacks = word_stacks or {settings.get("wordStack", "words-n5")}
     decks, concepts = [], {}
     # Kanji: meaning, drawing and readings decks per exact JLPT stack; reviews cumulative, new items exact-level.
     for lvl in (5, 4, 3, 2, 1):
@@ -137,9 +139,26 @@ def build_decks(c: dict, settings: dict) -> tuple[list, dict]:
                                       charge=("R|%s|%s|%s" % (k, mode, r)) if i == 0 else None))
         decks.append(dict(id=stack + ":KanjiReadings", section="kanji", **nxt("KanjiReadings"), agroup="K-reading", mode="KanjiReadings", cap_first=True,
                           noise=0.3, items=items))
-    # Words.
-    stacks = {"words-n5": [w for w, v in c["words"].items() if v["jlpt"] == 5],
-              "words-onomatopoeia": [w for w, v in c["words"].items() if "onomatopoeia" in v["tags"]]}
+    # Words: every stack the learner used or selected; membership follows core WordStacks/wordLevel.
+    def word_level(v: dict) -> int | None:
+        if v["jlpt"] is not None:
+            return v["jlpt"]
+        ks = IDEOGRAPH.findall(v["written"])
+        lv = [c["kanji"].get(k, {}).get("level") for k in ks]
+        return min(lv) if ks and all(x is not None for x in lv) else None
+
+    def in_stack(stack: str, v: dict) -> bool:
+        if stack == "words-onomatopoeia":
+            return "onomatopoeia" in v["tags"]
+        if stack == "words-all":
+            return True
+        m = re.fullmatch(r"words-n([1-5])", stack)
+        if not m:
+            raise ValueError("unsupported word stack %r: extend build_decks before simulating it" % stack)
+        lvl = word_level(v)
+        return lvl is not None and lvl >= int(m.group(1))
+
+    stacks = {s: [w for w, v in c["words"].items() if in_stack(s, v)] for s in sorted(word_stacks)}
     for stack, ids in stacks.items():
         for mode in WORD_MODES:
             key = stack + "|" + mode
@@ -153,16 +172,21 @@ def build_decks(c: dict, settings: dict) -> tuple[list, dict]:
                 gate = [] if mode == "WordJpEn" else [["solid", stack + "|" + ("WordEnJp" if mode == "WordType" else "WordJpEn"), w]]
                 items.append(dict(key=key, id=w, label=w, charge="W|%s|%s" % (stack, w), gate=gate))
             decks.append(dict(id=stack + ":" + mode, section="words", agroup="words", mode=mode, cap_first=mode in CAPPED, items=items))
-    # Grammar: one deck; prompts alternate choose/type, choose first successes are capped.
+    # Grammar: one deck; prompts alternate choose/type, choose first successes are capped. New items follow the
+    # source's cumulative GrammarScope (`grammarNew:<repo>`, app default "all").
+    gscope = settings.get("grammarNew:" + repo, "all")
+    if gscope not in ("all", "unclassified") and not re.fullmatch(r"n[1-5]", gscope):
+        raise ValueError("unknown grammar scope %r" % gscope)
+    gnew = lambda j: True if gscope == "all" else (j is None) if gscope == "unclassified" else (j is not None and j >= int(gscope[1]))
     gitems = []
     for e, v in c["grammar"].items():
-        gitems.append(dict(key="grammar|Grammar", id=e, label=e, charge="G|" + e, new_ok=v["jlpt"] == 5))
+        gitems.append(dict(key="grammar|Grammar", id=e, label=e, charge="G|" + e, new_ok=gnew(v["jlpt"])))
         concepts["grammar|Grammar\u001f" + e] = c["gconcept"][e]
     decks.append(dict(id="grammar:Grammar", section="grammar", agroup="grammar", mode="Grammar", prompts="alternate",
                       concepts=True, items=gitems))
-    # Counters (scope n5 = level 5 files).
-    scope = settings.get("counterScope:" + settings.get("repoUrl", "").replace("https://github.com/", ""), "n5")
-    max_level = int(scope[-1]) if scope[-1:].isdigit() else 5
+    # Counters: cumulative CounterScope (`counterScope:<repo>`; n5/n4/n3, "all" = every level, unknown = n5 as in Settings).
+    scope = settings.get("counterScope:" + repo, "n5")
+    max_level = 1 if scope == "all" else int(scope[1]) if re.fullmatch(r"n[345]", scope) else 5
     per_mode = defaultdict(list)
     for f in c["counters"]:
         ok_level = f.get("level", 5) >= max_level
@@ -175,7 +199,7 @@ def build_decks(c: dict, settings: dict) -> tuple[list, dict]:
         for x in f.get("reverse", []):
             per_mode["CounterNoun"].append(dict(key="counters|CounterNoun", id=x["id"], label="noun for " + f.get("counter", f["id"]),
                                                 new_ok=ok_level, gate=[["count_solid", "counters|CounterChoose", cards, 3]]))
-        for x in f.get("expressions", []) + [c for c in f.get("cards", []) if c.get("phrase")]:
+        for x in f.get("expressions", []) + [card for card in f.get("cards", []) if card.get("phrase")]:
             written = x.get("written") or x.get("phrase", "")
             modes = ("CounterExpression", "CounterReading") if "written" in x else ("CounterReading",)
             for m in modes:
@@ -234,6 +258,7 @@ def fit_answers(log: list, prompt_type: dict) -> dict:
     for g in set(obs) | set(sd) | {g for g, _ in new}:
         a, b = 0.0, 1.0
         xs = obs.get(g, [])
+        converged = False
         for _ in range(50):
             ga = gb = haa = hab = hbb = 0.0
             for rr, y in xs:
@@ -248,18 +273,33 @@ def fit_answers(log: list, prompt_type: dict) -> dict:
             det = haa * hbb - hab * hab
             if det <= 1e-9:
                 break
-            a += (hbb * ga - hab * gb) / det
-            b += (-hab * ga + haa * gb) / det
-        if len(xs) < 30 or not (math.isfinite(a) and math.isfinite(b)) or abs(a) > 20 or abs(b) > 20:
-            a, b = 0.0, 1.0      # too little or separable evidence: raw FSRS retrievability
+            da = (hbb * ga - hab * gb) / det
+            db = (-hab * ga + haa * gb) / det
+            a += da
+            b += db
+            if max(abs(da), abs(db)) < 1e-6 and max(abs(ga), abs(gb)) < 1e-4 * max(1, len(xs)):
+                converged = True
+                break
+        if len(xs) < 30:
+            fit = "sparse"
+        elif not converged or not (math.isfinite(a) and math.isfinite(b)) or abs(a) > 20 or abs(b) > 20:
+            fit = "unstable"
+        else:
+            fit = "ok"
+        if fit != "ok":
+            a, b = 0.0, 1.0      # too little, separable or non-converging evidence: raw FSRS retrievability
         s = sd.get(g, [0, 0])
-        out[g] = dict(a=a, b=b, n=len(xs), same_day=(s[0] + 1) / (s[1] + 2),
+        out[g] = dict(a=a, b=b, n=len(xs), fit=fit, same_day=(s[0] + 1) / (s[1] + 2),
                       new={m: (v[0] + 1) / (v[1] + 2) for (gg, m), v in new.items() if gg == g})
-    out["default"] = dict(a=0.0, b=1.0, n=0, same_day=0.9, new={"*": 0.85})
+    out["default"] = dict(a=0.0, b=1.0, n=0, fit="default", same_day=0.9, new={"*": 0.85})
     return out
 
 
-def build_world(export_dir: str, content_dir: str, window_days: int = 28) -> dict:
+def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: str | None = None, horizon_days: int = 120,
+                utc_offset_min: int | None = None) -> dict:
+    """`tz` (IANA) models DST transitions; otherwise one fixed offset (`utc_offset_min`, default this machine's at the
+    export's last answer) is used and must be disclosed."""
+    tz_rows = None
     E = lambda n: read_json(os.path.join(export_dir, n))
     settings = E("settings.json")
     repo = settings.get("repoUrl", "").replace("https://github.com/", "").lower()
@@ -271,11 +311,26 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28) -> dic
     except FileNotFoundError:
         prompt_type = {}
     t0 = max(r["atMs"] for r in log)
-    off = dt.datetime.fromtimestamp(t0 / 1000).astimezone().utcoffset()
-    off_min = int(off.total_seconds() // 60) if off else 0
-    day = lambda t: int((t + off_min * 60_000) // DAY_MS)
+    if tz:
+        from zoneinfo import ZoneInfo     # Windows needs the tzdata package for IANA names
+        zone = ZoneInfo(tz)
+        tz_rows, prev = [], None
+        start = int(min(r["atMs"] for r in log) // 3_600_000) * 3_600_000
+        horizon = t0 + (horizon_days + window_days) * DAY_MS
+        for t in range(start, int(horizon) + 3_600_000, 3_600_000):     # hourly scan finds every transition
+            o = int(dt.datetime.fromtimestamp(t / 1000, zone).utcoffset().total_seconds() // 60)
+            if o != prev:
+                tz_rows.append([t if prev is not None else 0, o])
+                prev = o
+        off_min = tz_rows[0][1]
+    else:
+        off = dt.datetime.fromtimestamp(t0 / 1000).astimezone().utcoffset()
+        off_min = utc_offset_min if utc_offset_min is not None else int(off.total_seconds() // 60) if off else 0
+    tzt = TzTable(dict(tz_offsets=tz_rows, utc_offset_min=off_min))
+    day = tzt.day
     content = load_content(content_dir)
-    decks, concepts = build_decks(content, settings)
+    word_stacks = {s["stack"] for s in sessions if s["stack"].startswith("words-")} | {settings.get("wordStack", "words-n5")}
+    decks, concepts = build_decks(content, settings, word_stacks)
     # Started items that the modelled content selection misses (legacy level fallbacks, older content) stay review-only.
     by_key = defaultdict(list)
     for d in decks:
@@ -330,7 +385,7 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28) -> dic
         if t0 - window_days * DAY_MS < s["startedAtMs"] <= t0:
             planned.append(dict(t=s["startedAtMs"], deck=did, extra=bool(s.get("extra")), answered=s.get("answered")))
     planned.sort(key=lambda s: s["t"])
-    return dict(format=WORLD_FORMAT, utc_offset_min=off_min, start_ms=t0, cycle_days=window_days,
+    return dict(format=WORLD_FORMAT, utc_offset_min=off_min, tz=tz, tz_offsets=tz_rows, start_ms=t0, cycle_days=window_days,
                 unlock_rule=settings.get("unlockRule", "NextDay"), learned_key=KANJI_STACK + "|Quiz",
                 allowance=dict(base=settings.get("dailyNewCards", 10), week=settings.get("weekPlan", "FFFFFFF"), min_capacity=40),
                 allowance_sections=["kanji", "words", "grammar", "counters"],
@@ -345,8 +400,16 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("content_dir")
     ap.add_argument("out")
     ap.add_argument("--window-days", type=int, default=28)
+    ap.add_argument("--tz", help="IANA zone of the learner (e.g. Europe/Berlin); default: this machine's fixed UTC offset")
+    ap.add_argument("--horizon-days", type=int, default=120, help="span after the export covered by --tz transitions")
+    ap.add_argument("--utc-offset-min", type=int, help="fixed learner UTC offset in minutes when --tz is not given")
     a = ap.parse_args(argv)
-    w = build_world(a.export_dir, a.content_dir, a.window_days)
+    w = build_world(a.export_dir, a.content_dir, a.window_days, a.tz, a.horizon_days, a.utc_offset_min)
+    if not a.tz:
+        print("note: no --tz, using the fixed UTC offset %+d min (DST changes are not modelled)" % w["utc_offset_min"])
+    unstable = sorted(g for g, v in w["answers"].items() if v.get("fit") == "unstable")
+    if unstable:
+        print("note: answer fit unstable (raw FSRS R used) for:", ", ".join(unstable))
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump(w, f, ensure_ascii=False)
     print("world: %d decks, %d states, %d history rows, %d planned sessions, %d external introductions" %

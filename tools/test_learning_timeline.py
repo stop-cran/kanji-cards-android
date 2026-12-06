@@ -14,7 +14,7 @@ import tempfile
 import unittest
 
 from learning_timeline_export import build_world
-from learning_timeline_sim import DAY_MS, Rng, Sim, merged, metrics, timeline
+from learning_timeline_sim import DAY_MS, Rng, Sim, merged, metrics, observed, timeline
 
 REPO = "example/learning-content"
 T0 = 1_700_000_000_000  # synthetic anchor, not a learner's time
@@ -64,6 +64,9 @@ def write_fixture(root: str) -> tuple[str, str]:
     for day in range(14):
         sessions.append(dict(sourceId=REPO, stack="jlpt-n5", mode="Quiz", extra=False, answered=4,
                              startedAtMs=answer(day, 600, "jlpt-n5", "Quiz", "一二三"[day % 3], True), endReason="Completed"))
+        if day % 3 == 0:     # evening session (T0 is 22:13 UTC, so +1230 min is 18:43 at offset 0): after the hold-back release
+            sessions.append(dict(sourceId=REPO, stack="jlpt-n5", mode="Quiz", extra=False, answered=3,
+                                 startedAtMs=T0 + day * DAY_MS + 1230 * 60_000, endReason="Completed"))
         sessions.append(dict(sourceId=REPO, stack="words-n5", mode="WordJpEn", extra=False, answered=4,
                              startedAtMs=answer(day, 660, "words-n5", "WordJpEn", "w%d" % (day % 2), True), endReason="Completed"))
         if day % 2:
@@ -88,7 +91,7 @@ class LearningTimelineTest(unittest.TestCase):
     def setUpClass(cls):
         cls.tmp = tempfile.TemporaryDirectory()
         export, content = write_fixture(cls.tmp.name)
-        cls.world = build_world(export, content, window_days=14)
+        cls.world = build_world(export, content, window_days=14, utc_offset_min=0)
 
     @classmethod
     def tearDownClass(cls):
@@ -120,16 +123,77 @@ class LearningTimelineTest(unittest.TestCase):
 
     def test_counter_type_waits_for_a_solid_choose_card(self):
         sim = self.run_sim()
-        for r in sim.records:
-            if r["key"] == "counters|CounterType" and r["new"]:
-                ch = sim.state.get(("counters|CounterChoose", r["item"]))
-                self.assertIsNotNone(ch)
+        new_type = [r for r in sim.records if r["key"] == "counters|CounterType" and r["new"]]
+        self.assertTrue(new_type, "fixture never introduces a CounterType card")
+        for r in new_type:
+            self.assertTrue(r["gate"], "CounterType introduced while its Choose card was not solid at answer time")
+
+    def test_counter_gate_rejects_a_started_but_not_solid_choose_card(self):
+        sim = self.run_sim()
+        deck = next(d for d in self.world["decks"] if d["id"] == "counters:CounterType")
+        it = deck["items"][0]
+        sim.state[(it["key"], it["id"])] = dict(phase="New")
+        base = dict(s=5.0, d=5.0, due=0, last=0, reps=3, lapses=0, phase="Review")
+        sim.state[("counters|CounterChoose", it["id"])] = dict(base, s=1.0)
+        self.assertNotIn(it, sim.split(deck)[1])
+        sim.state[("counters|CounterChoose", it["id"])] = base
+        self.assertIn(it, sim.split(deck)[1])
+
+    def test_hold_back_is_released_in_the_evening(self):
+        sim = self.run_sim({"allowance": {"policy": "P1", "share": 0.5, "release_hour": 18}})
+        evening = [s for s in sim.sessions if sim.hour(s["t"]) >= 18]
+        self.assertTrue(evening, "fixture has no evening session")
+        self.assertTrue(all(s["hold"] == 0 for s in evening))
+        self.assertTrue(any(s["hold"] > 0 for s in sim.sessions if sim.hour(s["t"]) < 18), "hold-back never applied")
+
+    def test_p2_d0_and_never_introduced_sections(self):
+        def hold(d0, intro):
+            sim = Sim(self.world, {"allowance": {"policy": "P2", **({"d0": d0} if d0 is not None else {})}}, 0)
+            now = self.world["start_ms"] + 30 * DAY_MS
+            now -= (sim.hour(now) - 10) * 3_600_000          # 10:00 local, before the release hour
+            today = sim.day(now)
+            sim.section_intro_day = dict(intro(today))
+            sim.last_session_day = {"kanji": today, "grammar": today - 1, "words": today - 100, "counters": today - 100}
+            return sim.held("kanji", now, 10)
+
+        gap3 = lambda today: {"kanji": today, "grammar": today - 3}
+        self.assertGreater(hold(2, gap3), 0)        # W 3 days without an introduction, S introduced today: protected
+        self.assertEqual(hold(4, gap3), 0)          # d0 decides: a 3-day gap is below d0 = 4
+        self.assertEqual(hold(None, gap3), 0)       # default d0 is 4
+        self.assertGreater(hold(4, lambda today: {"kanji": today}), 0)   # never-introduced W: infinite gap
+        self.assertEqual(hold(4, lambda today: {}), 0)                  # ... but not when S never introduced either
+
+    def test_extra_practice_deferral_order_and_truncation(self):
+        """Spec mirrored by #164: kept due, kept fresh, deferred fresh, upcoming, deferred due; take(limit) can leave
+        deferred items unserved (they stay due) and only those count as deferred."""
+        day, now = DAY_MS, self.world["start_ms"] + 40 * DAY_MS
+        key = "counters|CounterChoose"
+        names = ["due_keep", "due_held", "fresh_keep", "fresh_held", "upcoming"]
+        deck = dict(id="t:extra", section="counters", mode="CounterChoose", noise=0.0, shuffle_fresh=False, extra_limit=5,
+                    items=[dict(key=key, id=n, label=n, charge="C|" + n) for n in names])
+        world = dict(copy.deepcopy(self.world), practice_minimum=1)
+        for limit, served, deferred in ((5, names[:1] + names[2:] + names[1:2], 0), (4, ["due_keep", "fresh_keep", "fresh_held", "upcoming"], 1),
+                                        (2, ["due_keep", "fresh_keep"], 2)):
+            sim = Sim(world, {"deferral": {"section": "counters", "hours": 48, "override": 0.5}}, 0)
+            st = dict(s=5.0, d=5.0, reps=3, lapses=0, phase="Review")
+            sim.state[(key, "due_keep")] = dict(st, due=now - 3_600_000, last=now - 5 * day)
+            sim.state[(key, "due_held")] = dict(st, due=now - 3_600_000, last=now - 5 * day)
+            sim.state[(key, "upcoming")] = dict(st, due=now + day, last=now - day)
+            for n in ("due_held", "fresh_held"):
+                sim.last_any[("counters", n)] = [(now - 3_600_000, "counters|CounterType")]
+            q, info = sim.build(dict(deck, extra_limit=limit), now, 0, True, Rng(1), 0)
+            self.assertEqual([it["id"] for it in q], served, limit)
+            self.assertEqual(info["deferred"], deferred, limit)
+            self.assertEqual(info["deferred_due"], int(limit < 5), limit)
+            self.assertEqual((key, "due_held") in sim.deferred_open, limit < 5, limit)
 
     def test_deferral_never_empties_a_counter_session(self):
         base = self.run_sim()
         defer = self.run_sim({"deferral": {"section": "counters", "hours": 48, "override": 0.5}})
-        for b, d in zip(base.sessions, defer.sessions):
-            if b["sec"] == "counters" and b["n"]:
+        # Paired trajectories diverge, so compare the invariant rather than session-by-session sizes.
+        self.assertTrue(any(s["deferred"] for s in defer.sessions), "fixture never defers")
+        for d in defer.sessions:
+            if d["sec"] == "counters" and d["deferred"]:
                 self.assertGreater(d["n"], 0, "deferral emptied a counter session")
         self.assertLessEqual(metrics(defer)["counters.within48"], metrics(base)["counters.within48"])
 
@@ -144,24 +208,28 @@ class LearningTimelineTest(unittest.TestCase):
         sim.state[(due["key"], due["id"])] = dict(sim.state[(due["key"], due["id"])], due=now - 3_600_000, last=now - 5 * 86_400_000)
         sim.last_any[("counters", due["id"])] = [(now - 3_600_000, "counters|other-mode")]
         queue, info = sim.build(deck, now, 0, False, Rng(1), 0)
-        self.assertEqual(info["deferred_due"], 1)
         self.assertIn(due, queue)
+        self.assertEqual(info["deferred_due"], 0, "a held review served by work conservation is not a deferral")
+        self.assertNotIn((due["key"], due["id"]), sim.deferred_open)
 
     def test_deferral_never_holds_a_review_past_the_overdue_cap(self):
         day = 86_400_000
+        key = "counters|CounterChoose"
+        deck = dict(id="t:cap", section="counters", mode="CounterChoose", noise=0.0,
+                    items=[dict(key=key, id=n, label=n) for n in ("kept", "late")])
         for cap, held in ((None, 1), (2, 0)):
             pol = {"section": "counters", "hours": 48, "override": 0.5}
             if cap is not None:
                 pol["max_late_days"] = cap
-            world = copy.deepcopy(self.world)
-            sim = Sim(world, {"deferral": pol}, 0)
-            now = world["start_ms"] + 40 * day
-            deck = next(d for d in world["decks"] if d["section"] == "counters" and sim.split(d)[0])
-            due = sim.split(deck)[0][0]
-            sim.state[(due["key"], due["id"])] = dict(sim.state[(due["key"], due["id"])], due=now - 3 * day, last=now - 33 * day)
-            sim.last_any[("counters", due["id"])] = [(now - 3_600_000, "counters|other-mode")]
-            _, info = sim.build(deck, now, 0, False, Rng(1), 0)
+            sim = Sim(self.world, {"deferral": pol}, 0)
+            now = self.world["start_ms"] + 40 * day
+            st = dict(s=5.0, d=5.0, reps=3, lapses=0, phase="Review")
+            sim.state[(key, "kept")] = dict(st, due=now - 3_600_000, last=now - 5 * day)
+            sim.state[(key, "late")] = dict(st, due=now - 3 * day, last=now - 33 * day)
+            sim.last_any[("counters", "late")] = [(now - 3_600_000, "counters|other-mode")]
+            q, info = sim.build(deck, now, 0, False, Rng(1), 0)
             self.assertEqual(info["deferred_due"], held, cap)
+            self.assertEqual(len(q), 2 - held, cap)
 
     def test_c2_shadow_never_changes_the_applied_schedule(self):
         plain = metrics(self.run_sim({"concept": "C1"}))
@@ -171,6 +239,21 @@ class LearningTimelineTest(unittest.TestCase):
 
     def test_timeline_is_labelled_as_modelled(self):
         self.assertIn("MODELLED timeline", timeline(self.run_sim(), "fixture"))
+
+    def test_observed_metrics_come_from_logged_history(self):
+        obs = observed(self.world)
+        self.assertGreater(obs["intro_total"], 0)
+        self.assertGreater(obs["kanji.reviews"] + obs["kanji.intro"], 0)
+        self.assertIn("counters.within48", obs)
+
+    def test_exporter_refuses_unknown_word_stacks(self):
+        export, content = write_fixture(os.path.join(self.tmp.name, "bad"))
+        with open(os.path.join(export, "settings.json"), encoding="utf-8") as f:
+            settings = json.load(f)
+        settings["wordStack"] = "words-unknown"
+        dump(settings, os.path.join(export, "settings.json"))
+        with self.assertRaises(ValueError):
+            build_world(export, content, window_days=14, utc_offset_min=0)
 
 
 if __name__ == "__main__":

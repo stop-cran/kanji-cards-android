@@ -18,6 +18,7 @@ import statistics
 from typing import Any
 
 DAY_MS = 86_400_000
+NEVER = -10_000          # "never" day sentinel: a section that never introduced anything has an effectively infinite gap
 WORLD_FORMAT = "learning-timeline-world/1"
 POLICY_VERSION = "ltsim-1"
 
@@ -114,9 +115,12 @@ def logit(p: float) -> float:
 
 
 # ---------- policies ----------
+P2_DEFAULTS = {"share": 0.2, "release_hour": 18, "d0": 4}
+
 DEFAULT_POLICY: dict[str, Any] = {
-    "allowance": {"policy": "P0"},          # P0 current; P1 soft hold-back; P2 deficit priority
-    "deferral": None,                        # {"section": "counters", "hours": 48, "override": 0.5}
+    "allowance": {"policy": "P0"},          # P0 current; P1 soft hold-back; P2 deficit priority (P2_DEFAULTS)
+    "deferral": None,                        # {"section": "counters", "hours": 48, "override": 0.5, "max_late_days": 2}
+    "advance": False,                        # model Kanji level advancement once a planned level has no new item
     "concept": None,                         # None | "C1" (concept-ordered intake)
     "c2_shadow": None,                       # {"E": 3, "D": 2, "m": 1.3, "addcap": 30}: record, never apply
     "evidence": {"E": 3, "D": 2},
@@ -127,9 +131,30 @@ DEFAULT_POLICY: dict[str, Any] = {
 }
 
 
+class TzTable:
+    """Local time from the world's UTC-offset transitions (`tz_offsets`, written by the exporter from an IANA zone),
+    or its single `utc_offset_min` when no zone was given (then DST changes are not modelled)."""
+
+    def __init__(self, world: dict):
+        rows = sorted(world.get("tz_offsets") or [])
+        self.at = [r[0] for r in rows]
+        self.off = [r[1] * 60_000 for r in rows] or [world.get("utc_offset_min", 0) * 60_000]
+
+    def offset_ms(self, t: float) -> int:
+        return self.off[max(0, bisect.bisect_right(self.at, t) - 1)] if self.at else self.off[0]
+
+    def day(self, t: float) -> int:
+        return int((t + self.offset_ms(t)) // DAY_MS)
+
+    def hour(self, t: float) -> float:
+        return ((t + self.offset_ms(t)) % DAY_MS) / 3_600_000
+
+
 def merged(policy: dict | None) -> dict:
     p = dict(DEFAULT_POLICY)
     p.update(policy or {})
+    if p["allowance"]["policy"] != "P0":
+        p["allowance"] = {**P2_DEFAULTS, **p["allowance"]}
     return p
 
 
@@ -180,7 +205,7 @@ class Sim:
         self.w = world
         self.p = merged(policy)
         self.seed = seed
-        self.off = world.get("utc_offset_min", 0) * 60_000
+        self.tz = TzTable(world)
         self.decks = {d["id"]: d for d in world["decks"]}
         self.state: dict[tuple, dict] = {}
         for s in world["states"]:
@@ -206,17 +231,18 @@ class Sim:
         self.sessions: list = []
         self.deferred_open: dict[tuple, float] = {}
         self.deferred_events: list = []
-        self.fresh_seen: dict[str, tuple] = {}     # section -> (day, count) last computed charged-fresh eligibility
+        self.fresh_seen: dict[str, tuple] = {}     # section -> (session index, distinct uncharged fresh charge keys)
+        self.session_index = -1
         self.last_session_day: dict[str, int] = {k: int(v) for k, v in world.get("last_session_day", {}).items()}
         self.used_decks = {s["deck"] for s in world["sessions"]}
         self.advanced: dict[str, str] = {}
 
     # ----- time -----
     def day(self, t: float) -> int:
-        return int((t + self.off) // DAY_MS)
+        return self.tz.day(t)
 
     def hour(self, t: float) -> float:
-        return ((t + self.off) % DAY_MS) / 3_600_000
+        return self.tz.hour(t)
 
     def weekday(self, t: float) -> int:
         return (self.day(t) + 3) % 7      # 1970-01-01 was a Thursday; Monday = 0
@@ -300,37 +326,40 @@ class Sim:
         total = math.ceil(scaled) if level == "L" else round(scaled)
         return total, max(0, total - self.charge_day[today])
 
-    def fresh_charged(self, section: str, today: int) -> int:
-        """Charged fresh items still eligible in [section]'s decks (cached once per local day; approximation)."""
+    def fresh_charged(self, section: str) -> int:
+        """Distinct uncharged charge keys of eligible fresh items in [section]'s used decks, at this session's start."""
         hit = self.fresh_seen.get(section)
-        if hit and hit[0] == today:
+        if hit and hit[0] == self.session_index:
             return hit[1]
-        n = 0
+        keys = set()
         for d in self.w["decks"]:
             if d["section"] != section or d["id"] not in self.used_decks:
                 continue
             _, fresh = self.split(d)
-            n += sum(1 for it in fresh if it.get("charge") and it["charge"] not in self.paid)
-        self.fresh_seen[section] = (today, n)
-        return n
+            keys.update(it["charge"] for it in fresh if it.get("charge") and it["charge"] not in self.paid)
+        self.fresh_seen[section] = (self.session_index, len(keys))
+        return len(keys)
 
     def held(self, section: str, now: float, total: int) -> int:
+        """P1/P2 hold-back for other sections. A section that never introduced anything has an infinite gap, so a
+        never-introduced W is protected only when S has introduced something; "active" means a session (any kind,
+        even empty or extra) started on one of the last 7 local days."""
         pol = self.p["allowance"]
-        if pol["policy"] == "P0" or self.hour(now) >= pol.get("release_hour", 18):
+        if pol["policy"] == "P0" or self.hour(now) >= pol["release_hour"]:
             return 0
         today = self.day(now)
-        c = max(1, math.floor(pol.get("share", 0.2) * total))
-        mine = today - self.section_intro_day.get(section, -10_000)
+        per = max(1, math.floor(pol["share"] * total))
+        mine = today - self.section_intro_day.get(section, NEVER)
         hold = 0
         for w in self.w.get("allowance_sections", []):
             if w == section or self.section_intro_day.get(w) == today:
                 continue
-            if today - self.last_session_day.get(w, -10_000) > 7:
+            if today - self.last_session_day.get(w, NEVER) > 7:
                 continue
-            gap = today - self.section_intro_day.get(w, -10_000)
-            if pol["policy"] == "P2" and not (gap > mine and gap >= pol.get("d0", 2)):
+            gap = today - self.section_intro_day.get(w, NEVER)
+            if pol["policy"] == "P2" and not (gap > mine and gap >= pol["d0"]):
                 continue
-            hold += min(c, self.fresh_charged(w, today))
+            hold += min(per, self.fresh_charged(w))
         return hold
 
     # ----- answers -----
@@ -384,6 +413,7 @@ class Sim:
             fresh = first + rest
         dpol = self.p["deferral"]
         if dpol and deck["section"] == dpol["section"]:
+            would_serve = {id(it) for it in (fresh if extra else fresh[:budget])}
             keep_due, held_due = [], []
             cap = dpol.get("max_late_days")
             for it in due:
@@ -393,10 +423,6 @@ class Sim:
             keep_f, held_f = [], []
             for it in fresh:
                 (held_f if self.defer_hit(deck, it, now) else keep_f).append(it)
-            info["deferred"] = len(held_due) + len(held_f)
-            info["deferred_due"] = len(held_due)
-            for it in held_due:     # fresh items are only reordered, so only deferred due reviews are tracked
-                self.deferred_open.setdefault((it["key"], it["id"]), now)
             due = keep_due
             fresh = keep_f + held_f       # deferred fresh items go last: used only when nothing else is eligible
             usable_f = keep_f if extra else keep_f[:budget]
@@ -404,18 +430,31 @@ class Sim:
                 due = held_due
             elif held_due:
                 upcoming = upcoming + held_due
+        q = self._queue(deck, due, fresh, upcoming, budget, extra, rng)
+        if dpol and deck["section"] == dpol["section"]:
+            # A deferral counts only when the held item is finally omitted from this session's queue; held items served
+            # by work conservation or after the kept ones are not deferred, nor are fresh items beyond the budget anyway.
+            served = {id(it) for it in q}
+            om_due = [it for it in held_due if id(it) not in served]
+            om_f = [it for it in held_f if id(it) not in served and id(it) in would_serve]
+            info["deferred"] = len(om_due) + len(om_f)
+            info["deferred_due"] = len(om_due)
+            for it in om_due:     # omitted fresh items stay unintroduced, so only omitted due reviews are tracked
+                self.deferred_open.setdefault((it["key"], it["id"]), now)
+        return q, info
+
+    def _queue(self, deck: dict, due: list, fresh: list, upcoming: list, budget: int, extra: bool, rng: Rng) -> list:
         if extra:
             lim = max(deck.get("extra_limit", 10), self.w.get("practice_minimum", 10))
             nl = deck.get("extra_new_limit")
-            q = (due + (fresh if nl is None else fresh[:nl]) + upcoming)[:lim]
-            return q, info
+            return (due + (fresh if nl is None else fresh[:nl]) + upcoming)[:lim]
         new = fresh[:budget]
         if not deck.get("interleave", True):
-            return due + new, info
+            return due + new
         q, a, b = [], list(due), list(new)
         while a or b:
             q.append(a.pop(0) if (a and (not b or rng.randrange(len(a) + len(b)) < len(a))) else b.pop(0))
-        return q, info
+        return q
 
     def deck_for(self, did: str) -> dict:
         """Planned deck, or (policy "advance") the next level's deck once the planned one has no eligible new item."""
@@ -458,6 +497,7 @@ class Sim:
     def run(self) -> "Sim":
         e = self.p["evidence"]
         for si, (now, kind, s) in enumerate(self.plan()):
+            self.session_index = si
             today = self.day(now)
             if kind == 0:
                 self.charge_day[today] += s["count"]
@@ -540,6 +580,7 @@ class Sim:
                     self.deferred_open.pop(k)
                     self.deferred_events.append((sec, late))   # overdue days at answer of a once-deferred review
                 el = None if is_new else (now - x["last"]) / DAY_MS
+                gate_at_answer = self.gate_ok(it) if is_new else None
                 self._set_state(k, n)
                 self.own[k].append((now, ok))
                 self.last_any[(sec, it["id"])].append((now, it["key"]))
@@ -549,7 +590,7 @@ class Sim:
                 r = dict(si=si, t=now, day=today, sec=sec, deck=deck["id"], mode=deck["mode"], key=it["key"], item=it["id"],
                          label=it.get("label", it["id"]), concept=concept[1] if concept else None, status=status, new=is_new,
                          charged=charged, ok=ok, p=p, late=late, el=el, iv=(n["due"] - now) / DAY_MS, extra=s["extra"],
-                         within=within, shadow=shadow)
+                         within=within, shadow=shadow, gate=gate_at_answer)
                 self.records.append(r)
                 srec.append(r)
                 now += 20_000
@@ -622,6 +663,62 @@ def metrics(sim: Sim) -> dict:
     return M
 
 
+def observed(world: dict, section: str = "counters") -> dict:
+    """OBSERVED counterparts of `metrics` over the export window (the last `cycle_days` before `start_ms`), from the
+    world's logged history and planned sessions with the same definitions. Only logged answers are visible:
+    lapse/lateness/backlog need FSRS state history the export lacks, so they are not reported here; `intro` counts the
+    first logged answer of each charge key (pre-window introductions are excluded), and logged repeats within a session
+    replace unlogged successful confirmations."""
+    tz = TzTable(world)
+    lo = world["start_ms"] - world["cycle_days"] * DAY_MS
+    sec_of = {it["key"]: d["section"] for d in world["decks"] for it in d["items"]}
+    charge = {(it["key"], it["id"]): it.get("charge") for d in world["decks"] for it in d["items"]}
+    deck_sec = {d["id"]: d["section"] for d in world["decks"]}
+    paid, seen, last_any = set(), set(), defaultdict(list)
+    rows = []
+    for h in sorted(world.get("history", []), key=lambda h: h["t"]):
+        k, sec = (h["key"], h["item"]), sec_of.get(h["key"])
+        ch = charge.get(k)
+        charged = bool(ch) and ch not in paid
+        if ch:
+            paid.add(ch)
+        new = k not in seen
+        seen.add(k)
+        if h["t"] > lo and sec:
+            within = {H: any(t >= h["t"] - H * 3_600_000 and kk != h["key"] for t, kk in last_any[(sec, h["item"])]) for H in (24, 48, 72)}
+            rows.append(dict(sec=sec, day=tz.day(h["t"]), new=new, charged=charged, within=within))
+        if sec:
+            last_any[(sec, h["item"])].append((h["t"], h["key"]))
+    days = sorted({tz.day(s["t"]) for s in world["sessions"]})
+    M: dict[str, float] = {}
+    for sec in sorted(set(deck_sec.values())):
+        rs = [r for r in rows if r["sec"] == sec]
+        M[sec + ".intro"] = sum(r["charged"] for r in rs)
+        M[sec + ".reviews"] = sum(not r["new"] for r in rs)
+        intro_days = sorted({r["day"] for r in rs if r["charged"]})
+        start = world.get("last_intro_day", {}).get(sec)
+        pre = [d for d in [start] if d is not None and d < (days[0] if days else 0)]
+        gaps = []
+        for d in days:
+            prev = [x for x in intro_days if x <= d] or pre
+            if prev:
+                gaps.append(d - prev[-1])
+        M[sec + ".gap_mean"] = statistics.mean(gaps) if gaps else 0.0
+        M[sec + ".gap_max"] = max(gaps) if gaps else 0
+        M[sec + ".stale7_days"] = sum(1 for g in gaps if g >= 7)
+    by_day: dict[int, Counter] = defaultdict(Counter)
+    for r in rows:
+        if r["charged"]:
+            by_day[r["day"]][r["sec"]] += 1
+    M["days_with_intro"] = len(by_day)
+    M["single_section_days"] = sum(1 for c in by_day.values() if len(c) == 1)
+    M["intro_total"] = sum(r["charged"] for r in rows)
+    cr = [r for r in rows if r["sec"] == section]
+    for H in (24, 48, 72):
+        M["%s.within%d" % (section, H)] = sum(r["within"][H] for r in cr) / max(1, len(cr))
+    return M
+
+
 def timeline(sim: Sim, title: str) -> str:
     """Learner-readable Markdown timeline (private when the world comes from a learner export)."""
     out = ["# " + title, "", "MODELLED timeline (policy %s, seed %d). Legend: + new, ✓ correct, ✗ again, "
@@ -685,14 +782,19 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--seeds", type=int, default=20)
     ap.add_argument("--jobs", type=int, default=1)
     ap.add_argument("--timeline", help="write a Markdown timeline of seed 0 for each policy to this prefix")
+    ap.add_argument("--observed", action="store_true", help="also print OBSERVED metrics of the export window")
     a = ap.parse_args(argv)
     with open(a.world, encoding="utf-8") as f:
         world = json.load(f)
+    if a.observed:
+        print("## OBSERVED export window (%d days)" % world["cycle_days"])
+        for k, v in sorted(observed(world).items()):
+            print("  %-34s %10.3f" % (k, v))
     pols = [parse_policy(s) for s in a.policy] or [("P0", {})]
     base = None
     for name, pol in pols:
         rows = run_world(world, pol, a.seeds, a.jobs)
-        print("##", name, json.dumps(pol, sort_keys=True))
+        print("##", name, json.dumps(merged(pol), sort_keys=True))
         for k, (m, lo, hi) in sorted(summarize(rows).items()):
             print("  %-34s %10.3f [%g, %g]" % (k, m, lo, hi))
         if base is None:

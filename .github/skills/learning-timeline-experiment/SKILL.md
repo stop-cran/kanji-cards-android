@@ -20,16 +20,36 @@ learning outcomes. Every number they print is MODELLED unless it was counted dir
 
 ## Tools
 
-- `tools/learning_timeline_export.py EXPORT_DIR CONTENT_DIR world.json [--window-days 28]` reads the unzipped
+- Prefer the app's `scheduling_events.json` telemetry (#165) as input once it ships: it records queue choices,
+  holds, deferrals and reservations that the current export lacks, so fewer of the assumptions below are needed.
+- `tools/learning_timeline_export.py EXPORT_DIR CONTENT_DIR world.json [--window-days 28] [--tz ZONE |
+  --utc-offset-min N] [--horizon-days 120]` reads the unzipped
   export (`settings.json`, `review_log.json`, `review_state.json`, `study_sessions.json`, `grammar_responses.json`)
   and a content checkout (`kanji/`, `words/`, `grammar/`, `counters/`). It writes a "world": decks of all
   selected-repository sections that draw on the shared allowance, the states at the export cutoff, the planned
   attendance (the sessions of the last window, cycled), the allowance settings and the fitted answer models.
   Use the content commit the export was made against, or disclose the difference.
+  - Scopes are derived from the exported settings, never hard-coded: Words stacks are the session stacks starting
+    with `words-` plus `wordStack` (`words-nN` cumulative by explicit `jlpt`, else the lowest kanji level of the
+    written form; `words-all`; `words-onomatopoeia` by tag), Grammar new items follow `grammarNew:<repo>`
+    (cumulative level, `unclassified`, default `all`) and Counters follow `counterScope:<repo>` (default N5).
+    An unknown stack or scope raises instead of guessing.
+  - Local days and the 18:00 release hour need the learner's zone, which the export does not contain. `--tz`
+    (IANA name; needs Python's `zoneinfo` data, on Windows `pip install tzdata` in a private environment) models DST
+    transitions per hour; otherwise one fixed offset is used (`--utc-offset-min`, else this machine's) and the
+    exporter prints a disclosure. State which one you used.
+  - `fit_answers` reports `fit` per answer group: `ok`, `sparse` (fewer than 30 observations), `unstable` (the
+    Newton fit did not converge in step and gradient, produced a non-finite value or a coefficient beyond ±20) or
+    `default`. Non-`ok` groups fall back to M1 (`a = 0`, `b = 1`) and the exporter lists unstable groups; an unstable
+    fit in a group a policy affects makes that comparison inconclusive.
+  - `--observed` on the simulator prints OBSERVED metrics with the same definitions (per-section intake, reviews,
+    introduction gaps, stale days, single-section days, Counter cross-mode rates) over the window before the
+    cutoff. Lapses, lateness and backlog are not observable from the export.
 - `tools/learning_timeline_sim.py world.json --policy NAME=JSON|NAME=@file.json ... --seeds 20 --jobs 4
   --timeline PREFIX` runs each policy over the same seeds (the first is the paired baseline) and prints means,
   ranges and paired deltas. In PowerShell, prefer `NAME=@policy.json` or a small private Python driver that calls
-  `run_world`, `summarize`, `paired` and `timeline`; inline JSON is mangled by native argument quoting.
+  `run_world`, `summarize`, `paired` and `timeline`; inline JSON is mangled by native argument quoting. `--jobs` uses `multiprocessing`: on Windows a driver must
+  call `run_world` under `if __name__ == "__main__":`, or every worker re-imports and re-runs the driver.
 - `tools/test_learning_timeline.py` builds a synthetic export and content in a temporary directory and checks the
   invariants. Run `cd tools; python -m unittest test_learning_timeline` after every engine change.
   `python test_learning_timeline.py --write-fixture DIR` writes the fixture for a manual end-to-end run.
@@ -39,8 +59,9 @@ learning outcomes. Every number they print is MODELLED unless it was counted dir
 - Allowance: `total = round(base × weekday factor × backlog factor)` (`ceil` on light days), where the
   backlog factor is `clamp(2 − due/capacity, 0, 1)` and capacity comes from the observed sessions. Ordinary
   sessions take at most the remaining allowance. Extra practice is exempt from the limit, but its new items still
-  charge the day's introductions, as in the app. Kana stays separate. Pending reservations
-  (Listening/Reading) are modelled as 0 unless the export shows them.
+  charge the day's introductions, as in the app. Kana stays separate. Listening, Listening-task and Reading
+  reservations are not modelled as sections: their observed charges are replayed at their logged times
+  (`external_intros`) and count against the same day's allowance.
 - Gates: Kanji reading/draw cards after the meaning card is learned, Kanji level advancement (`advance`, an
   assumption: the export lacks the history of stack switches), Word modes after a solid prerequisite mode, Counter
   Type after a solid Choose card. Grammar uses only the exported level scope; its group readiness and guided
@@ -50,25 +71,51 @@ learning outcomes. Every number they print is MODELLED unless it was counted dir
   (`ctau`). Seeds use label-derived streams so that paired policies share draws where their queues agree.
 - Attendance: A1 (default) replays the observed answered caps per session; A2 empties the queues (an upper bound).
 - Horizon: `cycles` × window (2 × 28 = 56 days by default; use 4 for 112 days as a sensitivity).
+- The baseline differs from the #160 baseline by design: #160 replayed or proxied other sections' allowance use,
+  while all four allowance sections are now modelled. Compare policies only within one world and engine version.
 
 ## Policy keys
+
+Every key has an explicit default in `DEFAULT_POLICY` (including `"advance": false`); `merged` fills missing P1/P2
+parameters from `P2_DEFAULTS` (`share` 0.2, `release_hour` 18, `d0` 4). Record the merged policy, not the input.
 
 - `allowance`: `{"policy": "P0"}` current; `P1` soft hold-back; `P2` deficit priority with `share`,
   `release_hour`, `d0`. Before `release_hour` (local time), an ordinary session in section S holds, for every
   other section W that was active within 7 days, has no introduction today, has charged fresh items eligible
   and (P2 only) whose days since its last introduction exceed S's and are at least `d0`,
-  `min(max(1, floor(share × total)), eligible fresh in W)` slots. After the release hour nothing is held, so a
+  `min(max(1, floor(share × total)), eligibleFresh(W))` slots. After the release hour nothing is held, so a
   single-section day remains possible. Extra practice is never held.
+  - "Active" means a session of W (any kind, including extra practice and empty sessions) started on one of the
+    last 7 local days: `today − lastSessionDay(W) ≤ 7`.
+  - A section that never introduced anything has an infinite gap. A never-introduced W is therefore protected
+    when S has introduced something, but not when S has never introduced either (equal gaps).
+  - `eligibleFresh(W)` is the number of distinct uncharged charge keys among W's currently eligible fresh items in
+    its used decks, computed once per session (items sharing a charge, such as one kanji's Quiz and Draw cards,
+    count once).
 - `deferral`: `{"section": "counters", "hours": H, "override": o, "max_late_days": c}`. An item answered in another
-  mode of the same section within H hours is deferred, unless its urgency (`overdue / interval`) reaches `o` or (when
-  `max_late_days` is set) it is already at least c days overdue. Deferred new items go
-  last. Deferred due reviews are served when no other due review or affordable new item remains (work
-  conservation), and otherwise in extra practice through `upcoming`.
+  mode of the same section within H hours is held, unless its urgency (`overdue / interval`) reaches `o` or (when
+  `max_late_days` is set) it is already at least c days overdue. The override and cap apply in extra practice too.
+  - Ordinary sessions: held new items go after the kept new items (inside the budget). Held due reviews are served
+    when no kept due review and no affordable kept new item remain (work conservation); otherwise they are omitted
+    and stay due.
+  - Extra practice: the queue is kept due, kept fresh, held fresh, upcoming (not partitioned), held due, then
+    `take(limit)`; truncation can leave held items unserved, and they stay due.
+  - Metric: a deferral counts only an item finally omitted from the session because it was held: a held due review
+    not in the queue, or a held new item not in the queue that would have fitted the budget without the hold.
+    Held items served later in the same session are not deferrals.
 - `concept: "C1"`: concept-ordered intake (established/progressing concepts first, at most two new items per
   concept before others). `c2_shadow`: record what an interval extension would have done, never apply it; the
   applied schedule must be identical to the same policy without it (tested).
 - `advance`, `answers`, `ctau`, `attendance`, `cycles`: model assumptions; vary them as sensitivities, not as
   candidate app policies.
+
+## Stable ties and seeds
+
+Paired arms must make identical choices wherever their queues agree. Plan events are sorted by (time, kind) with
+external charges first; due lists by (due, key); queue ordering is a stable sort on urgency plus seeded noise; C1
+ties use `h01("tie", seed, key, id)`; the fresh shuffle uses `Rng("queue", seed, session)`; answers use
+`h01("ans", seed, key, id, ordinal)`; held sections are visited in `allowance_sections` order. Do not introduce
+unseeded randomness, set iteration or dictionary order into choices.
 
 ## Procedure
 
@@ -87,11 +134,19 @@ learning outcomes. Every number they print is MODELLED unless it was counted dir
    specification. Settings passed through environment variables or defaults are not evidence of what ran.
 4. Sensitivities: no `advance`, M1 and M3 answers, A2 attendance, 112 days. A choice should keep its sign
    across them; otherwise call the result inconclusive.
-5. Write timelines for the baseline and the chosen combination (`--timeline` or `timeline(Sim(...).run(), name)`)
+5. Verdict, with the primary metric and guardrails fixed before running (state when they were not):
+   - Pass: the primary metric improves in at least 16 of 20 paired seeds and keeps its sign in every
+     sensitivity, and the guardrails hold: total intake drops by at most 2 %, each section's modelled lapses rise by
+     at most 5 %, `backlog_end` rises by at most 10 %, single-section days remain possible, and no session is emptied
+     by the policy.
+   - Revise: the primary metric passes but a guardrail fails, or its sign flips in one sensitivity.
+   - Inconclusive: fewer than 16 of 20 seeds improve, the sign flips in two or more sensitivities, or an affected
+     answer group's fit is not `ok`.
+6. Write timelines for the baseline and the chosen combination (`--timeline` or `timeline(Sim(...).run(), name)`)
    and read them yourself. Look for repeated items, the same sentence in several modes (`↔`), empty sessions,
    sections that stop receiving new items, and what a learner would notice. Treat an empty session or another
    visible regression as an engine or policy defect: add a failing test, then fix it.
-6. Report observed versus modelled separately, exact policy specifications marked as exploratory, the
+7. Report observed versus modelled separately, exact policy specifications marked as exploratory, the
    limits below and the telemetry that would have removed an assumption.
 
 ## Limits to disclose
