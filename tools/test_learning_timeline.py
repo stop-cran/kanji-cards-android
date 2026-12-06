@@ -163,6 +163,33 @@ class LearningTimelineTest(unittest.TestCase):
         self.assertGreater(hold(4, lambda today: {"kanji": today}), 0)   # never-introduced W: infinite gap
         self.assertEqual(hold(4, lambda today: {}), 0)                  # ... but not when S never introduced either
 
+    def test_p2_protect_limits_held_sections(self):
+        sim = Sim(self.world, {"allowance": {"policy": "P2", "d0": 2, "protect": ["counters"]}}, 0)
+        now = self.world["start_ms"] + 30 * DAY_MS
+        now -= (sim.hour(now) - 10) * 3_600_000
+        today = sim.day(now)
+        sim.section_intro_day = {"kanji": today, "grammar": today - 3}
+        sim.last_session_day = {"kanji": today, "grammar": today - 1}
+        self.assertEqual(sim.held("kanji", now, 10), 0)          # grammar would qualify but is not protected
+        sim.p["allowance"]["protect"] = ["grammar"]
+        self.assertGreater(sim.held("kanji", now, 10), 0)
+        sim.p["allowance"]["protect"] = ["listening"]
+        self.assertRaises(ValueError, sim.held, "kanji", now, 10)
+
+    def test_p2_floor_never_lets_the_hold_empty_a_session(self):
+        def emptied(floor):
+            out = []
+            for seed in range(3):
+                sim = Sim(self.world, {"allowance": {"policy": "P2", "floor": floor}}, seed)
+                sim.held = lambda section, now, total: 99      # hold everything, wherever P2 would hold
+                sim.run()
+                out += [s for s in sim.sessions if not s["extra"] and s["fresh_eligible"] and s["hold"] and s["n"] == 0
+                        and s["remaining"] > s["budget"]]
+                self.assertTrue(all(s["budget"] <= max(0, s["remaining"]) for s in sim.sessions))
+            return out
+        self.assertTrue(emptied(0))
+        self.assertEqual(emptied(1), [])
+
     def test_extra_practice_deferral_order_and_truncation(self):
         """Spec mirrored by #164: kept due, kept fresh, deferred fresh, upcoming, deferred due; take(limit) can leave
         deferred items unserved (they stay due) and only those count as deferred."""

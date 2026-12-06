@@ -33,7 +33,8 @@ learning outcomes. Every number they print is MODELLED unless it was counted dir
     with `words-` plus `wordStack` (`words-nN` cumulative by explicit `jlpt`, else the lowest kanji level of the
     written form; `words-all`; `words-onomatopoeia` by tag), Grammar new items follow `grammarNew:<repo>`
     (cumulative level, `unclassified`, default `all`) and Counters follow `counterScope:<repo>` (default N5).
-    An unknown stack or scope raises instead of guessing.
+    An unknown Words stack or Grammar scope raises instead of guessing; an unknown `counterScope` value falls back
+    to N5, as the app's Settings do.
   - Local days and the 18:00 release hour need the learner's zone, which the export does not contain. `--tz`
     (IANA name; needs Python's `zoneinfo` data, on Windows `pip install tzdata` in a private environment) models DST
     transitions per hour; otherwise one fixed offset is used (`--utc-offset-min`, else this machine's) and the
@@ -77,7 +78,8 @@ learning outcomes. Every number they print is MODELLED unless it was counted dir
 ## Policy keys
 
 Every key has an explicit default in `DEFAULT_POLICY` (including `"advance": false`); `merged` fills missing P1/P2
-parameters from `P2_DEFAULTS` (`share` 0.2, `release_hour` 18, `d0` 4). Record the merged policy, not the input.
+parameters from `P2_DEFAULTS` (`share` 0.2, `release_hour` 18, `d0` 4, `protect` null, `floor` 0). Record the
+merged policy, not the input.
 
 - `allowance`: `{"policy": "P0"}` current; `P1` soft hold-back; `P2` deficit priority with `share`,
   `release_hour`, `d0`. Before `release_hour` (local time), an ordinary session in section S holds, for every
@@ -92,6 +94,11 @@ parameters from `P2_DEFAULTS` (`share` 0.2, `release_hour` 18, `d0` 4). Record t
   - `eligibleFresh(W)` is the number of distinct uncharged charge keys among W's currently eligible fresh items in
     its used decks, computed once per session (items sharing a charge, such as one kanji's Quiz and Draw cards,
     count once).
+  - `protect`: the sections W that may be protected (`null` = every other allowance section). Names outside
+    `allowance_sections` raise. S itself can be any section.
+  - `floor`: when the hold would leave an ordinary session with eligible fresh items completely empty (nothing due
+    either), serve `min(remaining, floor)` fresh items instead (`0` = off). Metric `held_empty` counts sessions the
+    hold emptied; the rubric's "no session is emptied" guardrail requires it to be zero.
 - `deferral`: `{"section": "counters", "hours": H, "override": o, "max_late_days": c}`. An item answered in another
   mode of the same section within H hours is held, unless its urgency (`overdue / interval`) reaches `o` or (when
   `max_late_days` is set) it is already at least c days overdue. The override and cap apply in extra practice too.
@@ -124,7 +131,7 @@ unseeded randomness, set iteration or dictionary order into choices.
 2. Build the world; sanity-check deck counts, the sections present, and that the baseline's first days resemble the
    observed history (intake per section, session sizes). Fix adapter defects before comparing policies.
 3. Run 20 paired seeds. Report means with paired ranges and how many seeds moved in the bad direction. Metrics:
-   per-section `intro`, `intro_extra`, `zero_share`, `held_share`, `stale7_days`, `gap_mean`, `backlog_end`,
+   per-section `intro`, `intro_extra`, `zero_share`, `held_share`, `held_empty`, `stale7_days`, `gap_mean`, `backlog_end`,
    `late_mean`, `lapse_exp` (modelled), `single_section_days`, `unused_per_day`; for deferral also `within24/48/72`,
    `deferred_n`, `deferred_late_mean/max`, `deferred_unresolved`. `deferred_late_*` is measured from the original
    due date at the eventual answer, so it includes later capacity delays and can exceed `max_late_days`; compare it

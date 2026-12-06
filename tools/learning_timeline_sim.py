@@ -115,7 +115,8 @@ def logit(p: float) -> float:
 
 
 # ---------- policies ----------
-P2_DEFAULTS = {"share": 0.2, "release_hour": 18, "d0": 4}
+P2_DEFAULTS = {"share": 0.2, "release_hour": 18, "d0": 4, "protect": None, "floor": 0}
+# protect: None = every other section; floor: fresh cards kept when the hold would otherwise empty a session (0 = off)
 
 DEFAULT_POLICY: dict[str, Any] = {
     "allowance": {"policy": "P0"},          # P0 current; P1 soft hold-back; P2 deficit priority (P2_DEFAULTS)
@@ -350,9 +351,13 @@ class Sim:
         today = self.day(now)
         per = max(1, math.floor(pol["share"] * total))
         mine = today - self.section_intro_day.get(section, NEVER)
+        sections = self.w.get("allowance_sections", [])
+        protect = pol.get("protect")
+        if protect is not None and not set(protect) <= set(sections):
+            raise ValueError("protect names unknown sections: %r" % sorted(set(protect) - set(sections)))
         hold = 0
-        for w in self.w.get("allowance_sections", []):
-            if w == section or self.section_intro_day.get(w) == today:
+        for w in sections:
+            if w == section or self.section_intro_day.get(w) == today or (protect is not None and w not in protect):
                 continue
             if today - self.last_session_day.get(w, NEVER) > 7:
                 continue
@@ -510,6 +515,12 @@ class Sim:
             budget = max(0, remaining - hold)
             rng = Rng("queue", self.seed, si)
             q, info = self.build(deck, now, budget, s["extra"], rng, si)
+            floor = self.p["allowance"].get("floor", 0)
+            if hold and not q and floor and remaining > budget and info["fresh_eligible"]:
+                # Work-conserving floor: the hold never empties a session that the shared allowance could fill.
+                budget = min(remaining, floor)
+                hold = remaining - budget
+                q, info = self.build(deck, now, budget, s["extra"], Rng("queue", self.seed, si), si)
             cap_ans = s.get("answered") if self.p["attendance"] == "A1" else None
             queue = list(q)
             stage: dict[str, int] = {}
@@ -621,6 +632,7 @@ def metrics(sim: Sim) -> dict:
         ordin = [s for s in sessions if s["sec"] == sec and not s["extra"] and s["fresh_eligible"] > 0]
         M[sec + ".zero_share"] = sum(1 for s in ordin if s["budget"] == 0) / max(1, len(ordin))
         M[sec + ".held_share"] = sum(1 for s in ordin if s["hold"] > 0 and s["remaining"] > 0 and s["budget"] < s["remaining"]) / max(1, len(ordin))
+        M[sec + ".held_empty"] = sum(1 for s in ordin if s["hold"] > 0 and s["n"] == 0 and s["remaining"] > s["budget"])
         M[sec + ".backlog_end"] = sum(1 for (key, _), x in sim.state.items()
                                       if sim.section_of_key.get(key) == sec and started(x) and x["due"] <= sim.end)
         intro_days = sorted({r["day"] for r in rs if r["charged"]})
