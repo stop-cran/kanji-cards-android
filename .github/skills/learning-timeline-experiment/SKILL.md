@@ -79,7 +79,12 @@ learning outcomes. Every number they print is MODELLED unless it was counted dir
 3. Run 20 paired seeds. Report means with paired ranges and how many seeds moved in the bad direction. Metrics:
    per-section `intro`, `intro_extra`, `zero_share`, `held_share`, `stale7_days`, `gap_mean`, `backlog_end`,
    `late_mean`, `lapse_exp` (modelled), `single_section_days`, `unused_per_day`; for deferral also `within24/48/72`,
-   `deferred_n`, `deferred_late_mean/max`, `deferred_unresolved`.
+   `deferred_n`, `deferred_late_mean/max`, `deferred_unresolved`. `deferred_late_*` is measured from the original
+   due date at the eventual answer, so it includes later capacity delays and can exceed `max_late_days`; compare it
+   with the section's `late_mean`.
+   Keep each arm's effective policy JSON with its results (the CLI prints it after `##`; a custom driver must
+   store it too) and quote numbers only from an arm whose recorded configuration matches the proposed
+   specification. Settings passed through environment variables or defaults are not evidence of what ran.
 4. Sensitivities: no `advance`, M1 and M3 answers, A2 attendance, 112 days. A choice should keep its sign
    across them; otherwise call the result inconclusive.
 5. Write timelines for the baseline and the chosen combination (`--timeline` or `timeline(Sim(...).run(), name)`)
