@@ -70,6 +70,43 @@ def v9_fixture():
     return bundle
 
 
+def shadow_concept(**changes):
+    payload = dict(sv=1, pv="c7d0", mv="m1", cid="ccc", st="e", rs="el", hw=5, pm=1, ph=2, pl=40, vr=1, sd=7,
+                   bd=86_400_000, dc=3, da=0, b=4, fb=4, a=6, fa=6, rf=1300, ef=1300, ne=6, ni=3, na=2, nm=2,
+                   ns=3, nh=0, nf=0, nx=0, nc=3, np=3, nk=4, nd=2)
+    return payload | changes
+
+
+ROW0 = dict(bd=None, dc=None, da=None, b=None, fb=None, a=None, fa=None, hw=None, cid=None, st="v", rs="tr",
+            ne=0, ni=0, na=0, nm=0, ns=0, nc=0, np=0, nk=0, nd=0)
+
+
+def v10_fixture():
+    bundle = v9_fixture()
+    bundle["export_manifest.json"].update(formatVersion=10, eventsTruncated=False)
+    events = bundle["scheduling_events.json"]
+    for row in events:
+        row["payloadVersion"] = 2
+    capture = dict(sv=1, src="owner/repo", rev="a" * 40, dm="g", fv="f1", fp="b" * 64, mv="m1", fz="f1", fc="c1",
+                   tz="2026a", ar=1, br="main")
+    events.insert(1, dict(events[0], id=16, atMs=55, seq=6, kind="shadow_capture", payload=capture))
+    events.append(dict(events[3], id=17, atMs=310, seq=4, kind="shadow_concept", reviewLogId=2,
+                       payload=shadow_concept()))
+    events.append(dict(events[3], id=18, atMs=320, seq=5, kind="shadow_concept", reviewLogId=2,
+                       payload=shadow_concept(**ROW0)))
+    bundle["scheduling_ledger.json"] = {
+        "state": {"coverageStart": "2026-11-18", "prunedThrough": None},
+        "rows": [
+            {"date": "2026-11-18", "zone": "Asia/Tokyo", "zc": False, "ev": 2, "of": {}, "late": 0, "idle": False,
+             "ls": 0, "lb": 0, "tl": {}},
+            {"gap": {"from": "2026-11-19", "to": "2026-11-19"}},
+            {"date": "2026-11-20", "zone": "Asia/Tokyo", "zc": False, "ev": 8, "of": {"answered_attempt": {"e": 2}},
+             "late": 1, "idle": False, "ls": 1, "lb": 0, "tl": {"g": 1}},
+        ],
+    }
+    return bundle
+
+
 class GrammarAnalysisTest(unittest.TestCase):
     def read(self, bundle, raw=None):
         with tempfile.TemporaryDirectory() as directory:
@@ -384,7 +421,7 @@ class GrammarAnalysisTest(unittest.TestCase):
         bundle = v9_fixture()
         bundle["scheduling_events.json"][2]["futureEnvelopeField"] = 1
         bundle["scheduling_events.json"][2]["payload"]["futurePayloadKey"] = {"nested": True}
-        bundle["scheduling_events.json"][1]["payloadVersion"] = 2
+        bundle["scheduling_events.json"][1]["payloadVersion"] = 3
         bundle["scheduling_events.json"][1]["payload"] = "a future payload shape"
         telemetry = self.read(bundle)["scheduling_telemetry"]
         self.assertEqual(1, telemetry["skipped_unknown_payload_version_or_kind"])
@@ -430,6 +467,104 @@ class GrammarAnalysisTest(unittest.TestCase):
             self.read(bundle)
         with self.assertRaises(ExportError):
             self.read(v9_fixture(), {"scheduling_events.json": "[{"})
+
+    def test_v10_shadow_rows_and_ledger_are_validated_and_reported_only_as_counts(self):
+        report = self.read(v10_fixture())
+        telemetry = report["scheduling_telemetry"]
+        self.assertEqual(10, report["export_format_version"])
+        self.assertEqual({"e": 1, "v": 1}, telemetry["shadow_concept_by_status"])
+        self.assertEqual(1, telemetry["by_kind"]["shadow_capture"])
+        self.assertEqual(0, telemetry["skipped_unknown_shadow_schema"])
+        ledger = telemetry["ledger"]
+        self.assertEqual((2, 1, 10, 1, 2, 1, 1), (ledger["dates"], ledger["gaps"], ledger["events"],
+                                                    ledger["late_writes"], ledger["overflow"],
+                                                    ledger["lost_provenance_starts"], ledger["target_lossy"]))
+        self.assertNotIn("owner/repo", json.dumps(telemetry))
+        self.assertNotIn("ccc", json.dumps(telemetry))
+
+    def test_v10_maximal_row_round_trips_and_unknown_shadow_schemas_are_counted(self):
+        bundle = v10_fixture()
+        bundle["scheduling_events.json"][-2]["payload"] = shadow_concept(
+            hw=9_007_199_254_740_990, pl=2**53 - 1, bd=2**53 - 1, dc=36_499, b=36_500, fb=36_500, a=36_500,
+            fa=36_500, ef=1400, ne=9_007_199_254_740_991, ni=200, na=21, nm=5, ns=4200, nh=4200, nf=4200,
+            nx=4200, nc=200, np=200, nk=200, nd=21, mv="abcdef", cid="abcdef")
+        bundle["scheduling_events.json"][-1]["payload"] = shadow_concept(sv=2)
+        bundle["scheduling_events.json"][1]["payload"]["sv"] = 9
+        telemetry = self.read(bundle)["scheduling_telemetry"]
+        self.assertEqual({"e": 1}, telemetry["shadow_concept_by_status"])
+        self.assertEqual(2, telemetry["skipped_unknown_shadow_schema"])
+        bundle = v10_fixture()
+        bundle["scheduling_events.json"][-1]["payload"]["pv"] = "c9z9"
+        self.assertEqual(1, self.read(bundle)["scheduling_telemetry"]["skipped_unknown_shadow_schema"])
+
+    def test_v10_truncation_marker_is_mandatory_and_consistent(self):
+        bundle = v10_fixture()
+        bundle["scheduling_events.json"] = bundle["scheduling_events.json"][3:]
+        bundle["export_manifest.json"].update(eventsTruncated=True, truncatedBeforeId=12)
+        self.assertTrue(self.read(bundle)["scheduling_telemetry"]["older_rows_omitted"])
+        for mutate in (
+            lambda m: m.pop("eventsTruncated"),
+            lambda m: m.update(eventsTruncated=True),
+            lambda m: m.update(eventsTruncated=0),
+            lambda m: m.update(truncatedBeforeId=10),
+        ):
+            with self.subTest(mutate=mutate):
+                bundle = v10_fixture()
+                mutate(bundle["export_manifest.json"])
+                with self.assertRaises(ExportError):
+                    self.read(bundle)
+
+    def test_v10_invalid_shadow_rows_and_ledgers_fail_loudly(self):
+        concept = [
+            lambda p: p.pop("nd"),
+            lambda p: p.update(extra=1),
+            lambda p: p.update(st="x"),
+            lambda p: p.update(rs="zz"),
+            lambda p: p.update(st="v"),
+            lambda p: p.update(da=1),
+            lambda p: p.update(ef=999),
+            lambda p: p.update(ni=201),
+            lambda p: p.update(pm=None),
+            lambda p: p.update(da=None),
+            lambda p: p.update(mv="TOOLONG1"),
+        ]
+        for index, mutate in enumerate(concept):
+            with self.subTest(concept=index):
+                bundle = v10_fixture()
+                mutate(bundle["scheduling_events.json"][-2]["payload"])
+                with self.assertRaises(ExportError):
+                    self.read(bundle)
+        capture = [lambda p: p.update(ar=0), lambda p: p.update(fp=None), lambda p: p.update(br="x" * 18),
+                   lambda p: p.pop("tz"), lambda p: p.update(dm="k")]
+        for index, mutate in enumerate(capture):
+            with self.subTest(capture=index):
+                bundle = v10_fixture()
+                mutate(bundle["scheduling_events.json"][1]["payload"])
+                with self.assertRaises(ExportError):
+                    self.read(bundle)
+        ledger = [
+            lambda l: l.update(state=None),
+            lambda l: l["state"].update(coverageStart=None),
+            lambda l: l["state"].update(prunedThrough="2026-11-18"),
+            lambda l: l["rows"].reverse(),
+            lambda l: l["rows"][1]["gap"].update(to="2026-11-20"),
+            lambda l: l["rows"][0].update(zone="x" * 41),
+            lambda l: l["rows"][0].pop("tl"),
+            lambda l: l["rows"][2]["of"]["answered_attempt"].update(e=0),
+        ]
+        for index, mutate in enumerate(ledger):
+            with self.subTest(ledger=index):
+                bundle = v10_fixture()
+                mutate(bundle["scheduling_ledger.json"])
+                with self.assertRaises(ExportError):
+                    self.read(bundle)
+        bundle = v10_fixture()
+        bundle["scheduling_ledger.json"] = {"state": None, "rows": []}
+        self.assertFalse(self.read(bundle)["scheduling_telemetry"]["ledger"]["coverage_started"])
+        bundle = v10_fixture()
+        bundle.pop("scheduling_ledger.json")
+        with self.assertRaises(ExportError):
+            self.read(bundle)
 
     def test_scheduling_member_has_its_own_size_limit(self):
         with patch("analyze_grammar_progress.MAX_JSON_BYTES", 2000):

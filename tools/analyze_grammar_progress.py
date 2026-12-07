@@ -13,8 +13,22 @@ MAX_JSON_BYTES = 16 * 1024 * 1024
 MAX_SCHEDULING_BYTES = 32 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 SCHEDULING_EVENTS = "scheduling_events.json"
-SCHEDULING_PAYLOAD_VERSIONS = {1}
+SCHEDULING_LEDGER = "scheduling_ledger.json"
+SCHEDULING_PAYLOAD_VERSIONS = {1, 2}
 SCHEDULING_KINDS = {"session_start", "answered_attempt", "queue_decision", "allowance_decision", "overflow"}
+SHADOW_KINDS = {"shadow_concept", "shadow_capture"}
+SCHEDULING_KINDS_BY_VERSION = {1: SCHEDULING_KINDS, 2: SCHEDULING_KINDS | SHADOW_KINDS}
+# docs/C2-POLICIES.md section 9.1/9.2: registered shadow schema/policy versions and exact key sets.
+SHADOW_SCHEMA_VERSIONS = {1}
+SHADOW_POLICIES = {"c7d0"}
+SHADOW_CONCEPT_KEYS = {
+    "sv", "pv", "mv", "cid", "st", "rs", "hw", "pm", "ph", "pl", "vr", "sd", "bd", "dc", "da", "b", "fb", "a", "fa",
+    "rf", "ef", "ne", "ni", "na", "nm", "ns", "nh", "nf", "nx", "nc", "np", "nk", "nd",
+}
+SHADOW_CAPTURE_KEYS = {"sv", "src", "rev", "dm", "fv", "fp", "mv", "fz", "fc", "tz", "ar", "br"}
+SHADOW_STATUSES = set("vuasnwep")
+SHADOW_REASONS = {"tr", "pm", "ck", "gr", "nr", "fr", "sd", "if", "tu", "tw", "up", "um", "am", "sm", "ne", "si", "cg", "fc", "el"}
+MAX_SAFE = 2**53 - 1
 LEGACY_ENTRIES = {"review_state.json", "review_log.json", "settings.json"}
 V2_ENTRIES = LEGACY_ENTRIES | {"export_manifest.json", "grammar_responses.json"}
 V3_ENTRIES = V2_ENTRIES | {"study_sessions.json"}
@@ -23,6 +37,7 @@ V6_ENTRIES = V5_ENTRIES | {"listening_task_encounters.json", "listening_assessme
 V7_ENTRIES = V6_ENTRIES | {"jlpt_transition_checks.json"}
 V8_ENTRIES = V7_ENTRIES | {"reading_quizzes.json", "reading_progress.json"}
 V9_ENTRIES = V8_ENTRIES | {SCHEDULING_EVENTS}
+V10_ENTRIES = V9_ENTRIES | {SCHEDULING_LEDGER}
 LIMITATIONS = [
     "These are recorded reviews, not all screen answers: successful practice confirmations are not logged.",
     "First-observed means first in this export for (source, stack, exercise), not first-ever learning.",
@@ -62,8 +77,8 @@ def _load(path):
         if len(names) != len(entries):
             raise ExportError("Duplicate ZIP entry")
         if names not in (LEGACY_ENTRIES, V2_ENTRIES, V3_ENTRIES, V5_ENTRIES, V6_ENTRIES, V7_ENTRIES, V8_ENTRIES,
-                         V9_ENTRIES):
-            raise ExportError("Expected a complete legacy or v2-v9 export")
+                         V9_ENTRIES, V10_ENTRIES):
+            raise ExportError("Expected a complete legacy or v2-v10 export")
         if sum(entry.file_size for entry in entries) > MAX_TOTAL_BYTES:
             raise ExportError("Export exceeds the 64 MiB total JSON limit")
         result = {}
@@ -159,13 +174,150 @@ def _optional_text(row, key):
     return None if row[key] is None else _text(row, key)
 
 
-def _scheduling(bundle, manifest, sessions, logs):
-    """Strictly validates v9 telemetry rows and returns aggregate counts only (no payload values)."""
+def _optional_int(payload, key, minimum, maximum):
+    value = payload[key]
+    if value is not None and (type(value) is not int or not minimum <= value <= maximum):
+        raise ExportError(f"Invalid shadow field: {key}")
+    return value
+
+
+def _optional_code(payload, key, pattern):
+    value = payload[key]
+    if value is not None and (not isinstance(value, str) or not re.fullmatch(pattern, value)):
+        raise ExportError(f"Invalid shadow field: {key}")
+    return value
+
+
+def _shadow_concept(payload):
+    """Validates section 9.1 strictly; returns the status, or None for an unknown sv/pv."""
+    if payload.get("sv") not in SHADOW_SCHEMA_VERSIONS or payload.get("pv") not in SHADOW_POLICIES:
+        return None
+    if set(payload) != SHADOW_CONCEPT_KEYS:
+        raise ExportError("shadow_concept keys do not match its schema")
+    status, reason = payload["st"], payload["rs"]
+    if status not in SHADOW_STATUSES or reason not in SHADOW_REASONS:
+        raise ExportError("Invalid shadow status or reason")
+    _optional_code(payload, "mv", r"[a-z0-9]{1,6}")
+    _optional_code(payload, "cid", r"[a-z0-9]{1,6}")
+    if status in ("v", "u", "a") and payload["cid"] is not None:
+        raise ExportError("Unbound shadow status carries a concept")
+    row0 = payload["da"] is None
+    for key, low, high, nullable in (
+        ("hw", 0, 9_007_199_254_740_990, row0), ("pm", 0, 2, False), ("ph", 0, 2, True), ("pl", 0, MAX_SAFE, True),
+        ("vr", 0, 2**31 - 1, False), ("sd", 0, 2**31 - 1, False), ("bd", 0, MAX_SAFE, row0), ("dc", 0, 36_499, row0),
+        ("da", 0, 0, True), ("b", 1, 36_500, True), ("fb", 1, 36_500, True), ("a", 1, 36_500, True),
+        ("fa", 1, 36_500, True), ("rf", 0, 10_000, False), ("ef", 1000, 1400, False),
+        ("ne", 0, 9_007_199_254_740_991, False), ("ni", 0, 200, False), ("na", 0, 21, False), ("nm", 0, 5, False),
+        ("ns", 0, 4200, False), ("nh", 0, 4200, False), ("nf", 0, 4200, False), ("nx", 0, 4200, False),
+        ("nc", 0, 200, False), ("np", 0, 200, False), ("nk", 0, 200, False), ("nd", 0, 21, False),
+    ):
+        value = _optional_int(payload, key, low, high)
+        if value is None and not nullable:
+            raise ExportError(f"Missing shadow value: {key}")
+    if row0 and any(payload[key] is not None for key in ("bd", "dc", "b", "fb", "a", "fa")):
+        raise ExportError("Shadow row 0 carries time fields")
+    return status
+
+
+def _shadow_capture(payload):
+    """Validates section 9.2 strictly; returns False for an unknown sv."""
+    if payload.get("sv") not in SHADOW_SCHEMA_VERSIONS:
+        return False
+    if set(payload) != SHADOW_CAPTURE_KEYS:
+        raise ExportError("shadow_capture keys do not match its schema")
+    _optional_code(payload, "src", r"[a-z0-9._-]{1,39}/[a-z0-9._-]{1,100}")
+    _optional_code(payload, "rev", r"[0-9a-f]{40}")
+    _optional_code(payload, "fp", r"[0-9a-f]{64}")
+    _optional_code(payload, "mv", r"[a-z0-9]{1,6}")
+    _optional_code(payload, "tz", r"[0-9a-z]{1,8}")
+    _optional_code(payload, "br", r"[A-Za-z0-9._][A-Za-z0-9._/-]{0,16}")
+    if payload["dm"] not in ("g", "c") or (payload["fv"] is None) != (payload["fp"] is None):
+        raise ExportError("Invalid shadow capture domain or fingerprint")
+    _optional_code(payload, "fv", r"f1")
+    if not isinstance(payload["fz"], str) or not isinstance(payload["fc"], str):
+        raise ExportError("Invalid shadow capture fuzz identity")
+    _integer(payload, "ar", 1, 999_999)
+    return True
+
+
+def _date(value):
+    if not isinstance(value, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        raise ExportError("Invalid ledger date")
+    return value
+
+
+def _counts(value):
+    if not isinstance(value, dict) or len(value) > 9:
+        raise ExportError("Invalid ledger attribution counts")
+    for count in value.values():
+        if type(count) is not int or count < 1:
+            raise ExportError("Invalid ledger attribution count")
+    return sum(value.values())
+
+
+def _ledger(bundle):
+    """Validates scheduling_ledger.json (section 10.4) and returns aggregate counts only."""
+    ledger = bundle[SCHEDULING_LEDGER]
+    if not isinstance(ledger, dict) or set(ledger) != {"state", "rows"} or not isinstance(ledger["rows"], list):
+        raise ExportError("Invalid scheduling ledger")
+    state = ledger["state"]
+    if state is None and not ledger["rows"]:
+        state = {"coverageStart": None, "prunedThrough": None}  # created lazily by the first ledger write
+    if not isinstance(state, dict) or set(state) != {"coverageStart", "prunedThrough"}:
+        raise ExportError("Scheduling ledger state row is missing")
+    start = None if state["coverageStart"] is None else _date(state["coverageStart"])
+    pruned = None if state["prunedThrough"] is None else _date(state["prunedThrough"])
+    summary = defaultdict(int)
+    previous = None
+    for row in ledger["rows"]:
+        if not isinstance(row, dict):
+            raise ExportError("Invalid scheduling ledger row")
+        if set(row) == {"gap"}:
+            gap = row["gap"]
+            if not isinstance(gap, dict) or set(gap) != {"from", "to"} or _date(gap["from"]) > _date(gap["to"]):
+                raise ExportError("Invalid scheduling ledger gap")
+            first, last = gap["from"], gap["to"]
+            summary["gaps"] += 1
+        else:
+            if set(row) != {"date", "zone", "zc", "ev", "of", "late", "idle", "ls", "lb", "tl"}:
+                raise ExportError("Invalid scheduling ledger date row")
+            first = last = _date(row["date"])
+            if row["zone"] is not None and (not isinstance(row["zone"], str) or len(row["zone"]) > 40):
+                raise ExportError("Invalid scheduling ledger zone")
+            if type(row["zc"]) is not bool or type(row["idle"]) is not bool:
+                raise ExportError("Invalid scheduling ledger flag")
+            for key in ("ev", "late", "ls", "lb"):
+                summary[key] += _integer(row, key)
+            if not isinstance(row["of"], dict) or len(row["of"]) > len(SCHEDULING_KINDS | SHADOW_KINDS):
+                raise ExportError("Invalid scheduling ledger overflow")
+            summary["overflow"] += sum(_counts(counts) for counts in row["of"].values())
+            summary["target_lossy"] += _counts(row["tl"])
+            summary["dates"] += 1
+            summary["idle_dates"] += row["idle"]
+            summary["zone_changes"] += row["zc"]
+        if previous is not None and first <= previous:
+            raise ExportError("Scheduling ledger rows overlap or are out of order")
+        if start is None or first < start or (pruned is not None and first <= pruned):
+            raise ExportError("Scheduling ledger row outside its coverage")
+        previous = last
+    return {
+        "coverage_started": start is not None, "pruned": pruned is not None,
+        "dates": summary["dates"], "gaps": summary["gaps"], "idle_dates": summary["idle_dates"],
+        "zone_changes": summary["zone_changes"], "events": summary["ev"], "late_writes": summary["late"],
+        "overflow": summary["overflow"], "lost_provenance_starts": summary["ls"], "lost_branches": summary["lb"],
+        "target_lossy": summary["target_lossy"],
+    }
+
+
+def _scheduling(bundle, manifest, sessions, logs, export_version):
+    """Strictly validates v9+ telemetry rows and returns aggregate counts only (no payload values)."""
     rows = _rows(bundle, SCHEDULING_EVENTS)
     ids = set()
     sequences = set()
     by_kind = defaultdict(int)
+    by_status = defaultdict(int)
     skipped = 0
+    skipped_shadow = 0
     started = set()
     seen_sessions = set()
     overflow_days = set()
@@ -205,12 +357,26 @@ def _scheduling(bundle, manifest, sessions, logs):
                 raise ExportError("Duplicate scheduling event sequence in a session")
             sequences.add((session_id, seq))
             seen_sessions.add(session_id)
-        if version not in SCHEDULING_PAYLOAD_VERSIONS or row["kind"] not in SCHEDULING_KINDS:
+        if version not in SCHEDULING_PAYLOAD_VERSIONS or row["kind"] not in SCHEDULING_KINDS_BY_VERSION[version]:
             skipped += 1
             continue
         if not isinstance(row["payload"], dict):
             raise ExportError("Scheduling payload is not an object")
         kind = row["kind"]
+        if kind == "shadow_concept":
+            status = _shadow_concept(row["payload"])
+            if status is None:
+                skipped_shadow += 1
+                continue
+            if session_id is None or log_id is None:
+                raise ExportError("shadow_concept is not linked to a session answer")
+            by_status[status] += 1
+        if kind == "shadow_capture":
+            if not _shadow_capture(row["payload"]):
+                skipped_shadow += 1
+                continue
+            if session_id is None:
+                raise ExportError("shadow_capture is not linked to a session")
         if kind == "overflow":
             if session_id is not None or row["localDate"] in overflow_days:
                 raise ExportError("Invalid or duplicate daily overflow row")
@@ -220,6 +386,10 @@ def _scheduling(bundle, manifest, sessions, logs):
             started.add(session_id)
         by_kind[kind] += 1
     truncated = manifest.get("truncatedBeforeId")
+    if export_version >= 10:
+        marker = manifest.get("eventsTruncated")
+        if type(marker) is not bool or marker != (truncated is not None):
+            raise ExportError("eventsTruncated is missing or inconsistent with truncatedBeforeId")
     if truncated is not None:
         _integer(manifest, "truncatedBeforeId", 1)
         if not rows or rows[0].get("id") != truncated:
@@ -232,7 +402,10 @@ def _scheduling(bundle, manifest, sessions, logs):
         "partial_sessions_without_start": len(seen_sessions - started),
         "overflow_days": len(overflow_days),
         "older_rows_omitted": truncated is not None,
-    }
+    } | ({
+        "skipped_unknown_shadow_schema": skipped_shadow,
+        "shadow_concept_by_status": dict(sorted(by_status.items())),
+    } if export_version >= 10 else {})
 
 
 def _join(bundle, version):
@@ -354,8 +527,8 @@ def analyze(path):
         manifest = bundle["export_manifest.json"]
         if not isinstance(manifest, dict):
             raise ExportError("Unsupported export manifest")
-        version = _integer(manifest, "formatVersion", 2, 9)
-        expected = (V9_ENTRIES if version == 9 else V8_ENTRIES if version == 8 else V7_ENTRIES if version == 7 else V6_ENTRIES if version == 6 else V5_ENTRIES if version == 5
+        version = _integer(manifest, "formatVersion", 2, 10)
+        expected = (V10_ENTRIES if version == 10 else V9_ENTRIES if version == 9 else V8_ENTRIES if version == 8 else V7_ENTRIES if version == 7 else V6_ENTRIES if version == 6 else V5_ENTRIES if version == 5
                     else V2_ENTRIES if version == 2 else V3_ENTRIES)
         if set(bundle) != expected:
             raise ExportError("Export members do not match the declared format version")
@@ -374,7 +547,9 @@ def analyze(path):
     if not isinstance(settings, dict):
         raise ExportError("settings.json: expected an object")
     total, events, sessions, logs = _join(bundle, version)
-    scheduling = _scheduling(bundle, bundle["export_manifest.json"], sessions, logs) if version >= 9 else None
+    scheduling = _scheduling(bundle, bundle["export_manifest.json"], sessions, logs, version) if version >= 9 else None
+    if version >= 10:
+        scheduling["ledger"] = _ledger(bundle)
     scopes = defaultdict(list)
     for event in events:
         scopes[(event["sourceId"], event["stack"])].append(event)

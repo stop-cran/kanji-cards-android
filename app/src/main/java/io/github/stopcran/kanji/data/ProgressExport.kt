@@ -19,8 +19,10 @@ object ProgressExport {
     /** Returns the number of logged answers written. */
     suspend fun write(db: AppDatabase, settings: Settings, out: OutputStream): Int = ZipOutputStream(out).use { zip ->
         var truncatedBeforeId: Long? = null
+        var ledger: JsonObject? = null
         val snapshot = db.withTransaction {
             truncatedBeforeId = writeSchedulingEvents(db, zip)
+            ledger = SchedulingLedger.export(db.schedulingLedger().all())
             Snapshot(db.reviews().allStates(), db.reviews().allLog(), db.reviews().allTransitionChecks(), db.reviews().allGrammarResponses(),
                 db.reviews().allSessions(), db.listening().allEncounters(),
                 db.listeningTasks().allEncounters(), db.listeningTasks().allAssessments(), db.listeningTasks().allExposures(),
@@ -47,7 +49,9 @@ object ProgressExport {
             zip.entry("reading_progress.json", JsonArray(snapshot.readingProgress.map {
                 JsonObject(mapOf("sourceId" to primitive(it.sourceId), "textId" to primitive(it.textId), "unlockedTier" to primitive(it.unlockedTier)))
             }))
+            zip.entry("scheduling_ledger.json", requireNotNull(ledger))
             val manifest = linkedMapOf<String, JsonElement>("formatVersion" to JsonPrimitive(FORMAT_VERSION))
+            manifest["eventsTruncated"] = JsonPrimitive(truncatedBeforeId != null)
             truncatedBeforeId?.let { manifest["truncatedBeforeId"] = JsonPrimitive(it) }
             zip.entry("export_manifest.json", JsonObject(manifest))
             zip.entry("settings.json", JsonObject(settings.snapshot().mapValues { primitive(it.value) }))
@@ -55,7 +59,7 @@ object ProgressExport {
         snapshot.log.size
     }
 
-    const val FORMAT_VERSION = 9
+    const val FORMAT_VERSION = 10
 
     /**
      * Streams the newest [SchedulingRetention.EXPORT_ROWS] telemetry rows in (atMs, id) order, read in pages inside the

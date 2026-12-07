@@ -177,4 +177,25 @@ class SchedulingLedgerTest {
         assertEquals(1, export.getValue("rows").jsonArray.first().jsonObject.size)
         assertEquals(1, export.getValue("rows").jsonArray.last().jsonObject.getValue("ev").jsonPrimitive.int)
     }
+
+    @Test
+    fun formatTenExportCarriesTheLedgerAndAMandatoryUntruncatedMarker() = runBlocking<Unit> {
+        ledger.record("2026-12-01", "Asia/Tokyo", one)
+        val out = java.io.ByteArrayOutputStream()
+        ProgressExport.write(db, Settings(context), out)
+        val entries = mutableMapOf<String, String>()
+        java.util.zip.ZipInputStream(out.toByteArray().inputStream()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                entries[entry.name] = String(zip.readBytes(), Charsets.UTF_8)
+            }
+        }
+        val manifest = kotlinx.serialization.json.Json.parseToJsonElement(entries.getValue("export_manifest.json")).jsonObject
+        assertEquals(10, manifest.getValue("formatVersion").jsonPrimitive.int)
+        assertEquals("false", manifest.getValue("eventsTruncated").jsonPrimitive.content)
+        assertFalse(manifest.containsKey("truncatedBeforeId"))
+        val exported = kotlinx.serialization.json.Json.parseToJsonElement(entries.getValue("scheduling_ledger.json")).jsonObject
+        assertEquals("2026-12-01", exported.getValue("state").jsonObject.getValue("coverageStart").jsonPrimitive.content)
+        assertEquals(1, exported.getValue("rows").jsonArray.single().jsonObject.getValue("ev").jsonPrimitive.int)
+    }
 }

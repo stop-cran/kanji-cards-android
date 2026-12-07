@@ -367,8 +367,8 @@ class DatabaseMigrationTest {
             assertEquals(1, ProgressExport.write(db, Settings(context), output))
             val entries = zipEntries(output)
             val json = Json
-            assertEquals(9, json.parseToJsonElement(entries.getValue("export_manifest.json")).jsonObject.getValue("formatVersion").jsonPrimitive.int)
-            assertEquals(14, entries.size)
+            assertEquals(10, json.parseToJsonElement(entries.getValue("export_manifest.json")).jsonObject.getValue("formatVersion").jsonPrimitive.int)
+            assertEquals(15, entries.size)
             assertEquals("[]", entries.getValue("scheduling_events.json").trim())
             assertEquals(1, json.parseToJsonElement(entries.getValue("review_log.json")).jsonArray.size)
             val exported = json.parseToJsonElement(entries.getValue("grammar_responses.json")).jsonArray.single().jsonObject

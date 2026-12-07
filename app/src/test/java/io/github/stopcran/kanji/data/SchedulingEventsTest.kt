@@ -202,7 +202,8 @@ class SchedulingEventsTest {
         assertTrue(events.startsWith("[{\"id\":$firstId,"))
         assertTrue(events.endsWith("}]") && events.contains("{\"id\":${100_000_000_000 + total - 1},"))
         assertTrue(manifest, manifest.contains("\"truncatedBeforeId\":$firstId"))
-        assertTrue(manifest.contains("\"formatVersion\":9"))
+        assertTrue(manifest.contains("\"formatVersion\":10") && manifest.contains("\"eventsTruncated\":true"))
+        assertTrue(sizes.containsKey("scheduling_ledger.json"))
     }
 
     private companion object {
