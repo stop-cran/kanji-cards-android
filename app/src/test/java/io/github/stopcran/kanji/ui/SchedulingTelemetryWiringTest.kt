@@ -130,7 +130,9 @@ class SchedulingTelemetryWiringTest {
 
     private fun outcome(db: AppDatabase): List<Any> = runBlocking {
         val states = db.reviews().allStates().map {
-            listOf(it.kanji, it.mode, it.phase, it.reps, it.lapses, "%.3f".format(it.stability), "%.3f".format(it.difficulty))
+            listOf(it.kanji, it.mode, it.phase, it.reps, it.lapses, "%.3f".format(it.stability), "%.3f".format(it.difficulty),
+                // Actual FSRS interval: the c7d0 shadow must never move a due date (docs/C2-POLICIES.md §1).
+                it.dueMs - (it.lastReviewMs ?: it.dueMs))
         }
         val logs = db.reviews().allLog().map { listOf(it.kanji, it.mode, it.stack, it.grade, it.reading) }
         listOf(states.sortedBy { it.toString() }, logs.sortedBy { it.toString() })
@@ -215,6 +217,11 @@ class SchedulingTelemetryWiringTest {
         assertTrue("allowance snapshot", start.payload().containsKey("al"))
         val logs = runBlocking { loggedServices.db.reviews().allLog() }
         assertEquals(logs.map { it.id }.toSet(), rows.filter { it.kind == SchedulingEventKind.ANSWERED_ATTEMPT }.map { it.reviewLogId }.toSet())
+        // Empty bundled registry: no capture, so every covered canonical answer is recorded unverified (`v`).
+        assertTrue(rows.none { it.kind == SchedulingEventKind.SHADOW_CAPTURE })
+        val shadow = rows.filter { it.kind == SchedulingEventKind.SHADOW_CONCEPT }
+        assertEquals(logs.filter { it.grade >= 2 }.map { it.id }.toSet(), shadow.map { it.reviewLogId }.toSet())
+        assertTrue(shadow.all { it.payload().text("st") == "v" })
     }
 
     @Test
