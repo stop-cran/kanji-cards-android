@@ -30,3 +30,17 @@ val verifyJvmBoundary by tasks.registering {
 tasks.check {
     dependsOn(verifyJvmBoundary)
 }
+
+tasks.register<JavaExec>("c2Eval") {
+    description = "Evaluate c7d0 shadow decisions from UTF-8 JSON lines"
+    group = "application"
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("io.github.stopcran.kanji.core.concept.C2JsonLines")
+    workingDir = rootProject.projectDir
+    doFirst {
+        args(
+            providers.gradleProperty("in").get(),
+            providers.gradleProperty("out").get(),
+        )
+    }
+}

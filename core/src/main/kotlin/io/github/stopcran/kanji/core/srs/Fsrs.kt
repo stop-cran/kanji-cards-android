@@ -29,7 +29,7 @@ data class SrsState(
 class Fsrs(
     private val w: DoubleArray = DEFAULT_WEIGHTS,
     val requestRetention: Double = 0.9,
-    private val maxIntervalDays: Int = 36_500,
+    val maxIntervalDays: Int = 36_500,
     private val againStep: Duration = Duration.ofMinutes(10),
 ) {
     fun retrievability(state: SrsState, now: Instant): Double {
@@ -112,6 +112,8 @@ class Fsrs(
     }
 
     companion object {
+        const val FUZZ_ALGORITHM_ID = "f1"
+        const val CONFIG_ID = "c1"
         const val DECAY = -0.5
         const val FACTOR = 19.0 / 81.0
 
