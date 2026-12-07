@@ -487,7 +487,7 @@ class GrammarAnalysisTest(unittest.TestCase):
         bundle["scheduling_events.json"][-2]["payload"] = shadow_concept(
             hw=9_007_199_254_740_990, pl=2**53 - 1, bd=2**53 - 1, dc=36_499, b=36_500, fb=36_500, a=36_500,
             fa=36_500, ef=1400, ne=9_007_199_254_740_991, ni=200, na=21, nm=5, ns=4200, nh=4200, nf=4200,
-            nx=4200, nc=200, np=200, nk=200, nd=21, mv="abcdef", cid="abcdef")
+            nx=4200, nc=200, np=200, nk=200, nd=21, mv="abcdef", cid="abcdef", vr=-2**31, sd=-2**31)
         bundle["scheduling_events.json"][-1]["payload"] = shadow_concept(sv=2)
         bundle["scheduling_events.json"][1]["payload"]["sv"] = 9
         telemetry = self.read(bundle)["scheduling_telemetry"]

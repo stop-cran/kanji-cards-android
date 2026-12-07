@@ -204,7 +204,7 @@ def _shadow_concept(payload):
     row0 = payload["da"] is None
     for key, low, high, nullable in (
         ("hw", 0, 9_007_199_254_740_990, row0), ("pm", 0, 2, False), ("ph", 0, 2, True), ("pl", 0, MAX_SAFE, True),
-        ("vr", 0, 2**31 - 1, False), ("sd", 0, 2**31 - 1, False), ("bd", 0, MAX_SAFE, row0), ("dc", 0, 36_499, row0),
+        ("vr", -2**31, 2**31 - 1, False), ("sd", -2**31, 2**31 - 1, False), ("bd", 0, MAX_SAFE, row0), ("dc", 0, 36_499, row0),
         ("da", 0, 0, True), ("b", 1, 36_500, True), ("fb", 1, 36_500, True), ("a", 1, 36_500, True),
         ("fa", 1, 36_500, True), ("rf", 0, 10_000, False), ("ef", 1000, 1400, False),
         ("ne", 0, 9_007_199_254_740_991, False), ("ni", 0, 200, False), ("na", 0, 21, False), ("nm", 0, 5, False),

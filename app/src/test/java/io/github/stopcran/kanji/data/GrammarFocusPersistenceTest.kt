@@ -139,7 +139,7 @@ class GrammarFocusPersistenceTest {
             setOf("export_manifest.json", "review_state.json", "review_log.json", "jlpt_transition_checks.json", "grammar_responses.json",
                 "study_sessions.json", "listening_encounters.json", "listening_task_encounters.json",
                 "listening_assessments.json", "listening_exposures.json", "reading_quizzes.json", "reading_progress.json",
-                "scheduling_events.json", "settings.json"),
+                "scheduling_events.json", "scheduling_ledger.json", "settings.json"),
             names,
         )
     }
