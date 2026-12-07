@@ -130,6 +130,17 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   Home uses the same "X due, Y new" summary as Kanji and Words: due reviews are summed across actionable modes,
   while eligible per-mode new opportunities are summed and capped by the remaining shared content allowance.
   This is not a count of unique exercises or a separate budget; detailed shared-limit guidance stays separate.
+  Cross-mode spacing (#164, `counter-xmode-v1`, `core/counters/CounterSpacing.kt`): a sentence answered canonically in another
+  Counter mode within H = 48 h (`atMs >= now - H`; exactly H ago still counts, H + 1 ms does not) is held, read with the
+  states/budget/provenance in the start snapshot. Same-mode answers never count; an answer in any other mode, level or group does,
+  and the rule runs after scope filtering and gates. A held due item is still served if its urgency is at least 0.5 or it is at
+  least 2 days overdue. Ordinary builds stable-partition the noise-sorted due list and the shuffled fresh list before `take(budget)`
+  and interleaving, so held new items come last within the same allowance and the decision draws no randomness (with nothing held
+  the queue is identical). Held due items are served only when no other due item and no affordable new item remain (work
+  conservation), otherwise omitted. Extra practice puts held overdue after the upcoming group (unless no other overdue or fresh
+  exists) and held fresh after other fresh; upcoming is not partitioned. Home, reminder and waiting counts stay non-deferring FSRS
+  counts; a Counters-page mode row adds a localized note only when its read-only ordinary build actually omits a due item.
+  Started sessions write `queue_decision` rows and the `cx` policy key; projections never persist decisions.
   New writing uses exact authored NFKC/whitespace-normalized forms, not legacy numeral arithmetic;
   reading additionally folds kana script and grades a correct complete reading Good. Preserve small kana and vowels.
   Legacy `readingAnswers` describe only the canonical phrase, never every alternative counter in `kana`.
@@ -1191,7 +1202,8 @@ encoding, limits and policy versions live in `core/telemetry`; `data/SchedulingE
   unique `(sessionId, seq)` index permits because SQLite treats nulls as distinct), `atMs`, `localDate`/`zone` from the injected clock,
   `kind`, `reviewLogId?`, `payloadVersion` (1) and `payloadJson`.
 - **Policy versions.** `SchedulingPolicy` is the single place for version strings (`queue-v1`, `pacing-v1`); #164 and #163 add
-  `counter-xmode-v1` and `alloc-p2-v1` there. Concept-level shadow rows are Phase B, blocked on #162.
+  `counter-xmode-v1` and `alloc-p2-v1` there. Counter `session_start` rows add `cx: counter-xmode-v1` to `pol`, and every started
+  Counter build writes its candidate rows (overrides, deferrals, served-last and work-conserving actions) plus one summary. Concept-level shadow rows are Phase B, blocked on #162.
 - **Size contract.** Payloads are at most 384 UTF-8 bytes; strings at most 64 characters (narrower per field); lists capped
   (sections 12, reservations 4, queue-decision candidate rows 50 per build with the rest counted in the summary). When over the
   limit, optional fields are trimmed (keeping at least one element) and then dropped in ascending rank, and `"truncated":true` is

@@ -4,10 +4,12 @@ import io.github.stopcran.kanji.core.srs.ReviewRecord
 
 import io.github.stopcran.kanji.core.content.CounterFile
 import io.github.stopcran.kanji.core.content.ContentParser
+import io.github.stopcran.kanji.core.counters.CounterAnswer
 import io.github.stopcran.kanji.core.counters.CounterIndex
 import io.github.stopcran.kanji.core.counters.CounterMode
 import io.github.stopcran.kanji.core.counters.CounterQueueRequest
 import io.github.stopcran.kanji.core.counters.CounterQueues
+import io.github.stopcran.kanji.core.counters.CounterSpacing
 import io.github.stopcran.kanji.core.home.ModeState
 import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.telemetry.Provenance
@@ -25,14 +27,18 @@ interface CounterRepository {
     suspend fun newBudget(sourceId: String, now: Instant): Int
     suspend fun record(value: ReviewRecord)
 
+    /** Canonical Counter answers in modes other than [mode] since `now - 48 h` (#164); not filtered by level or group. */
+    suspend fun crossModeAnswers(sourceId: String, mode: CounterMode, now: Instant): List<CounterAnswer> = emptyList()
+
     /**
-     * Everything a session start reads: the [index], [mode]'s states, the Choose states that gate it, the new-item budget and
-     * the source's provenance. Implementations backed by a database read them in one transaction (#165).
+     * Everything a session start reads: the [index], [mode]'s states, the Choose states that gate it, the new-item budget,
+     * the recent answers in other modes and the source's provenance. Implementations backed by a database read them in one
+     * transaction (#164, #165).
      */
     suspend fun snapshot(sourceId: String, mode: CounterMode, now: Instant): CounterSnapshot {
         val states = states(sourceId, mode)
         val choose = if (mode == CounterMode.Choose) states else states(sourceId, CounterMode.Choose)
-        return CounterSnapshot(index(sourceId), states, choose, newBudget(sourceId, now))
+        return CounterSnapshot(index(sourceId), states, choose, newBudget(sourceId, now), recent = crossModeAnswers(sourceId, mode, now))
     }
 }
 
@@ -44,6 +50,7 @@ data class CounterSnapshot(
     val budget: Int,
     val provenance: Provenance? = null,
     val allowance: AllowanceCapture? = null,
+    val recent: List<CounterAnswer> = emptyList(),
 )
 
 class RoomCounterRepository(
@@ -57,12 +64,17 @@ class RoomCounterRepository(
     override suspend fun states(sourceId: String, mode: CounterMode): Map<String, SrsState> = db.counterStates(sourceId, mode)
     override suspend fun newBudget(sourceId: String, now: Instant): Int = db.newAllowance(settings, sourceId, now).remaining
     override suspend fun record(value: ReviewRecord) = reviews.record(value)
+    override suspend fun crossModeAnswers(sourceId: String, mode: CounterMode, now: Instant): List<CounterAnswer> =
+        db.counterCrossModeAnswers(sourceId, mode, now)
 
     override suspend fun snapshot(sourceId: String, mode: CounterMode, now: Instant): CounterSnapshot = db.withTransaction {
         val states = db.counterStates(sourceId, mode)
         val choose = if (mode == CounterMode.Choose) states else db.counterStates(sourceId, CounterMode.Choose)
         val allowance = db.allowanceCapture(settings, sourceId, now)
-        CounterSnapshot(db.counterIndex(sourceId), states, choose, allowance.allowance.remaining, db.provenance(sourceId), allowance)
+        CounterSnapshot(
+            db.counterIndex(sourceId), states, choose, allowance.allowance.remaining, db.provenance(sourceId), allowance,
+            db.counterCrossModeAnswers(sourceId, mode, now),
+        )
     }
 }
 
@@ -77,6 +89,10 @@ suspend fun AppDatabase.counterIndex(sourceId: String): CounterIndex =
 suspend fun AppDatabase.counterStates(sourceId: String, mode: CounterMode): Map<String, SrsState> =
     reviews().states(sourceId, COUNTER_STACK, mode.mode.name).associate { it.kanji to it.toSrs() }
 
+suspend fun AppDatabase.counterCrossModeAnswers(sourceId: String, mode: CounterMode, now: Instant): List<CounterAnswer> =
+    reviews().recentOtherModeAnswers(sourceId, COUNTER_STACK, mode.mode.name, (now - CounterSpacing.HORIZON).toEpochMilli())
+        .map { CounterAnswer(it.kanji, it.mode, it.atMs) }
+
 /** Reminder opportunities include due and permitted new cards, under the source's saved level. */
 suspend fun AppDatabase.counterWaitingCount(settings: Settings, sourceId: String, now: Instant, newBudget: Int): Int {
     val index = counterIndex(sourceId).inScope(scope = settings.counterScopeFor(sourceId))
@@ -85,6 +101,19 @@ suspend fun AppDatabase.counterWaitingCount(settings: Settings, sourceId: String
         val own = if (mode == CounterMode.Choose) choose else counterStates(sourceId, mode)
         CounterQueues.build(index, CounterQueueRequest(mode, own, choose, now, newBudget)).size
     }
+}
+
+/**
+ * Modes whose ordinary session, built now with cross-mode spacing (#164), would leave out a due review; the Counters page shows
+ * the spacing note on their rows. Read-only: Home counts stay non-deferring and nothing is persisted.
+ */
+suspend fun AppDatabase.counterSpacedModes(sourceId: String, index: CounterIndex, newBudget: Int, now: Instant): Set<CounterMode> {
+    val choose = counterStates(sourceId, CounterMode.Choose)
+    return CounterMode.entries.filter { mode ->
+        val own = if (mode == CounterMode.Choose) choose else counterStates(sourceId, mode)
+        val spacing = CounterSpacing(counterCrossModeAnswers(sourceId, mode, now))
+        CounterQueues.plan(index, CounterQueueRequest(mode, own, choose, now, newBudget, spacing = spacing)).omittedDue > 0
+    }.toSet()
 }
 
 /** Home rows of the Counters page, computed from the same queue builder the quiz uses. */

@@ -440,6 +440,7 @@
     </plurals>
     <string name="counter_levels_disclaimer">Levels are learning targets, not an official JLPT syllabus. Filters keep the same review history.</string>
     <string name="counter_page_guidance">Choose a counter, write a complete expression, or recall its complete kana reading. Each skill has its own review history.</string>
+    <string name="counter_spacing_note">Some reviews wait so the same sentence is not repeated across modes.</string>
     <string name="counter_article_reference">Counting expressions: reference</string>
     <string name="counter_quiz_title">Numbers: %1$s</string>
     <string name="counter_extra_practice_help">Extra practice updates review history and scheduling.</string>

@@ -218,6 +218,42 @@ class SchedulingTelemetryWiringTest {
     }
 
     @Test
+    fun counterSessionRecordsTheCrossModePolicyAndItsDeferral() {
+        val services = services(real = true)
+        services.settings.setWeekPlan("FFFFFFF")
+        seedCounters(services)
+        val source = services.settings.source.value.id
+        val now = Instant.now()
+        runBlocking {
+            for (id in listOf("day-duration-1", "age-expression-1")) {
+                val due = SrsState(CardPhase.Review, 10.0, 5.0, now.minus(Duration.ofHours(1)), now.minus(Duration.ofDays(10)), 3, 0)
+                services.db.reviews().putState(due.toEntity(source, "counters", id, CounterMode.Expression.mode))
+            }
+            services.db.reviews().putLog(io.github.stopcran.kanji.data.ReviewLogEntity(sourceId = source, stack = "counters",
+                kanji = "day-duration-1", mode = CounterMode.Reading.mode.name, grade = 3, atMs = now.minus(Duration.ofHours(30)).toEpochMilli()))
+        }
+        val vm = CounterQuizViewModel(services.counters, services.sessionStore)
+        vm.ensureStarted(CounterMode.Expression, false)
+        waitUntil { vm.ui !is CounterUi.Loading }
+        val asked = (vm.ui as CounterUi.ExpressionQuestion).item.id
+        assertEquals("age-expression-1", asked)
+
+        val rows = events(services.db).sortedBy { it.seq }
+        val start = rows.single { it.kind == SchedulingEventKind.SESSION_START }
+        assertEquals("counter-xmode-v1", start.payload().getValue("pol").jsonObject.text("cx"))
+        val decisions = rows.filter { it.kind == SchedulingEventKind.QUEUE_DECISION }
+        assertEquals(listOf(1, 2), decisions.map { it.seq })
+        val candidate = decisions.first().payload()
+        assertEquals("c", candidate.text("t"))
+        assertEquals("day-duration-1", candidate.text("it"))
+        assertEquals("deferred", candidate.text("act"))
+        assertEquals(CounterMode.Reading.mode.name, candidate.text("om"))
+        val summary = decisions.last().payload()
+        assertEquals("s", summary.text("t"))
+        assertEquals("1", summary.text("q"))
+    }
+
+    @Test
     fun sessionStartFailureRollsBackTheSessionRow() = runBlocking<Unit> {
         val db = services(real = false).db
         val failing = object : SchedulingEventWriter {

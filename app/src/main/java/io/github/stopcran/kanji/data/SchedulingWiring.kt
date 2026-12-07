@@ -57,7 +57,9 @@ suspend fun SchedulingEventWriter.sessionStart(start: StudyStart) {
     write(
         SchedulingEventDraft(
             start.id, null, 0,
-            SessionStartPayload(provenance, telemetry.route, start.stack, start.mode, telemetry.allowance, telemetry.reservations),
+            SessionStartPayload(
+                provenance, telemetry.route, start.stack, start.mode, telemetry.allowance, telemetry.reservations, telemetry.policies,
+            ),
             atMs = start.atMs,
         ),
     )

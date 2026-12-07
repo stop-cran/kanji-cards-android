@@ -33,6 +33,7 @@ import io.github.stopcran.kanji.core.srs.StudyProgress
 import io.github.stopcran.kanji.core.words.Advancement
 import io.github.stopcran.kanji.data.counterIndex
 import io.github.stopcran.kanji.data.counterModeStates
+import io.github.stopcran.kanji.data.counterSpacedModes
 import io.github.stopcran.kanji.data.newAllowance
 import io.github.stopcran.kanji.data.counterStates
 import io.github.stopcran.kanji.data.COUNTER_STACK
@@ -49,11 +50,14 @@ import kotlinx.coroutines.flow.collectLatest
 /** Counts for the Counters entry and page; loaded on entry, so they are fresh after every session. */
 data class CounterAdvancement(val observedAt: Instant, val progress: Map<CounterScope, StudyProgress>)
 
+@Suppress("LongParameterList")
 class CounterHome(
     val cards: Int?, val modes: Map<CounterMode, ModeState>, val allowance: Int = 0,
     val articles: Map<String, String> = emptyMap(),
     val progress: Map<CounterScope, StudyProgress> = emptyMap(),
     val advancement: CounterAdvancement? = null,
+    /** Modes whose next ordinary session leaves out a due review for cross-mode spacing (#164). */
+    val spaced: Set<CounterMode> = emptySet(),
 ) {
     fun summary(): String = when {
         cards == null -> "Loading…"
@@ -122,6 +126,7 @@ internal fun rememberCounterHome(app: Services, group: CounterGroup = CounterGro
                             index.files.mapNotNull { f -> f.article?.let { it to articleLabel } }.toMap(),
                             CounterScope.entries.associateWith { counterProgress(allIndex, stateByMode, it, group, now) },
                             CounterAdvancement(now, CounterScope.entries.associateWith { counterProgress(allIndex, durableStates, it, group, now) }),
+                            app.db.counterSpacedModes(source.id, index, budget, now),
                         )
                     }
                 }
@@ -186,7 +191,11 @@ internal fun CountersPage(
         Text(stringResource(R.string.counter_shared_allowance, home.allowance))
         Text(stringResource(R.string.counter_page_guidance))
         home.modes.forEach { (mode, state) ->
-            ModeRow(stringResource(counterModeLabel(mode)), state, onStart = { onCounters(mode, it, group, scope) })
+            ModeRow(
+                stringResource(counterModeLabel(mode)), state,
+                supportingText = if (mode in home.spaced) stringResource(R.string.counter_spacing_note) else null,
+                onStart = { onCounters(mode, it, group, scope) },
+            )
         }
         home.articles.forEach { (path, label) ->
             TextButton(onClick = { onOpenDoc(path) }) { Text(label) }

@@ -17,6 +17,7 @@ import io.github.stopcran.kanji.core.counters.CounterOptions
 import io.github.stopcran.kanji.core.counters.CounterQueueRequest
 import io.github.stopcran.kanji.core.counters.CounterQueues
 import io.github.stopcran.kanji.core.counters.CounterResult
+import io.github.stopcran.kanji.core.counters.CounterSpacing
 import io.github.stopcran.kanji.core.counters.CounterVerdict
 import io.github.stopcran.kanji.core.quiz.QuizSession
 import io.github.stopcran.kanji.core.srs.Fsrs
@@ -28,7 +29,9 @@ import io.github.stopcran.kanji.core.srs.ReviewRecord
 import io.github.stopcran.kanji.data.StudySessionStore
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.util.UUID
 import io.github.stopcran.kanji.core.telemetry.QueueMeta
+import io.github.stopcran.kanji.core.telemetry.SchedulingPolicy
 import io.github.stopcran.kanji.core.telemetry.SessionRoute
 import io.github.stopcran.kanji.core.telemetry.SessionTelemetry
 import io.github.stopcran.kanji.core.srs.CardPhase
@@ -97,7 +100,8 @@ class CounterQuizViewModel(private val data: CounterRepository, sessions: StudyS
 
     private suspend fun start(extra: Boolean, group: CounterGroup, scope: CounterScope) {
         sourceId = data.sourceId
-        val snapshot = data.snapshot(sourceId, mode, Instant.now())
+        val now = Instant.now()
+        val snapshot = data.snapshot(sourceId, mode, now)
         index = snapshot.index.inScope(group, scope)
         if (index.ids(mode).isEmpty()) {
             ui = CounterUi.Empty(CounterEmptyReason.Selection)
@@ -106,10 +110,13 @@ class CounterQuizViewModel(private val data: CounterRepository, sessions: StudyS
         states += snapshot.states
         val choose = if (mode == CounterMode.Choose) states else snapshot.choose
         val limit = if (extra) data.practiceMinimum() else null
-        val queue = CounterQueues.build(index, CounterQueueRequest(mode, states, choose, Instant.now(), snapshot.budget, limit))
+        val spacing = CounterSpacing(snapshot.recent)
+        val plan = CounterQueues.plan(index, CounterQueueRequest(mode, states, choose, now, snapshot.budget, limit, spacing = spacing))
+        val queue = plan.queue
         val telemetry = SessionTelemetry(
             snapshot.provenance, if (extra) SessionRoute.Extra else SessionRoute.Ordinary, QueueMeta.of(queue),
             snapshot.allowance?.snapshot, snapshot.allowance?.reservations.orEmpty(),
+            plan.sessionDecisions(UUID.randomUUID().toString(), spacing), SchedulingPolicy.counterVersions(),
         )
         session = trackSession(QuizSession(queue.map { it.kanji }, { it }), sourceId, COUNTER_STACK, mode.mode.name, extra, telemetry)
         showNext()

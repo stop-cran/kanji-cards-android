@@ -35,6 +35,7 @@ import io.github.stopcran.kanji.data.Settings
 import io.github.stopcran.kanji.data.ReviewLogEntity
 import io.github.stopcran.kanji.data.ReviewStateEntity
 import io.github.stopcran.kanji.data.COUNTER_STACK
+import io.github.stopcran.kanji.data.counterWaitingCount
 import io.github.stopcran.kanji.data.newAllowance
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.Json
@@ -280,6 +281,78 @@ class CounterHomeTest {
                 }
                 assertEquals(source, settings.source.value)
             }
+        } finally {
+            rule.runOnIdle { visible.value = false }
+            rule.waitForIdle()
+            db.close()
+        }
+    }
+
+    @Test
+    fun spacingNoteAppearsOnlyWhenTheOrdinaryBuildLeavesOutADueReview() {
+        val context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("settings", 0).edit().clear().commit()
+        val settings = Settings(context)
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
+        val services = Services(db, settings, context)
+        val source = settings.source.value.id
+        val now = Instant.now()
+        fun localized(language: String) =
+            context.createConfigurationContext(Configuration(context.resources.configuration).apply {
+                setLocales(LocaleList(Locale.forLanguageTag(language)))
+            })
+        val uiContext = mutableStateOf(localized("en"))
+        val visible = mutableStateOf(true)
+        val en = localized("en").getString(R.string.counter_spacing_note)
+        val ru = localized("ru").getString(R.string.counter_spacing_note)
+        val expression = localized("en").getString(R.string.counter_mode_expression)
+        val reading = localized("en").getString(R.string.counter_mode_reading)
+        val dueRow = localized("en").getString(R.string.study_due_new, 2, 0)
+        // Reading answers 30 h ago: inside the 48 h horizon, but before today, so they spend no allowance.
+        fun readingAnswer(id: String) = ReviewLogEntity(sourceId = source, stack = COUNTER_STACK, kanji = id,
+            mode = CounterMode.Reading.mode.name, grade = 3, atMs = now.minusSeconds(30 * 3600).toEpochMilli())
+        try {
+            runBlocking {
+                val file = CounterFile(2, "days", "日", "にち", "Days", expressions = listOf("one", "two").map {
+                    CounterExpression("day-$it", "One day.", "一日", listOf("一日"), "いちにち", listOf("いちにち"), "A duration.")
+                })
+                db.content().insertCounters(listOf(CounterEntity(source, file.id, Json.encodeToString(CounterFile.serializer(), file), 0)))
+                // Both due an hour ago after a ten-day interval: urgency well below 0.5 and far from the two-day cap.
+                for (id in listOf("day-one", "day-two")) {
+                    db.reviews().putState(ReviewStateEntity(source, COUNTER_STACK, id, CounterMode.Expression.mode.name, "Review", 10.0,
+                        5.0, now.minusSeconds(3600).toEpochMilli(), now.minusSeconds(3600 + 10 * 86400).toEpochMilli(), 3, 0))
+                }
+            }
+            val waiting = runBlocking { db.counterWaitingCount(settings, source, now, 5) }
+            rule.setContent {
+                CompositionLocalProvider(
+                    LocalContext provides uiContext.value,
+                    LocalConfiguration provides uiContext.value.resources.configuration,
+                ) {
+                    MaterialTheme { if (visible.value) CountersPage(services, {}, { _, _, _, _ -> }, {}) }
+                }
+            }
+            awaitCount(2)
+            rule.onNode(hasText(expression) and hasText(dueRow)).assertExists()
+            rule.onNodeWithText(en, substring = true).assertDoesNotExist()
+
+            runBlocking { db.reviews().putLog(readingAnswer("day-one")) }
+            rule.waitUntil(10_000) { rule.onAllNodes(hasText(expression) and hasText(en)).fetchSemanticsNodes().size == 1 }
+            // Counts stay FSRS counts: Home still says two due, and reminders count the same opportunities.
+            rule.onNode(hasText(expression) and hasText(dueRow) and hasText(en)).assertExists()
+            rule.onNode(hasText(reading) and hasText(en)).assertDoesNotExist()
+            assertEquals(waiting, runBlocking { db.counterWaitingCount(settings, source, now, 5) })
+
+            rule.runOnIdle { uiContext.value = localized("ru") }
+            rule.waitUntil(10_000) { rule.onAllNodesWithText(ru).fetchSemanticsNodes().size == 1 }
+            rule.runOnIdle { uiContext.value = localized("en") }
+            rule.waitUntil(10_000) { rule.onAllNodesWithText(en).fetchSemanticsNodes().size == 1 }
+
+            // Both sentences held and nothing else to study: work conservation serves them, so no note.
+            runBlocking { db.reviews().putLog(readingAnswer("day-two")) }
+            rule.waitUntil(10_000) { rule.onAllNodesWithText(en).fetchSemanticsNodes().isEmpty() }
+            rule.onNode(hasText(expression) and hasText(dueRow)).assertExists()
+            runBlocking { assertEquals(2, db.reviews().allStates().size) }
         } finally {
             rule.runOnIdle { visible.value = false }
             rule.waitForIdle()

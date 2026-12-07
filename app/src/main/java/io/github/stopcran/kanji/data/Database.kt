@@ -134,6 +134,9 @@ data class ReviewStateEntity(
 
 data class DurableReviewKey(val stack: String, val kanji: String, val mode: String, val reading: String)
 
+/** Latest canonical answer to [kanji] in [mode] within a window (Counter cross-mode spacing, #164). */
+data class RecentModeAnswer(val kanji: String, val mode: String, val atMs: Long)
+
 @Entity(
     tableName = "review_log",
     indices = [
@@ -614,6 +617,13 @@ interface ReviewDao {
             "GROUP BY stack, kanji, mode, reading HAVING MAX(atMs) - MIN(atMs) >= 86400000",
     )
     suspend fun durableReviewKeys(sourceId: String, nowMs: Long): List<DurableReviewKey>
+
+    /** Canonical answers since [sinceMs] in modes other than [mode], latest per item and mode; review_log holds only canonical answers. */
+    @Query(
+        "SELECT kanji, mode, MAX(atMs) AS atMs FROM review_log WHERE sourceId = :sourceId AND stack = :stack AND mode != :mode " +
+            "AND atMs >= :sinceMs GROUP BY kanji, mode",
+    )
+    suspend fun recentOtherModeAnswers(sourceId: String, stack: String, mode: String, sinceMs: Long): List<RecentModeAnswer>
 
     @Query("SELECT * FROM grammar_responses ORDER BY reviewLogId")
     suspend fun allGrammarResponses(): List<GrammarResponseEntity>

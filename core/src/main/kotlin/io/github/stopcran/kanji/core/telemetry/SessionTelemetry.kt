@@ -63,6 +63,8 @@ data class SessionTelemetry(
     val allowance: AllowanceSnapshot? = null,
     val reservations: List<Reservation> = emptyList(),
     val decisions: List<SessionDecision> = emptyList(),
+    /** The `pol` map of the `session_start` row. */
+    val policies: Map<String, String> = SchedulingPolicy.versions(),
 )
 
 /** Per-answer telemetry: [seq] is unique within the session; the writer raises it past rows already stored. */

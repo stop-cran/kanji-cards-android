@@ -523,6 +523,7 @@
     </plurals>
     <string name="counter_levels_disclaimer">Уровни обозначают учебные цели, а не официальную программу JLPT. Фильтры сохраняют историю повторений.</string>
     <string name="counter_page_guidance">Выберите счётное слово, составьте полное выражение или вспомните его полное чтение каной. Для каждого навыка ведётся отдельная история повторений.</string>
+    <string name="counter_spacing_note">Часть повторений подождёт, чтобы одно и то же предложение не повторялось в разных режимах.</string>
     <string name="counter_article_reference">Счётные выражения: справка</string>
     <string name="counter_quiz_title">Числа: %1$s</string>
     <string name="counter_extra_practice_help">Дополнительная практика влияет на историю повторений и расписание.</string>

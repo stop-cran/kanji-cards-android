@@ -12,12 +12,17 @@ object SchedulingPolicy {
     /** `Pacing.allowance`: weekday level, backlog factor and capacity. */
     const val PACING = "pacing-v1"
 
-    // Extension points, added together with the behaviour they name:
-    // const val COUNTER_CROSS_MODE = "counter-xmode-v1"  (#164, counter cross-mode spacing)
+    /** Counter cross-mode spacing: 48 h horizon, urgency override 0.5, deferral cap 2 days (#164). */
+    const val COUNTER_CROSS_MODE = "counter-xmode-v1"
+
+    // Extension point, added together with the behaviour it names:
     // const val ALLOCATION = "alloc-p2-v1"               (#163, shared new-item allocation P2)
 
     /** Compact policy map recorded in `session_start` (`pol`); keys are listed in docs/DESIGN.md. */
     fun versions(): Map<String, String> = linkedMapOf("q" to QUEUE, "p" to PACING)
+
+    /** [versions] plus `cx` for Counter sessions, whose queue builds apply [COUNTER_CROSS_MODE]. */
+    fun counterVersions(): Map<String, String> = versions() + ("cx" to COUNTER_CROSS_MODE)
 }
 
 /** Values of the `kind` column. */

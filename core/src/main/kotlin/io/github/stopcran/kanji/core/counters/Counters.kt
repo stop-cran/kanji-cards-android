@@ -175,6 +175,7 @@ object CounterGate {
 }
 
 /** What a queue is built from: this mode's states, the choose-mode states that gate the others, and the day's new-card budget. */
+@Suppress("LongParameterList")
 class CounterQueueRequest(
     val mode: CounterMode,
     val own: Map<String, SrsState>,
@@ -183,6 +184,10 @@ class CounterQueueRequest(
     val newBudget: Int,
     /** Non-null asks for extra practice of at most this many cards instead of the due queue. */
     val extraLimit: Int? = null,
+    /** Queue noise and order; tests inject a seeded generator. */
+    val rnd: Random = Random.Default,
+    /** Cross-mode spacing (#164) for a started session; null (Home, reminders) builds the non-deferring queue. */
+    val spacing: CounterSpacing? = null,
 )
 
 object CounterQueues {
@@ -196,8 +201,20 @@ object CounterQueues {
         }
     }
 
-    fun build(index: CounterIndex, r: CounterQueueRequest): List<QueueItem> {
+    fun build(index: CounterIndex, r: CounterQueueRequest): List<QueueItem> = plan(index, r).queue
+
+    /** The queue after the level/group scope of [index] and the gates, with [CounterQueueRequest.spacing]'s decisions. */
+    fun plan(index: CounterIndex, r: CounterQueueRequest): CounterQueuePlan {
         val ids = eligible(r.mode, index, r.own, r.choose)
-        return if (r.extraLimit != null) QueueBuilder.extra(ids, r.own, r.now, r.extraLimit) else QueueBuilder.build(ids, r.own, r.now, r.newBudget)
+        val verdicts = mutableListOf<CounterSpacingVerdict>()
+        val hold = r.spacing?.let { spacing ->
+            { item: QueueItem -> spacing.verdict(item, r.mode, r.now)?.also { verdicts += it }?.held == true }
+        }
+        val plan = if (r.extraLimit != null) {
+            QueueBuilder.extraPlan(ids, r.own, r.now, r.extraLimit, rnd = r.rnd, hold = hold)
+        } else {
+            QueueBuilder.plan(ids, r.own, r.now, r.newBudget, rnd = r.rnd, hold = hold)
+        }
+        return CounterQueuePlan.of(plan, r.mode, r.extraLimit != null, verdicts)
     }
 }

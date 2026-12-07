@@ -19,6 +19,27 @@ data class QueueItem(
 )
 
 /**
+ * A queue build with a deferral rule's view of it (#164). [heldDue]/[heldNew] are the candidates the rule held, in their
+ * sorted order; [conserved] says the held due reviews were served because nothing else was affordable; [baseline] names the
+ * items the same build would have served (due and new for an ordinary build, the whole limited queue for extra practice)
+ * without the rule. Use [omitted] for held items the rule actually kept out of this session.
+ */
+class QueuePlan(
+    val queue: List<QueueItem>,
+    val heldDue: List<QueueItem> = emptyList(),
+    val heldNew: List<QueueItem> = emptyList(),
+    val conserved: Boolean = false,
+    private val baseline: Set<String> = emptySet(),
+) {
+    private val served = queue.mapTo(HashSet()) { it.kanji }
+
+    fun isServed(id: String) = id in served
+
+    /** A held item this build would have served without the rule but did not serve. */
+    fun omitted(item: QueueItem): Boolean = item.kanji !in served && item.kanji in baseline
+}
+
+/**
  * Due cards first, then new cards. Order inside each group is "mostly by urgency" with noise, so sessions do not
  * repeat the same sequence and neighbouring cards do not become cues for each other. Urgency is how overdue a card is
  * relative to its own interval, jittered by [noise] (0 = strict order, 0.3 = about a third of an interval).
@@ -36,17 +57,48 @@ object QueueBuilder {
         rnd: Random = Random.Default,
         newEligible: Set<String>? = null,
         urgencyFactor: (String) -> Double = { 1.0 },
-    ): List<QueueItem> {
-        val due = allKanji.mapNotNull { k ->
-            val s = states[k] ?: return@mapNotNull null
-            if (s.phase != CardPhase.New && !s.due.isAfter(now)) QueueItem(k, s, false, dueOrigin(s)) else null
-        }.let { byUrgency(it, now, noise, rnd, urgencyFactor) }
-        val fresh = allKanji.filter { (newEligible == null || it in newEligible) && states[it]?.phase.let { p -> p == null || p == CardPhase.New } }
-            .let { if (noise > 0) it.shuffled(rnd) else it }
-            .take(maxOf(0, newCardsRemainingToday))
+    ): List<QueueItem> = plan(allKanji, states, now, newCardsRemainingToday, limit, noise, rnd, newEligible, urgencyFactor).queue
+
+    /**
+     * [build] with an optional deferral rule (#164). [hold] is asked once per due and per fresh candidate after the noise sort and
+     * the shuffle, and must not draw from [rnd]. Held items are stable-partitioned to the end of their list before `take(budget)`
+     * and the interleave: held new items follow the others within the same allowance; held due reviews are served only when no
+     * other due review and no affordable new item remains (work conservation), and are otherwise omitted. Without held items
+     * the queue and the draw sequence equal [build]'s.
+     */
+    @Suppress("LongParameterList")
+    fun plan(
+        allKanji: List<String>,
+        states: Map<String, SrsState>,
+        now: Instant,
+        newCardsRemainingToday: Int,
+        limit: Int = Int.MAX_VALUE,
+        noise: Double = DEFAULT_NOISE,
+        rnd: Random = Random.Default,
+        newEligible: Set<String>? = null,
+        urgencyFactor: (String) -> Double = { 1.0 },
+        hold: ((QueueItem) -> Boolean)? = null,
+    ): QueuePlan {
+        val due = byUrgency(dueItems(allKanji, states, now), now, noise, rnd, urgencyFactor)
+        val budget = maxOf(0, newCardsRemainingToday)
+        val fresh = freshItems(allKanji, states, newEligible).let { if (noise > 0) it.shuffled(rnd) else it }
             .map { QueueItem(it, states[it] ?: SrsState(), true) }
-        return (if (noise > 0) interleave(due, fresh, rnd) else due + fresh).take(limit)
+        val (heldDue, keptDue) = split(due, hold)
+        val (heldNew, keptNew) = split(fresh, hold)
+        val conserved = heldDue.isNotEmpty() && keptDue.isEmpty() && keptNew.take(budget).isEmpty()
+        val served = if (conserved) heldDue else keptDue
+        val new = (keptNew + heldNew).take(budget)
+        val queue = (if (noise > 0) interleave(served, new, rnd) else served + new).take(limit)
+        return QueuePlan(queue, heldDue, heldNew, conserved, (due + fresh.take(budget)).mapTo(HashSet()) { it.kanji })
     }
+
+    private fun dueItems(allKanji: List<String>, states: Map<String, SrsState>, now: Instant): List<QueueItem> = allKanji.mapNotNull { k ->
+        val s = states[k] ?: return@mapNotNull null
+        if (s.phase != CardPhase.New && !s.due.isAfter(now)) QueueItem(k, s, false, dueOrigin(s)) else null
+    }
+
+    private fun freshItems(allKanji: List<String>, states: Map<String, SrsState>, newEligible: Set<String>?): List<String> =
+        allKanji.filter { (newEligible == null || it in newEligible) && states[it]?.phase.let { p -> p == null || p == CardPhase.New } }
 
     /** Extra practice when nothing is due: overdue, then unseen, then the soonest-due cards. Early reviews simply go through FSRS. */
     @Suppress("LongParameterList")
@@ -59,21 +111,52 @@ object QueueBuilder {
         rnd: Random = Random.Default,
         newEligible: Set<String>? = null,
         newCardsLimit: Int = Int.MAX_VALUE,
-    ): List<QueueItem> {
+    ): List<QueueItem> = extraPlan(allKanji, states, now, limit, noise, rnd, newEligible, newCardsLimit).queue
+
+    /**
+     * [extra] with an optional deferral rule (#164), mirroring [plan]: held overdue reviews go after the upcoming group unless no
+     * other overdue or affordable fresh item exists (then they are served as overdue); held fresh items follow the other fresh
+     * items; the upcoming group is never partitioned. `take(limit)` may leave held reviews unserved; they stay due.
+     */
+    @Suppress("LongParameterList")
+    fun extraPlan(
+        allKanji: List<String>,
+        states: Map<String, SrsState>,
+        now: Instant,
+        limit: Int = 10,
+        noise: Double = DEFAULT_NOISE,
+        rnd: Random = Random.Default,
+        newEligible: Set<String>? = null,
+        newCardsLimit: Int = Int.MAX_VALUE,
+        hold: ((QueueItem) -> Boolean)? = null,
+    ): QueuePlan {
         val seen = allKanji.mapNotNull { k -> states[k]?.takeIf { it.phase != CardPhase.New }?.let { k to it } }
         val seenIds = seen.mapTo(HashSet()) { it.first }
         val overdue = byUrgency(
             seen.filter { !it.second.due.isAfter(now) }.map { QueueItem(it.first, it.second, false, QueueOrigin.ExtraOverdue) }, now, noise, rnd,
         )
+        val freshLimit = maxOf(0, newCardsLimit)
         val fresh = allKanji.filter { k -> (newEligible == null || k in newEligible) && k !in seenIds }
             .let { if (noise > 0) it.shuffled(rnd) else it }
-            .take(maxOf(0, newCardsLimit))
             .map { QueueItem(it, states[it] ?: SrsState(), true, QueueOrigin.ExtraFresh) }
         val upcoming = byUrgency(
             seen.filter { it.second.due.isAfter(now) }.map { QueueItem(it.first, it.second, false, QueueOrigin.ExtraUpcoming) }, now, noise, rnd,
         )
-        return (overdue + fresh + upcoming).take(limit)
+        val (heldDue, keptDue) = split(overdue, hold)
+        val (heldNew, keptNew) = split(fresh, hold)
+        val conserved = heldDue.isNotEmpty() && keptDue.isEmpty() && keptNew.take(freshLimit).isEmpty()
+        val queue = if (conserved) {
+            heldDue + (keptNew + heldNew).take(freshLimit) + upcoming
+        } else {
+            keptDue + (keptNew + heldNew).take(freshLimit) + upcoming + heldDue
+        }.take(limit)
+        val baseline = (overdue + fresh.take(freshLimit) + upcoming).take(limit).mapTo(HashSet()) { it.kanji }
+        return QueuePlan(queue, heldDue, heldNew, conserved, baseline)
     }
+
+    /** Held items first, then kept ones, each in their original order; no randomness. */
+    private fun split(items: List<QueueItem>, hold: ((QueueItem) -> Boolean)?): Pair<List<QueueItem>, List<QueueItem>> =
+        if (hold == null) emptyList<QueueItem>() to items else items.partition(hold)
 
     const val DEFAULT_NOISE = 0.3
 
