@@ -405,7 +405,8 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   `session_start` transaction; a user-tapped Start that writes no session (blocked/no content) records one with a null session.
   When a hold limits a session, its new-item area (above the remaining-count line, or above the empty-session text) shows the
   localized note "New items are reserved for Counters until 6:00 PM" (`HeldAllowanceNotice`; section names joined by resources,
-  release time in the composed locale's short format). Home rows show only the held counts, without the note.
+  release time in the composed locale's short format). Home rows show only the held counts, without the note; a section's
+  summary caps its summed rows at that section's `available` (or the one-item floor), not the unheld shared remainder.
 - **Weekly study days (#94):** the home indicator counts distinct local dates, Monday through Sunday, with
   persisted answers in built-in Kana or the selected repository. Overlapping modes/scripts/sources count once;
   unrelated repositories are excluded. It observes review history directly, including writes completing after

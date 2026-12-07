@@ -56,6 +56,7 @@ data class HomeProgress(
     val kanjiOffer: String? = null,
 )
 
+@Suppress("LongParameterList") // Home's guidance slice; the P2 holds (#163) cap the section summaries.
 class HomeGuidance(
     val wordOffer: Boolean,
     val pacing: NewAllowance? = null,
@@ -63,6 +64,7 @@ class HomeGuidance(
     val focus: io.github.stopcran.kanji.data.FocusStatus? = null,
     val wordReadiness: Map<WordDirection, WordReadiness> = emptyMap(),
     val progress: HomeProgress = HomeProgress(),
+    val holds: Map<AllowanceSection, AllowanceHold> = emptyMap(),
 )
 
 data class WordReadiness(val candidates: Int, val unlocked: Int)
@@ -115,8 +117,20 @@ class HomeData(
         } else {
             stringResource(R.string.grammar_nothing_to_study)
         }
-        val new = starts.sumOf { it.new }.let { n -> pacing?.let { minOf(n, it.remaining) } ?: n }
+        val new = starts.sumOf { it.new }.let { n -> newCap(ms)?.let { minOf(n, it) } ?: n }
         return stringResource(R.string.study_due_new, starts.sumOf { it.due }, new)
+    }
+
+    /**
+     * The shared allowance, reduced to the section's P2 share (#163) when a hold applies; a floored row may still offer one item,
+     * as an ordinary start of that mode would.
+     */
+    private fun newCap(ms: Array<out HomeMode>): Int? {
+        val remaining = pacing?.remaining ?: return null
+        val kanji = setOf(HomeMode.Meaning, HomeMode.Drawing, HomeMode.Readings)
+        val section = if (ms.all { it in kanji }) AllowanceSection.Kanji else AllowanceSection.Words
+        val hold = guidance.holds[section] ?: return remaining
+        return minOf(remaining, maxOf(hold.available, hold.floorBudget ?: 0))
     }
 }
 
@@ -194,7 +208,10 @@ internal fun projectHome(snapshot: HomeSnapshot, now: Instant): HomeData {
             inventory.stacks, inventory.stack, inventory.wordStacks, inventory.wordStack,
             inventory.wordsInStack.size, inventory.wordsInStack.count { it.quizImage != null },
         ), projection.states,
-        HomeGuidance(wordOffer, snapshot.allowance, snapshot.week, snapshot.focus, projection.wordReadiness, progress.copy(kanjiOffer = kanjiOffer)),
+        HomeGuidance(
+            wordOffer, snapshot.allowance, snapshot.week, snapshot.focus, projection.wordReadiness,
+            progress.copy(kanjiOffer = kanjiOffer), snapshot.holds,
+        ),
     )
 }
 

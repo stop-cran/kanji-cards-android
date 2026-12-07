@@ -15,7 +15,12 @@ import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
 import io.github.stopcran.kanji.R
 import io.github.stopcran.kanji.core.home.ModeState
+import io.github.stopcran.kanji.core.srs.AllowanceHold
+import io.github.stopcran.kanji.core.srs.AllowanceSection
+import io.github.stopcran.kanji.core.srs.NewAllowance
+import io.github.stopcran.kanji.core.srs.PacingNote
 import io.github.stopcran.kanji.core.srs.Stacks
+import java.time.LocalTime
 import io.github.stopcran.kanji.core.words.WordDirection
 import io.github.stopcran.kanji.core.words.WordStacks
 import io.github.stopcran.kanji.core.unlock.UnlockRule
@@ -165,5 +170,26 @@ class HomePresentationTest {
         rule.setContent { MaterialTheme { WordsPage(preferences, data, {}, {}) { _, _ -> } } }
         rule.onNodeWithText("Start N4").assertIsDisplayed().performClick()
         assertTrue(accepted)
+    }
+
+    @Test fun kanjiSummaryIsCappedByTheHeldShareNotTheSharedAllowance() {
+        fun data(hold: AllowanceHold) = HomeData(
+            false, "fixture/content", emptyList(),
+            StackChoices(emptyList(), Stacks.everything, listOf(WordStacks.n5), WordStacks.n5, 0),
+            mapOf(HomeMode.Meaning to ModeState.Start(2, 6), HomeMode.Drawing to ModeState.Start(0, 1), HomeMode.Readings to ModeState.Start(0, 2)),
+            HomeGuidance(false, NewAllowance(10, 10, PacingNote.None, 2, 10), holds = mapOf(AllowanceSection.Kanji to hold)),
+        )
+        val held = AllowanceHold(AllowanceSection.Kanji, 10, 10, 4, 6, false, LocalTime.of(18, 0), emptyList())
+        val emptied = held.copy(held = 10, available = 0)
+        val summaries = mutableListOf<String?>()
+        rule.setContent {
+            MaterialTheme {
+                summaries += data(held).summary(HomeMode.Meaning, HomeMode.Drawing, HomeMode.Readings)
+                summaries += data(emptied).summary(HomeMode.Meaning, HomeMode.Drawing, HomeMode.Readings)
+            }
+        }
+        rule.waitForIdle()
+        // Unheld the rows sum to 9 under a remaining allowance of 10; the floor still lets one item through when the share is 0.
+        assertEquals(listOf("2 due, 6 new", "2 due, 1 new"), summaries.take(2))
     }
 }
