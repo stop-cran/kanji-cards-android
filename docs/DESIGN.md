@@ -315,6 +315,9 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   state, due dates, queues or grading (`SchedulingTelemetryWiringTest` compares intervals with and without it). Both
   production registries are empty, so no capture is written and **every shadow row is `v` until an owner approval exists**;
   test-only registries are confined to harnesses. No qualifying observation window is established yet.
+  **Review tooling:** `core.concept.ConceptReview` (`:core:conceptReview`, [CONCEPT-FP.md](CONCEPT-FP.md#review-tool))
+  lists a content commit's complete key/mode inventory, f1 rows/dependencies and actual `fp`, and authors or
+  validates artifacts only from explicit proposals. Its output is unapproved candidate evidence, never a registry entry.
   The app records `tz = null` (`ShadowCaptures.NOT_PROVEN`, §8.3): no API 29/35 proof that a tzdb label identifies the
   rules in use exists, and Android's SDK lacks `ZoneRulesProvider` (R8 rejects a direct reference), so core reads it reflectively.
 - Every recorded review goes through `Fsrs.review`; there is one `SrsState` per **(sourceId, stack, item, mode, reading)**. The key is never a title or

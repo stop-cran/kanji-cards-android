@@ -38,8 +38,9 @@ namespace are errors, not opportunities to merge or reuse IDs.
   Reading when `canRead`. Forward, reverse, and expression items share a context only where the
   review records the correspondence.
 
-The future authoring and validation tooling must check the complete `(stack, item, mode)` set
-against the bound content fixture. If two files or kinds produce one ID, the key is explicitly
+The authoring and validation tool (`ConceptReview`, run as `:core:conceptReview`; see
+[CONCEPT-FP.md](CONCEPT-FP.md#review-tool)) checks the complete `(stack, item, mode)` set
+against the bound content commit. If two files or kinds produce one ID, the key is explicitly
 ambiguous rather than merged. Associations must be semantically reviewed; labels, filenames,
 or matching IDs alone do not prove a concept or context.
 

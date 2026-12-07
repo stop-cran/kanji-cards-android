@@ -5,8 +5,9 @@ This append-only registry is the approval authority for mapping artifacts in
 specified in [C2-POLICIES.md](C2-POLICIES.md), especially sections 2.3, 2.4, and 9.2.
 
 **Registry status: empty.** No production content fingerprint or semantic review has been
-approved. No bundled approval resource or fingerprint authoring/checking tool is established
-by this document. Test-only mappings and fingerprints must never be treated as real approvals.
+approved. No bundled approval resource is established by this document. The review tool
+described below only produces unapproved candidate evidence; its output is never an approval.
+Test-only mappings and fingerprints must never be treated as real approvals.
 
 ## Approval contract
 
@@ -37,7 +38,7 @@ reimport is authorized by O4-a.
 
 ## Tooling and semantic evidence required for an entry
 
-The future JVM authoring tool must parse the effective content, encode it as specified, compute
+The JVM authoring tool must parse the effective content, encode it as specified, compute
 the actual fingerprint, and validate the mapping's key/mode set. For the first approval under
 an `mv`, it lists every relevant row and dependency. For later approvals under that `mv`, it
 lists every domain row and dependency whose canonical bytes differ from the previously approved
@@ -60,6 +61,42 @@ The implementation must publish synthetic `f1` encoding vectors and compare JVM,
 and API 29/35 results. It must also exercise clean and partial imports, branch changes, atomic
 replacement, mapping changes, and approval-revision replay as specified in `C2-POLICIES.md`.
 
+## Review tool
+
+`ConceptReview` (`:core`, `io.github.stopcran.kanji.core.concept`) is the JVM tool for the
+evidence above. It reads one content commit through `git archive` and the production
+`SafeZip`/`ContentParser`, then reuses `CounterIndex.ids(mode)`, `ConceptArtifact` validation
+and `DomainFingerprint.forDomain`. A Robolectric test checks that its listing equals the stored
+`fpg`/`fpc` after an accepted sync. Run it from the repository root with JDK 17:
+
+```
+.\gradlew.bat -PcoreOnly :core:conceptReview -q "-Pargs=<command> --git-dir <content .git or bare clone>
+  --source <owner/repo> --branch <branch> --commit <sha> --domain <g|c> --out <new dir> [...]"
+```
+
+`-Pargs` is split on whitespace, so paths must not contain spaces. Commands:
+
+- `inventory`: every item with its modes in `CounterIndex`/Grammar order and its raw
+  file/kind origins. More than one origin is a computed ambiguous item; the parser already drops a
+  later colliding file, so the report's `incomplete` lists dropped domain evidence instead.
+- `listing [--previous <listing.json>]`: the persisted domain rows with their keys, dependencies,
+  epochs and actual `fp`, plus `changes-<d>.json` against an earlier listing.
+- `author --proposal <file> [--registry <registry.json>]`: builds `artifact-<d>-<mv>.json`, its
+  listing and a `review-<d>-<mv>.md` sheet marked UNAPPROVED CANDIDATE. The proposal names concepts,
+  contexts and per-item associations explicitly. Every non-ambiguous item must be mapped or listed as
+  unmapped; ambiguous items can be neither. Optional `modes` are an exact check only. Nothing
+  is inferred from labels, filenames or counter strings. `mv` and `cid`/`cx` IDs are base-36
+  counters (`mv` after the largest in `--registry`, by default the bundled registry; IDs in
+  declaration order). Dropped domain evidence (an incomplete key set) is refused.
+- `validate --artifact <file>`: rechecks an artifact against the commit's exact key/mode set
+  and ambiguity, and writes `validation-<d>-<mv>.json`. Drift exits with status 2.
+
+`remote.origin.url` must name the source. The branch is read from `refs/remotes/origin/<branch>`,
+or from `refs/heads/<branch>` of a bare clone, never a local-only branch. The commit must be that
+head or its ancestor; `commitIsBranchHead` records which. Outputs are
+deterministic LF JSON/Markdown, and the tool never overwrites a file. Limitations: it reads the
+Git archive rather than a published indexed package set, and it is no substitute for the human
+review. Its output is candidate evidence; it never registers, bundles or approves anything.
 ## Approved entries
 
 | `n` | `mv` | Source | Domain | Branch | `fp` |

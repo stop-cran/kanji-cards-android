@@ -121,7 +121,7 @@ No private learner history is contained in this policy.
   - The tags and the prefixes make the encoding injective; collision resistance rests on SHA-256.
   - **Vectors:** Phase B must commit a synthetic fixture publishing `E` as hex and its `fp`. The JVM, Robolectric and instrumented API 29/35 results must match; any difference blocks Phase B.
 - **Approval registry.** The registry is `docs/CONCEPT-FP.md` plus a bundled resource. It is an append-only list of entries `(n, mv, source, domain, branch, fp)`, with `n` strictly increasing. CI rejects edits or removals.
-  - **Meaning:** an entry asserts that the `mv` artifact's §2.2 validation passed against the effective content with that `fp`. The future JVM tool must run the same parser and encoder on a clean checkout.
+  - **Meaning:** an entry asserts that the `mv` artifact's §2.2 validation passed against the effective content with that `fp`. The JVM tool ([`ConceptReview`](CONCEPT-FP.md#review-tool)) must run the same parser and encoder on a clean checkout.
   - **Semantic re-review (`c2s-7`).** §2.2 checks only the key/mode set, so every entry also needs a committed review record.
     - The tool lists every domain row and dependency whose canonical bytes (§2.4) differ from the previous approved `fp` for that `mv`; for the first approval, it lists all of them.
     - For each listed key, the record establishes its approved concept, `cx`, Counter ownership

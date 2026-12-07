@@ -31,6 +31,17 @@ tasks.check {
     dependsOn(verifyJvmBoundary)
 }
 
+tasks.register<JavaExec>("conceptReview") {
+    description = "Author/validate concept mapping candidates and list effective-content fingerprints (never approves)"
+    group = "application"
+    classpath = sourceSets.main.get().runtimeClasspath
+    mainClass.set("io.github.stopcran.kanji.core.concept.ConceptReviewCli")
+    workingDir = rootProject.projectDir
+    doFirst {
+        args(providers.gradleProperty("args").get().trim().split(Regex("\\s+")))
+    }
+}
+
 tasks.register<JavaExec>("c2Eval") {
     description = "Evaluate c7d0 shadow decisions from UTF-8 JSON lines"
     group = "application"

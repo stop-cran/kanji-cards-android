@@ -2154,4 +2154,40 @@ class DomainFingerprintSyncTest {
             db.close()
         }
     }
+
+    /** The JVM review tool must list exactly the rows and f1 values that an accepted sync stores. */
+    @Test fun reviewToolListingEqualsTheStoredSyncFingerprints() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("settings", 0).edit().clear().commit()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val review = io.github.stopcran.kanji.core.concept.ConceptReview
+            assertEquals(GRAMMAR_STACK, review.GRAMMAR_STACK)
+            assertEquals(COUNTER_STACK, review.COUNTER_STACK)
+            val grammar = io.github.stopcran.kanji.core.grammarFixture().copy(article = "articles/pilot.md")
+            val files = mapOf(
+                "kanji/日.md" to kanjiMd("日", "sun").toByteArray(),
+                "articles/pilot.md" to "# Pilot\n".toByteArray(),
+                "grammar/${grammar.id}.json" to Json.encodeToString(GrammarSet.serializer(), grammar).toByteArray(),
+                "counters/count.json" to counter("count", "count-1"),
+            )
+            val http = FakeHttp()
+            val source = RepoSource("owner", "repo", "main")
+            http.archiveBytes = archiveFiles("v1", files)
+            assertTrue(ContentSync(db, Settings(context).sync, http).sync(source) is SyncResult.Updated)
+            val meta = requireNotNull(db.content().meta(source.id))
+            val parsed = ContentParser.parse(contentFiles("v1", files))
+            val provenance = io.github.stopcran.kanji.core.concept.Provenance(source.id, source.branch)
+            val g = review.listing(parsed, "g", provenance)
+            val c = review.listing(parsed, "c", provenance)
+            assertNotNull(meta.fpg)
+            assertEquals(meta.fpg, g.fp)
+            assertEquals(meta.fpc, c.fp)
+            assertEquals(db.content().counters(source.id).map { it.json }, c.rows.map { it.json })
+            assertEquals(listOf(grammar.id), g.rows.map { it.id })
+            assertEquals(listOf("count-1"), review.inventory(parsed, "c").items.map { it.item })
+        } finally {
+            db.close()
+        }
+    }
 }

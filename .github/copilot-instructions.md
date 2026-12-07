@@ -41,6 +41,10 @@ The current module inventory lives in `settings.gradle.kts`; build tasks and int
   `.\gradlew.bat :core:cleanTest :core:test cleanTestDebugUnitTest testDebugUnitTest --tests '*ContentTest*'` after pulling or editing the sibling
   content checkout (`..\learning-japanese` from the repository root, `..\..\learning-japanese` from `app` or `core`).
 - Check the exit status/test results before committing; a chained `test; commit; push` publishes a red build.
+- Concept review tooling (`:core:conceptReview`, `docs/CONCEPT-FP.md#review-tool`) takes `-Pargs="..."` split on whitespace (no
+  spaces in paths) and reads `git archive` of a commit on the named branch. Use `--git-dir=` with bare clones (`-C` fails under
+  `safe.bareRepository=explicit`). Its pinned test runs only with `KANJI_CARDS_CONCEPT_REVIEW_GIT` naming a content clone that has
+  `main` and 5bb77c76; temp repos in tests must pass `commit.gpgsign=false` because the global config signs commits.
 - `RareHanTest.contentRareCharactersAreCoveredByBundledFont` lives in `:app` (`-PcoreOnly` does not run it). It scans `kanji/`, `words/`
   and `articles/` `*.md` in the sibling content checkout (`../../learning-japanese` from `app`; it skips silently through `assumeTrue` when
   that directory is missing) for code points where `RareHan.isRare` holds and fails unless each is in its hard-coded `covered` set. It
