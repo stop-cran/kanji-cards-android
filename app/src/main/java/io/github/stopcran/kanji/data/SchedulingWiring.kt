@@ -176,17 +176,22 @@ suspend fun AppDatabase.sessionTelemetry(
 
 /**
  * The session's shadow_capture (#165 Phase B, docs/C2-POLICIES.md §2.3) for Grammar (g) or Counters (c): the cached
- * revision, accepted branch and stored effective-content fingerprint, resolved against [registry]. Null while the registry
+ * revision, selected branch and stored effective-content fingerprint, resolved against [registry]. Null while the registry
  * has no approval (the session is then unverified).
+ *
+ * The branch is the durable selected branch of [sourceId], not [provenance]'s head-matched one: ordinary sync never records
+ * the accepted head, so that is null for a default source. This does not weaken §2.3: the fingerprint hashes the branch the
+ * cache was replaced from, so a cache from another branch cannot match an approval for this one.
  */
 suspend fun AppDatabase.shadowCapture(
     sourceId: String, domain: String, registry: ConceptRegistry = ConceptRegistry.bundled, zone: ZoneId = ZoneId.systemDefault(),
 ): ShadowCapturePayload? {
     registry.ar ?: return null
-    val provenance = provenance(sourceId)
     val meta = content().meta(sourceId)
+    val revision = meta?.contentRevision?.takeIf { it.isNotEmpty() }
+    val branch = sourceAcceptance().current()?.takeIf { it.sourceId == sourceId }?.branch
     val fp = if (domain == "g") meta?.fpg else meta?.fpc
-    return ShadowCaptures.build(registry, sourceId, domain, provenance.branch, provenance.contentRevision, fp, zone.id, ShadowCaptures.NOT_PROVEN)
+    return ShadowCaptures.build(registry, sourceId, domain, branch, revision, fp, zone.id, ShadowCaptures.NOT_PROVEN)
 }
 
 /**

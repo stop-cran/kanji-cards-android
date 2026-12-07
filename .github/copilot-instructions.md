@@ -104,7 +104,8 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
   only with a reviewed `:core:conceptReview` artifact plus its listing/review in `docs/concept-reviews/`
   (`ConceptRegistryTest` checks coverage). C2 dates are UTC (local day only for learner limits).
   The applied mode failed its sanity bar and is not implemented; keep `da` = 0. Preserve retained-history/clock limitations and
-  unchanged live schedules and gates.
+  unchanged live schedules and gates. Capture `mv` resolves with the durable `accepted_source` branch, not head-matched
+  `provenance()` (null for default selections: ordinary sync records no accepted head); unit fakes missed this, the emulator did not.
 - Crash reports are written before delegation and mirrored best-effort to app-owned MediaStore Downloads on Android 10+.
   Repeated native startup probes need `am start -S`: otherwise an existing top activity can receive the intent without
   recreating the provider, so repeated starts do not prove repeated crashes.

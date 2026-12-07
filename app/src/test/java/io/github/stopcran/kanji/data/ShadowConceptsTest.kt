@@ -131,6 +131,27 @@ class ShadowConceptsTest {
         assertEquals(0, stored["pm"]!!.jsonPrimitive.content.toInt())
     }
 
+    /** Emulator finding: an intentional default selection stores no accepted head, so the head-matched provenance branch is null. */
+    @Test
+    fun captureResolvesWithTheSelectedBranchWhenNoHeadWasAccepted() = runBlocking<Unit> {
+        val registry = testRegistry()
+        db.content().putMeta(SyncMetaEntity(source, "1", 0, 0, contentRevision = revision, fv = "f1", fpg = fp))
+        suspend fun accept(branch: String) = db.sourceAcceptance().put(
+            AcceptedSourceEntity(
+                token = "t", sourceId = source, url = "https://github.com/$source", branch = branch, baseLanguage = "en",
+                head = "", grammarParserEpoch = 0, counterParserEpoch = 0, sceneParserEpoch = 0, listeningParserEpoch = 0,
+                acceptedAtMs = 1,
+            ),
+        )
+        accept("main")
+        assertNull("session_start provenance still requires a matching head", db.provenance(source).branch)
+        val capture = db.shadowCapture(source, "g", registry, ZoneId.of(zone))!!
+        assertEquals("m1", capture.mv)
+        assertEquals("main", capture.br)
+        accept("other")
+        assertNull("an approval for main never binds another selected branch", db.shadowCapture(source, "g", registry)!!.mv)
+    }
+
     @Test
     fun tamperedStoredCaptureIsNotTrusted() = runBlocking<Unit> {
         val registry = testRegistry()

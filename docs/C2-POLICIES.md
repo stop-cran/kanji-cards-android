@@ -85,6 +85,7 @@ No private learner history is contained in this policy.
   - the informational `tz` label (§8.3; always null on Android, never read);
   - and resolves `mv`, set only if a registry entry with `n ≤ ar` approves (`mv`, source, domain, selected branch, `fp`).
 - **Capture branch.** `shadow_capture.br` is the selected branch when it is ≤ 17 characters, and otherwise an explicit `null` counted in the ledger's `lb`. It is never an empty string or a prefix.
+  - The selected branch is the durable `accepted_source` branch of the same source. It is not `SchedulingWiring.provenance()`'s head-matched branch, because ordinary sync never records an accepted head; an intentional default selection (`head = ""`) left every default-source capture at `mv = null`. This is found on the API 35 emulator. The gate is unchanged: `fp` hashes the branch the cache was replaced from.
 - This capture is stored in the VM snapshot and carried unchanged through restoration.
 - **`session_start`** is written from this capture, not from `SchedulingWiring.provenance()` at `activate()` (GrammarQuizViewModel.kt:281). A source longer than 64 or a branch longer than 48 UTF-16 units is written as explicit `null`, never clamped, and counted in the ledger's `ls` (§9.5 item 6). Shadow verification never reads these fields.
 - **`shadow_capture`** (§9.2) is written once in the same session-row transaction, after
