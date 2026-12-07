@@ -25,7 +25,10 @@ import io.github.stopcran.kanji.data.ReviewLogEntity
 import io.github.stopcran.kanji.data.inStack
 import io.github.stopcran.kanji.data.recordKanjiReview
 import io.github.stopcran.kanji.data.stacks
-import io.github.stopcran.kanji.data.allowanceCapture
+import io.github.stopcran.kanji.data.startAllowance
+import io.github.stopcran.kanji.data.ReadingData
+import io.github.stopcran.kanji.core.srs.AllowanceHolds
+import io.github.stopcran.kanji.core.srs.AllowanceSection
 import io.github.stopcran.kanji.data.sessionTelemetry
 import io.github.stopcran.kanji.core.telemetry.QueueMeta
 import io.github.stopcran.kanji.core.telemetry.QueueOrigin
@@ -62,6 +65,9 @@ class KanjiReadingViewModel(private val app: Services) : StudyViewModel(app.sess
 
     var ui: ReadingUi by mutableStateOf(ReadingUi.Loading)
         private set
+    /** Set when the P2 hold (#163) limits this ordinary session's new reading cards. */
+    var heldNotice: HeldAllowanceNotice? by mutableStateOf(null)
+        private set
 
     private var sourceId = ""
     private var stack = Stacks.ALL
@@ -91,11 +97,15 @@ class KanjiReadingViewModel(private val app: Services) : StudyViewModel(app.sess
             return
         }
         cards = all.associateBy { it.kanji }
-        val allowance = app.db.allowanceCapture(app.settings, sourceId, Instant.now())
-        val remaining = allowance.allowance.remaining
+        val allowance = app.db.startAllowance(app.settings, sourceId, AllowanceSection.Kanji, Instant.now(), extra)
         val minimum = app.settings.practiceMinimum()
-        val request = ReadingRequest(sourceId, stack, remaining, Instant.now(), extra, maxOf(minimum, KanjiReadingQueue.EXTRA_LIMIT))
-        val data = app.db.readingData(app.settings, all, request)
+        val request = ReadingRequest(sourceId, stack, allowance.allowance.remaining, Instant.now(), extra, maxOf(minimum, KanjiReadingQueue.EXTRA_LIMIT))
+        var latest: ReadingData? = null
+        val built = AllowanceHolds.build(allowance.hold, request.newRemaining) { budget, rnd ->
+            app.db.readingData(app.settings, all, request.copy(newRemaining = budget, rnd = rnd)).also { latest = it }.items
+        }
+        heldNotice = HeldAllowanceNotice.of(allowance.hold)
+        val data = checkNotNull(latest)
         readingCards = data.cards
         data.states.forEach { (kind, m) -> states.getValue(kind) += m }
         val items = if (extra && data.items.size < minimum) {
@@ -103,7 +113,7 @@ class KanjiReadingViewModel(private val app: Services) : StudyViewModel(app.sess
         } else {
             data.items
         }
-        val telemetry = app.db.sessionTelemetry(sourceId, extra, queueMeta(items, extra, request.now), allowance)
+        val telemetry = app.db.sessionTelemetry(sourceId, extra, queueMeta(items, extra, request.now), allowance, floorApplied = built.floorApplied)
         session = trackSession(QuizSession(items, { it.id }), sourceId, stack, "KanjiReadings", extra, telemetry)
         showNext()
     }

@@ -9,6 +9,7 @@ import io.github.stopcran.kanji.core.srs.Stacks
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.random.Random
 
 fun KanjiEntity.toReadingCard() = ReadingCard(
     kanji, onyomi.splitSep(), kunyomi.splitSep(),
@@ -25,6 +26,7 @@ class ReadingData(val cards: List<ReadingCard>, val states: Map<ReadingKind, Map
 data class ReadingRequest(
     val sourceId: String, val stack: String, val newRemaining: Int, val now: Instant,
     val extra: Boolean = false, val extraLimit: Int = KanjiReadingQueue.EXTRA_LIMIT,
+    val rnd: Random = Random.Default,
 )
 
 suspend fun AppDatabase.readingData(settings: Settings, kanji: List<KanjiEntity>, request: ReadingRequest): ReadingData {
@@ -47,7 +49,7 @@ suspend fun AppDatabase.readingData(settings: Settings, kanji: List<KanjiEntity>
             unlocked = meaningLearned(settings, sourceId, stack),
             introducedToday = introducedToday,
             // The queue subtracts the reading cards already started today; the shared allowance has already accounted for them.
-            dailyNew = newRemaining + introducedToday, now = now, newEligible = newEligible,
+            dailyNew = newRemaining + introducedToday, now = now, newEligible = newEligible, rnd = request.rnd,
         )
     }
     return ReadingData(cards, states, items)

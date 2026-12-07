@@ -52,7 +52,9 @@ import io.github.stopcran.kanji.data.practiceMinimum
 import io.github.stopcran.kanji.data.wordSimilarityIndex
 import io.github.stopcran.kanji.data.toCard
 import io.github.stopcran.kanji.data.toEntity
-import io.github.stopcran.kanji.data.allowanceCapture
+import io.github.stopcran.kanji.data.startAllowance
+import io.github.stopcran.kanji.core.srs.AllowanceHolds
+import io.github.stopcran.kanji.core.srs.AllowanceSection
 import io.github.stopcran.kanji.data.sessionTelemetry
 import io.github.stopcran.kanji.data.toSrs
 import io.github.stopcran.kanji.data.wordMeaningUnlocked
@@ -111,6 +113,9 @@ class WordQuizViewModel(
     var pictureNoticeId: Int? by mutableStateOf(null)
         private set
     var contentLanguage by mutableStateOf("en")
+        private set
+    /** Set when the P2 hold (#163) limits this ordinary session's new words. */
+    var heldNotice: HeldAllowanceNotice? by mutableStateOf(null)
         private set
     var selectedWordDeferrals by mutableStateOf<List<SelectedWordDeferral>>(emptyList())
         private set
@@ -192,14 +197,15 @@ class WordQuizViewModel(
         app.db.reviews().states(sourceId, stackId, direction.mode.name).forEach { states[it.kanji] = it.toSrs() }
         val other = app.db.reviews().states(sourceId, stackId, direction.gate.mode.name).associate { it.kanji to it.toSrs() }
 
-        val allowance = app.db.allowanceCapture(app.settings, sourceId, Instant.now())
-        val budget = allowance.allowance.remaining
+        val allowance = app.db.startAllowance(app.settings, sourceId, AllowanceSection.Words, Instant.now(), extra)
         val ids = all.forDirection(direction).map { it.word }
-        val minimum = app.settings.practiceMinimum()
-        val now = Instant.now()
-        val preferred = selected.map { it.word }
-        val queued = WordQueues.build(direction, ids, states, other, now, budget, extra,
-            limit = if (extra) minimum else Int.MAX_VALUE, preferred = preferred)
+        val (minimum, now, preferred) = Triple(app.settings.practiceMinimum(), Instant.now(), selected.map { it.word })
+        val built = AllowanceHolds.build(allowance.hold, allowance.allowance.remaining) { newBudget, rnd ->
+            WordQueues.build(direction, ids, states, other, now, newBudget, extra,
+                limit = if (extra) minimum else Int.MAX_VALUE, rnd = rnd, preferred = preferred)
+        }
+        val (queued, budget) = built.queue to built.budget
+        heldNotice = HeldAllowanceNotice.of(allowance.hold)
         val base = queued.map { it.kanji }
         selectedWordTokens = selected.filter { it.word in base }.associate { it.word to it.token }
         val eligible = WordQueues.eligible(direction, ids, states, other).toSet()
@@ -209,7 +215,7 @@ class WordQuizViewModel(
         val items = base + padding
         selectionReplacements.removeAll(items.toSet())
         val queue = QueueMeta.of(queued) + QueueMeta.padding(padding, owners, base.size)
-        val telemetry = app.db.sessionTelemetry(sourceId, extra, queue, allowance)
+        val telemetry = app.db.sessionTelemetry(sourceId, extra, queue, allowance, floorApplied = built.floorApplied)
         session = trackSession(QuizSession(items, { it }), sourceId, stackId, direction.mode.name, extra, telemetry)
         showNext()
     }

@@ -77,7 +77,7 @@ class ReadingQuizStore(
         val extra = prior?.let { it.phase != "New" && it.dueMs > now.toEpochMilli() } == true
         db.startSingleItemSession(
             events, StudySessionEntity(row.id, saved.sourceId, READING_TEXT_STACK, mode.studyMode().name, extra, now.toEpochMilli()),
-            sessionRoute(extra), allowance = allowance,
+            sessionRoute(extra), allowance = allowance, section = "reading",
         )
         CapturedReadingQuiz(row, current, plan, emptyList(), null)
     }

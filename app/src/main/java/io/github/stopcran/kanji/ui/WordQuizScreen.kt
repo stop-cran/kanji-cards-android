@@ -84,9 +84,12 @@ fun WordQuizScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (String) -
         }
         when (val s = vm.ui) {
             WordQuizUi.Loading -> Text(stringResource(R.string.loading), Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
-            is WordQuizUi.Empty -> Text(stringResource(s.messageId))
+            is WordQuizUi.Empty -> {
+                HeldAllowanceNote(vm.heldNotice)
+                Text(stringResource(s.messageId))
+            }
             is WordQuizUi.Study -> {
-                SessionRemaining(s.remaining)
+                SessionRemaining(s.remaining, vm.heldNotice)
                 Text(stringResource(R.string.new_word), style = MaterialTheme.typography.labelMedium)
                 WordQuizPrompt(s.word, WordDirection.JpToEn, s.font, big = true, help = s.help, onRead = { vm.openReadingTip(s) })
                 WordReadingLabel(s.word)
@@ -110,7 +113,7 @@ fun WordQuizScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (String) -
                 }
             }
             is WordQuizUi.Question -> {
-                SessionRemaining(s.remaining)
+                SessionRemaining(s.remaining, vm.heldNotice)
                 if (s.direction == WordDirection.Picture) {
                     val picture = requireNotNull(s.picture)
                     val target = picture.question.target.scene
@@ -303,7 +306,7 @@ internal fun WordTypedMatchDetail(typed: String, reading: String, title: String)
 private fun TypeQuestion(s: WordQuizUi.TypeQuestion, vm: WordQuizViewModel) {
     val focus = androidx.compose.runtime.remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(s) { runCatching { focus.requestFocus() } }
-    SessionRemaining(s.remaining)
+    SessionRemaining(s.remaining, vm.heldNotice)
     WordQuizPrompt(s.word, WordDirection.Type, s.font, big = true)
     WordTypingHint(s.word)
     Text(stringResource(R.string.word_type_spelling_prompt), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)

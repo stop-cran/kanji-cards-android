@@ -37,6 +37,7 @@ fun KanjiReadingScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (Strin
     val app = LocalContext.current.applicationContext as KanjiApp
     val unlockRule by app.settings.unlockRule.collectAsState()
     Page(stringResource(R.string.kanji_readings_title), onBack, scrollToTopOnBack = true) {
+        if (vm.ui is ReadingUi.Empty) HeldAllowanceNote(vm.heldNotice)
         when (val s = vm.ui) {
             ReadingUi.Loading -> Text(stringResource(R.string.loading), Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
             is ReadingUi.Empty -> Text(
@@ -50,7 +51,7 @@ fun KanjiReadingScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (Strin
                 OutlinedButton(onClick = onPracticeMore, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.practice_more)) }
             }
             is ReadingUi.Question -> {
-                SessionRemaining(s.remaining)
+                SessionRemaining(s.remaining, vm.heldNotice)
                 Text(s.card.kanji, fontSize = bigKanjiSize(120), fontFamily = s.font.family(), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 Text(stringResource(R.string.pick_the, stringResource(readingKindLabel(s.question.kind))),
                     modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MaterialTheme.typography.titleMedium)

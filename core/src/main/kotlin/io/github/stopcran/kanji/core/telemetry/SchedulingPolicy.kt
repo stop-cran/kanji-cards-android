@@ -15,14 +15,17 @@ object SchedulingPolicy {
     /** Counter cross-mode spacing: 48 h horizon, urgency override 0.5, deferral cap 2 days (#164). */
     const val COUNTER_CROSS_MODE = "counter-xmode-v1"
 
-    // Extension point, added together with the behaviour it names:
-    // const val ALLOCATION = "alloc-p2-v1"               (#163, shared new-item allocation P2)
+    /** Shared new-item allocation P2: protected sections hold a share until 18:00 (#163). Key `a`, recorded when evaluated. */
+    const val ALLOCATION = "alloc-p2-v1"
 
     /** Compact policy map recorded in `session_start` (`pol`); keys are listed in docs/DESIGN.md. */
     fun versions(): Map<String, String> = linkedMapOf("q" to QUEUE, "p" to PACING)
 
     /** [versions] plus `cx` for Counter sessions, whose queue builds apply [COUNTER_CROSS_MODE]. */
     fun counterVersions(): Map<String, String> = versions() + ("cx" to COUNTER_CROSS_MODE)
+
+    /** [map] plus `a` for a session whose new-item budget was evaluated under [ALLOCATION]. */
+    fun withAllocation(map: Map<String, String>): Map<String, String> = map + ("a" to ALLOCATION)
 }
 
 /** Values of the `kind` column. */

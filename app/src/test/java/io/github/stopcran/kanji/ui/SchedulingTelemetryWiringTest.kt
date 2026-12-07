@@ -242,7 +242,9 @@ class SchedulingTelemetryWiringTest {
         val start = rows.single { it.kind == SchedulingEventKind.SESSION_START }
         assertEquals("counter-xmode-v1", start.payload().getValue("pol").jsonObject.text("cx"))
         val decisions = rows.filter { it.kind == SchedulingEventKind.QUEUE_DECISION }
-        assertEquals(listOf(1, 2), decisions.map { it.seq })
+        val allowance = rows.single { it.kind == SchedulingEventKind.ALLOWANCE_DECISION }
+        assertEquals("none", allowance.payload().text("rsn"))
+        assertEquals(listOf(allowance.seq + 1, allowance.seq + 2), decisions.map { it.seq })
         val candidate = decisions.first().payload()
         assertEquals("c", candidate.text("t"))
         assertEquals("day-duration-1", candidate.text("it"))

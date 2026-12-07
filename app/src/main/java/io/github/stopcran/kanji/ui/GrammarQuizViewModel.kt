@@ -123,6 +123,9 @@ class GrammarQuizViewModel(
         private set
     var practiceDetails: GrammarRoadmapSnapshot? by mutableStateOf(null)
         private set
+    /** Set when the P2 hold (#163) limits this ordinary session's new exercises. */
+    var heldNotice: HeldAllowanceNotice? by mutableStateOf(null)
+        private set
 
     fun ensureStarted(extra: Boolean, interrupted: Boolean = false) {
         if (started) return
@@ -274,7 +277,8 @@ class GrammarQuizViewModel(
             study.preferences.guided -> SessionRoute.Guided
             else -> SessionRoute.Ordinary
         }
-        val telemetry = app.db.sessionTelemetry(sourceId, extra, QueueMeta.of(queue), study.allowance, route)
+        heldNotice = if (extra) null else HeldAllowanceNotice.of(study.allowance?.hold)
+        val telemetry = app.db.sessionTelemetry(sourceId, extra, QueueMeta.of(queue), study.allowance, route, study.floorApplied)
         session = trackSession(QuizSession(queue.map { it.kanji }, { it }), sourceId, GRAMMAR_STACK, StudyMode.Grammar.name, extra, telemetry)
         showNext()
     }

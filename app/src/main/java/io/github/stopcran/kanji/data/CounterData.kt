@@ -11,6 +11,9 @@ import io.github.stopcran.kanji.core.counters.CounterQueueRequest
 import io.github.stopcran.kanji.core.counters.CounterQueues
 import io.github.stopcran.kanji.core.counters.CounterSpacing
 import io.github.stopcran.kanji.core.home.ModeState
+import io.github.stopcran.kanji.core.srs.AllowanceHold
+import io.github.stopcran.kanji.core.srs.AllowanceHolds
+import io.github.stopcran.kanji.core.srs.AllowanceSection
 import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.telemetry.Provenance
 import androidx.room.withTransaction
@@ -33,13 +36,16 @@ interface CounterRepository {
     /**
      * Everything a session start reads: the [index], [mode]'s states, the Choose states that gate it, the new-item budget,
      * the recent answers in other modes and the source's provenance. Implementations backed by a database read them in one
-     * transaction (#164, #165).
+     * transaction (#164, #165). An ordinary ([extra] false) snapshot carries the Counters P2 hold (#163) in its allowance.
      */
-    suspend fun snapshot(sourceId: String, mode: CounterMode, now: Instant): CounterSnapshot {
+    suspend fun snapshot(sourceId: String, mode: CounterMode, now: Instant, extra: Boolean = false): CounterSnapshot {
         val states = states(sourceId, mode)
         val choose = if (mode == CounterMode.Choose) states else states(sourceId, CounterMode.Choose)
         return CounterSnapshot(index(sourceId), states, choose, newBudget(sourceId, now), recent = crossModeAnswers(sourceId, mode, now))
     }
+
+    /** Records the `allowance_decision` of a user-tapped Start that wrote no session row (#163). */
+    suspend fun unstartedDecision(sourceId: String, allowance: AllowanceCapture) = Unit
 }
 
 /** One consistent read for a counter session; [allowance] and [provenance] feed its session_start row. */
@@ -57,6 +63,7 @@ class RoomCounterRepository(
     private val db: AppDatabase,
     private val settings: Settings,
     private val reviews: ReviewStore,
+    private val events: SchedulingEventWriter = RoomSchedulingEventWriter(db),
 ) : CounterRepository {
     override val sourceId get() = settings.source.value.id
     override fun practiceMinimum(): Int = settings.practiceMinimum()
@@ -67,14 +74,18 @@ class RoomCounterRepository(
     override suspend fun crossModeAnswers(sourceId: String, mode: CounterMode, now: Instant): List<CounterAnswer> =
         db.counterCrossModeAnswers(sourceId, mode, now)
 
-    override suspend fun snapshot(sourceId: String, mode: CounterMode, now: Instant): CounterSnapshot = db.withTransaction {
+    override suspend fun snapshot(sourceId: String, mode: CounterMode, now: Instant, extra: Boolean): CounterSnapshot = db.withTransaction {
         val states = db.counterStates(sourceId, mode)
         val choose = if (mode == CounterMode.Choose) states else db.counterStates(sourceId, CounterMode.Choose)
-        val allowance = db.allowanceCapture(settings, sourceId, now)
+        val allowance = db.startAllowance(settings, sourceId, AllowanceSection.Counters, now, extra)
         CounterSnapshot(
             db.counterIndex(sourceId), states, choose, allowance.allowance.remaining, db.provenance(sourceId), allowance,
             db.counterCrossModeAnswers(sourceId, mode, now),
         )
+    }
+
+    override suspend fun unstartedDecision(sourceId: String, allowance: AllowanceCapture) = db.withTransaction {
+        events.unstartedDecision(sourceId, allowance, System.currentTimeMillis())
     }
 }
 
@@ -116,12 +127,19 @@ suspend fun AppDatabase.counterSpacedModes(sourceId: String, index: CounterIndex
     }.toSet()
 }
 
-/** Home rows of the Counters page, computed from the same queue builder the quiz uses. */
-suspend fun AppDatabase.counterModeStates(sourceId: String, index: CounterIndex, newBudget: Int, now: Instant): Map<CounterMode, ModeState> {
+/**
+ * Home rows of the Counters page, computed from the same queue builder the quiz uses. With a P2 [hold] (#163) each row
+ * projects its own ordinary start: the available share, or the one-item floor when that leaves the row empty.
+ */
+suspend fun AppDatabase.counterModeStates(
+    sourceId: String, index: CounterIndex, newBudget: Int, now: Instant, hold: AllowanceHold? = null,
+): Map<CounterMode, ModeState> {
     val choose = counterStates(sourceId, CounterMode.Choose)
     return CounterMode.entries.filter { index.ids(it).isNotEmpty() }.associateWith { mode ->
         val own = if (mode == CounterMode.Choose) choose else counterStates(sourceId, mode)
-        val queue = CounterQueues.build(index, CounterQueueRequest(mode, own, choose, now, newBudget))
+        val queue = AllowanceHolds.build(hold, newBudget) { budget, _ ->
+            CounterQueues.build(index, CounterQueueRequest(mode, own, choose, now, budget))
+        }.queue
         val extra = CounterQueues.build(index, CounterQueueRequest(mode, own, choose, now, newBudget, extraLimit = 1))
         ModeState.of(
             available = index.ids(mode).isNotEmpty(),

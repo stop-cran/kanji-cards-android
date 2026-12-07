@@ -56,12 +56,15 @@ fun CounterQuizScreen(
         }
         when (val s = vm.ui) {
             CounterUi.Loading -> Text(stringResource(R.string.loading), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
-            is CounterUi.Empty -> Text(stringResource(when (s.reason) {
-                CounterEmptyReason.Selection -> R.string.counter_empty_selection
-                CounterEmptyReason.Due -> R.string.counter_empty_due
-                CounterEmptyReason.TypingPrerequisite -> R.string.counter_empty_type_prerequisite
-                CounterEmptyReason.NounPrerequisite -> R.string.counter_empty_noun_prerequisite
-            }))
+            is CounterUi.Empty -> {
+                HeldAllowanceNote(vm.heldNotice)
+                Text(stringResource(when (s.reason) {
+                    CounterEmptyReason.Selection -> R.string.counter_empty_selection
+                    CounterEmptyReason.Due -> R.string.counter_empty_due
+                    CounterEmptyReason.TypingPrerequisite -> R.string.counter_empty_type_prerequisite
+                    CounterEmptyReason.NounPrerequisite -> R.string.counter_empty_noun_prerequisite
+                }))
+            }
             is CounterUi.Done -> {
                 Text(stringResource(R.string.session_complete), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                 Text(stringResource(R.string.of_answers_correct, s.correct, s.answered))
@@ -69,7 +72,7 @@ fun CounterQuizScreen(
                 OutlinedButton(onClick = onPracticeMore, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.practice_more)) }
             }
             is CounterUi.Choose -> {
-                SessionRemaining(s.remaining)
+                SessionRemaining(s.remaining, vm.heldNotice)
                 Sentence(vm, s.card, filled = false)
                 Text(stringResource(R.string.counter_choose_which), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 s.options.forEach { o -> OutlinedButton(onClick = { vm.pick(o) }, modifier = Modifier.fillMaxWidth()) { Text(vm.index.counterLabel(o)) } }
@@ -90,7 +93,7 @@ fun CounterQuizScreen(
             }
             is CounterUi.TypeQuestion -> TypeQuestion(s, vm)
             is CounterUi.ExpressionQuestion -> {
-                SessionRemaining(s.remaining)
+                SessionRemaining(s.remaining, vm.heldNotice)
                 Text(s.item.cue, style = MaterialTheme.typography.titleMedium)
                 if (s.reading) Text(s.item.written, fontSize = 32.sp)
                 Text(stringResource(if (s.reading) R.string.counter_type_reading else R.string.counter_type_expression))
@@ -128,7 +131,7 @@ fun CounterQuizScreen(
                 NextRow(s.result.ok, canGuess = false, vm)
             }
             is CounterUi.NounQuestion -> {
-                SessionRemaining(s.remaining)
+                SessionRemaining(s.remaining, vm.heldNotice)
                 Text(s.file.counter, fontSize = 72.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 Text(s.file.reading, Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 Text(stringResource(R.string.counter_which_noun), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
@@ -200,7 +203,7 @@ private fun NextRow(ok: Boolean, canGuess: Boolean, vm: CounterQuizViewModel) {
 
 @Composable
 private fun TypeQuestion(s: CounterUi.TypeQuestion, vm: CounterQuizViewModel) {
-    SessionRemaining(s.remaining)
+    SessionRemaining(s.remaining, vm.heldNotice)
     Sentence(vm, s.card, filled = false)
     Text(stringResource(R.string.counter_type_number), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     CounterInput(vm)

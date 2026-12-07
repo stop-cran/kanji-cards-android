@@ -18,6 +18,8 @@ import io.github.stopcran.kanji.core.grammar.GrammarScope
 import io.github.stopcran.kanji.core.grammar.GRAMMAR_NOT_DUE
 import io.github.stopcran.kanji.core.grammar.GrammarEligibility
 import io.github.stopcran.kanji.core.home.ModeState
+import io.github.stopcran.kanji.core.srs.AllowanceSection
+import io.github.stopcran.kanji.core.srs.CardPhase
 import io.github.stopcran.kanji.core.srs.QueueBuilder
 import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.srs.StudyMode
@@ -75,8 +77,10 @@ data class GrammarStudy(
     val readiness: GrammarReadinessSnapshot = GrammarReadinessSnapshot(emptySet(), emptySet(), true, null),
     val availability: Map<String, GrammarGroupAvailability> = emptyMap(),
     val learnerMessages: List<GrammarMessage> = emptyList(),
-    /** The allowance [budget] came from, kept for the session's telemetry. */
+    /** The allowance [budget] came from, with its P2 hold for an ordinary start (#163), kept for the session's telemetry. */
     val allowance: AllowanceCapture? = null,
+    /** The held budget left this start empty, so it was rebuilt with the one-item floor (#163). */
+    val floorApplied: Boolean = false,
 ) {
     val mode: ModeState get() {
         val queue = QueueBuilder.build(ordinaryIds, states, now, budget, noise = 0.0)
@@ -153,12 +157,12 @@ private suspend fun AppDatabase.prepareGrammarStudy(
     settings: Settings,
     sourceId: String,
     now: Instant,
+    allowance: AllowanceCapture,
+    budget: Int,
 ): GrammarStudyPreparation {
     val preferences = settings.grammarFor(sourceId)
     val sets = grammarSets(sourceId)
     val states = grammarStates(sourceId)
-    val allowance = allowanceCapture(settings, sourceId, now)
-    val budget = allowance.allowance.remaining
     val pool = GrammarEligibility.pool(sets.flatMap { it.exercises }, states, preferences.newScope, preferences.levelsReady)
     val readiness = grammarReadiness(sourceId, sets)
     val metadataError = when {
@@ -259,7 +263,11 @@ private suspend fun AppDatabase.guidedGrammarStudy(
     )
 }
 
-/** A consistent read-only preview, or the same calculation with an explicit session reservation. */
+/**
+ * A consistent read-only preview, or the same calculation with an explicit session reservation. An ordinary (non-extra)
+ * study applies the P2 hold (#163) here once, so preview, Home and start agree: its new-item budget is the available share,
+ * and an otherwise empty queue is rebuilt with the one-item floor. Extra practice is never held.
+ */
 suspend fun AppDatabase.grammarStudy(
     settings: Settings,
     sourceId: String,
@@ -267,10 +275,41 @@ suspend fun AppDatabase.grammarStudy(
     reserve: Boolean = false,
     extra: Boolean = false,
 ): GrammarStudy = withTransaction {
-    val preparation = prepareGrammarStudy(settings, sourceId, now)
-    if (!preparation.base.preferences.guided || extra) return@withTransaction preparation.base
-    guidedGrammarStudy(sourceId, preparation, reserve)
+    val capture = allowanceCapture(settings, sourceId, now)
+    suspend fun study(allowance: AllowanceCapture, budget: Int, reserve: Boolean): GrammarStudy {
+        val preparation = prepareGrammarStudy(settings, sourceId, now, allowance, budget)
+        if (!preparation.base.preferences.guided || extra) return preparation.base
+        return guidedGrammarStudy(sourceId, preparation, reserve)
+    }
+    if (extra) return@withTransaction study(capture, capture.allowance.remaining, reserve)
+    val held = capture.held(sectionHold(settings, sourceId, AllowanceSection.Grammar, capture, now))
+    val hold = requireNotNull(held.hold)
+    if (hold.held == 0) return@withTransaction study(held, capture.allowance.remaining, reserve)
+    val first = study(held, hold.available, reserve = false)
+    val floor = hold.floorBudget
+    val empty = QueueBuilder.build(first.ordinaryIds, first.states, now, first.budget, noise = 0.0).isEmpty()
+    if (floor == null || !empty) return@withTransaction if (reserve) study(held, hold.available, true) else first
+    val floored = study(held, floor, reserve)
+    val applied = QueueBuilder.build(floored.ordinaryIds, floored.states, now, floored.budget, noise = 0.0).isNotEmpty()
+    floored.copy(floorApplied = applied)
 }
+
+/**
+ * Distinct not-yet-charged Grammar exercises an ordinary start could introduce now (#163 `eligibleFresh`), under the saved
+ * scope, levels, readiness and guided lock. Never applies a hold itself.
+ */
+internal suspend fun AppDatabase.grammarFresh(settings: Settings, sourceId: String, now: Instant): Int {
+    val capture = allowanceCapture(settings, sourceId, now)
+    val preparation = prepareGrammarStudy(settings, sourceId, now, capture, FRESH_PROBE_BUDGET)
+    val study = if (preparation.base.preferences.guided) guidedGrammarStudy(sourceId, preparation, reserve = false) else preparation.base
+    val charged = reviews().chargedItems(sourceId, GRAMMAR_STACK).toHashSet()
+    return study.ordinaryIds.distinct().count { id ->
+        (study.states[id]?.phase ?: CardPhase.New) == CardPhase.New && id !in charged
+    }
+}
+
+/** A budget large enough that it never limits what [grammarFresh] counts. */
+private const val FRESH_PROBE_BUDGET = 10_000
 
 private suspend fun AppDatabase.focusInput(sourceId: String, study: GrammarStudy, cursor: GrammarCursor) = GrammarFocusInput(
     sourceId, study.sets, study.states, reviews().grammarEvidence(sourceId, study.now.minus(GrammarEvidence.WINDOW).toEpochMilli()),

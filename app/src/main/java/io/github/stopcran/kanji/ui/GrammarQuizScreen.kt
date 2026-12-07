@@ -141,7 +141,10 @@ private fun GrammarSessionBody(
         when (state) {
             GrammarUi.Loading -> Text(stringResource(R.string.grammar_exercise_loading), Modifier.semantics { liveRegion = LiveRegionMode.Polite })
             is GrammarUi.Preview -> GrammarPracticePreviewContent(state, sessionKey) { vm.startTargeted(it, state) }
-            is GrammarUi.Empty -> Text(grammarMessageText(state.message))
+            is GrammarUi.Empty -> {
+                HeldAllowanceNote(vm.heldNotice)
+                Text(grammarMessageText(state.message))
+            }
             is GrammarUi.Done -> {
                 Text(stringResource(R.string.grammar_session_complete), style = MaterialTheme.typography.headlineSmall)
                 Text(stringResource(R.string.grammar_answers_correct, state.correct, state.answered))
@@ -151,7 +154,7 @@ private fun GrammarSessionBody(
                 }
             }
             is GrammarUi.Choose -> {
-                SessionRemaining(state.remaining)
+                SessionRemaining(state.remaining, vm.heldNotice)
                 GrammarPrompt(vm, state.exercise)
                 Text(
                     if (state.choices.correctOptionIds.size > 1) stringResource(R.string.grammar_choose_any_correct)
@@ -164,7 +167,7 @@ private fun GrammarSessionBody(
                 DontKnowButton { vm.pick(null, state) }
             }
             is GrammarUi.Type -> {
-                SessionRemaining(state.remaining)
+                SessionRemaining(state.remaining, vm.heldNotice)
                 GrammarPrompt(vm, state.exercise)
                 Text(stringResource(R.string.grammar_type_missing), Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 TypeAnswer(vm)

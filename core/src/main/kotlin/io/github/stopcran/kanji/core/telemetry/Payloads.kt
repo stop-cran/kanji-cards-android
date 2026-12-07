@@ -48,6 +48,9 @@ data class AllowanceSnapshot(
     val introducedToday: Int,
     val total: Int,
     val remaining: Int,
+    /** P2 hold (#163) for this session's section; null when not evaluated. */
+    val held: Int? = null,
+    val available: Int? = null,
 )
 
 /** New-item reservations by kind, such as Reading or Listening admissions charged against the shared allowance. */
@@ -91,6 +94,8 @@ data class SessionStartPayload(
                     put("it", allowance.introducedToday)
                     put("tot", allowance.total)
                     put("rem", allowance.remaining)
+                    allowance.held?.let { put("hld", it) }
+                    allowance.available?.let { put("av", it) }
                 })
             }
         },
@@ -229,7 +234,8 @@ data class CompetingSection(
     val active: Boolean,
     val introducedToday: Int,
     val daysSinceLastIntroduction: Int?,
-    val eligibleFresh: Int,
+    /** Null when the section was decided without counting its fresh items. */
+    val eligibleFresh: Int?,
     val protected: Boolean,
     val held: Int,
 )
@@ -250,6 +256,8 @@ data class AllowanceDecisionPayload(
     val override: String?,
     val sections: List<CompetingSection> = emptyList(),
     val reservations: List<Reservation> = emptyList(),
+    /** The one-item floor rebuilt an otherwise empty held start. */
+    val floorApplied: Boolean = false,
 ) : SchedulingPayload {
     override val kind get() = SchedulingEventKind.ALLOWANCE_DECISION
 
@@ -268,6 +276,7 @@ data class AllowanceDecisionPayload(
             put("av", available)
             put("rsn", PayloadEncoder.text(reason, SchedulingPayload.CODE_CHARS))
             put("ovr", PayloadEncoder.text(override, SchedulingPayload.CODE_CHARS))
+            put("fl", floorApplied)
             optional("w", 1, buildJsonArray {
                 sections.take(SchedulingPayload.MAX_SECTIONS).forEach { s ->
                     add(buildJsonArray {

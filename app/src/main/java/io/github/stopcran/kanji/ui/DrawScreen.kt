@@ -84,6 +84,7 @@ fun DrawScreen(
     val unlockRule by app.settings.unlockRule.collectAsState()
     androidx.compose.runtime.CompositionLocalProvider(LocalBrush provides brush, LocalBrushLook provides vm.look) {
     Page(stringResource(R.string.drawing_title), onBack, scrollToTopOnBack = true) {
+        if (vm.ui is DrawUi.Empty) HeldAllowanceNote(vm.heldNotice)
         when (val s = vm.ui) {
             DrawUi.Loading -> Text(stringResource(R.string.loading), Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
             is DrawUi.Empty -> Text(
@@ -116,7 +117,7 @@ fun DrawScreen(
 @Composable
 private fun QuestionState(s: DrawUi.Question, vm: DrawViewModel) {
     val strokes = vm.ink
-    SessionRemaining(s.remaining)
+    SessionRemaining(s.remaining, vm.heldNotice)
     Text(
         stringResource(if (s.trace) R.string.draw_trace_for else R.string.draw_the_kanji_for),
         modifier = Modifier.fillMaxWidth(),

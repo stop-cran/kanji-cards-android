@@ -1,9 +1,11 @@
 package io.github.stopcran.kanji.data
 
+import io.github.stopcran.kanji.core.srs.AllowanceHold
 import io.github.stopcran.kanji.core.srs.DayLevel
 import io.github.stopcran.kanji.core.srs.NewAllowance
 import io.github.stopcran.kanji.core.srs.Pacing
 import io.github.stopcran.kanji.core.srs.SrsState
+import io.github.stopcran.kanji.core.telemetry.AllowanceDecisions
 import io.github.stopcran.kanji.core.telemetry.AllowanceSnapshot
 import io.github.stopcran.kanji.core.telemetry.AnsweredAttemptPayload
 import io.github.stopcran.kanji.core.telemetry.AttemptTelemetry
@@ -11,10 +13,13 @@ import io.github.stopcran.kanji.core.telemetry.Provenance
 import io.github.stopcran.kanji.core.telemetry.QueueMeta
 import io.github.stopcran.kanji.core.telemetry.Reservation
 import io.github.stopcran.kanji.core.telemetry.SchedulingEventDraft
+import io.github.stopcran.kanji.core.telemetry.SchedulingPolicy
+import io.github.stopcran.kanji.core.telemetry.SessionDecision
 import io.github.stopcran.kanji.core.telemetry.SessionRoute
 import io.github.stopcran.kanji.core.telemetry.SessionStartPayload
 import io.github.stopcran.kanji.core.telemetry.SessionTelemetry
 import java.time.Instant
+import java.util.UUID
 
 /**
  * Content provenance of [sourceId]'s cache as stored now. The branch is reported only when the durable accepted source
@@ -30,8 +35,31 @@ suspend fun AppDatabase.provenance(sourceId: String): Provenance {
     return Provenance(sourceId, branch, meta?.contentVersion, revision)
 }
 
-/** [allowance] together with the inputs it was derived from, read by the same queries. */
-data class AllowanceCapture(val allowance: NewAllowance, val snapshot: AllowanceSnapshot, val reservations: List<Reservation>)
+/**
+ * [allowance] together with the inputs it was derived from, read by the same queries. [hold] is the P2 hold (#163) of the
+ * section an ordinary start belongs to; null for extra practice and for admissions outside the competing sections.
+ */
+data class AllowanceCapture(
+    val allowance: NewAllowance,
+    val snapshot: AllowanceSnapshot,
+    val reservations: List<Reservation>,
+    val hold: AllowanceHold? = null,
+) {
+    /** The new-item budget of an ordinary start: the section's available share, or everything remaining when not held. */
+    val available: Int get() = hold?.available ?: allowance.remaining
+
+    fun held(hold: AllowanceHold): AllowanceCapture =
+        copy(hold = hold, snapshot = snapshot.copy(held = hold.held, available = hold.available))
+
+    /** The `allowance_decision` row of an evaluated start; null when no hold was evaluated. */
+    fun decision(sourceId: String?, floorApplied: Boolean = false): SessionDecision? = hold?.let {
+        SessionDecision(UUID.randomUUID().toString(), AllowanceDecisions.of(it, sourceId, reservations, floorApplied))
+    }
+
+    /** [base] plus the allocation policy when a hold was evaluated. */
+    fun policies(base: Map<String, String> = SchedulingPolicy.versions()): Map<String, String> =
+        if (hold != null) SchedulingPolicy.withAllocation(base) else base
+}
 
 internal fun allowanceCapture(
     base: Int, level: DayLevel, introducedToday: Int, raw: NewAllowance, reservations: List<Reservation>,
@@ -88,14 +116,23 @@ suspend fun SchedulingEventWriter.answered(log: ReviewLogEntity, logId: Long?, a
 /**
  * Inserts the `study_sessions` row of a one-item session (Listening, Reading) and its `session_start` row; the caller
  * provides the transaction. Unscored study is the ordinary route with `extra = true` on the session row, as before.
+ * A new-item admission ([allowance] non-null) also writes an `allowance_decision` with reason `not-section` for
+ * [section]: Reading and Listening compete for the shared allowance but are never held (#163).
  */
+@Suppress("LongParameterList")
 suspend fun AppDatabase.startSingleItemSession(
     events: SchedulingEventWriter, row: StudySessionEntity, route: SessionRoute, provenance: Provenance? = null,
-    allowance: AllowanceCapture? = null,
+    allowance: AllowanceCapture? = null, section: String = row.stack,
 ) {
     reviews().insertSession(row)
+    val decisions = allowance?.let {
+        val payload = AllowanceDecisions.notSection(section, row.sourceId, it.allowance.total, it.allowance.remaining, it.reservations)
+        listOf(SessionDecision(UUID.randomUUID().toString(), payload))
+    }.orEmpty()
     val telemetry = SessionTelemetry(
         provenance ?: provenance(row.sourceId), route, allowance = allowance?.snapshot, reservations = allowance?.reservations.orEmpty(),
+        decisions = decisions,
+        policies = if (allowance != null) SchedulingPolicy.withAllocation(SchedulingPolicy.versions()) else SchedulingPolicy.versions(),
     )
     events.sessionStart(StudyStart(row.id, row.sourceId, row.stack, row.mode, row.extra, row.startedAtMs, telemetry))
 }
@@ -113,9 +150,22 @@ suspend fun AppDatabase.answeredSingleItem(
 }
 
 /** Telemetry for a queued session: provenance read now, [queue] meta and the [allowance] the queue was built with. */
+@Suppress("LongParameterList")
 suspend fun AppDatabase.sessionTelemetry(
     sourceId: String, extra: Boolean, queue: Map<String, QueueMeta>, allowance: AllowanceCapture?, route: SessionRoute? = null,
+    floorApplied: Boolean = false,
 ): SessionTelemetry = SessionTelemetry(
     provenance(sourceId), route ?: sessionRoute(extra), queue,
     allowance?.snapshot, allowance?.reservations.orEmpty(),
+    listOfNotNull(allowance?.decision(sourceId, floorApplied)),
+    allowance?.policies() ?: SchedulingPolicy.versions(),
 )
+
+/**
+ * The `allowance_decision` of a user-tapped Start that wrote no session row (blocked or empty), without a session ID.
+ * The caller provides the transaction.
+ */
+suspend fun SchedulingEventWriter.unstartedDecision(sourceId: String?, allowance: AllowanceCapture, atMs: Long) {
+    val decision = allowance.decision(sourceId) ?: return
+    write(SchedulingEventDraft(null, decision.decisionId, 0, decision.payload, atMs = atMs))
+}

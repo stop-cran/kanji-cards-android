@@ -2,6 +2,8 @@ package io.github.stopcran.kanji.data
 
 import androidx.room.withTransaction
 import io.github.stopcran.kanji.core.content.RepoSource
+import io.github.stopcran.kanji.core.srs.AllowanceHold
+import io.github.stopcran.kanji.core.srs.AllowanceSection
 import io.github.stopcran.kanji.core.srs.NewAllowance
 import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.srs.Stacks
@@ -48,6 +50,8 @@ internal data class HomeSnapshot(
     val focus: FocusStatus?,
     val statesByStack: Map<String, Map<StudyMode, Map<String, SrsState>>> = emptyMap(),
     val durableStatesByStack: Map<String, Map<StudyMode, Map<String, SrsState>>> = emptyMap(),
+    /** The P2 hold (#163) an ordinary Kanji or Words start would see now; projected only, never persisted. */
+    val holds: Map<AllowanceSection, AllowanceHold> = emptyMap(),
 )
 
 internal interface HomeRepository {
@@ -109,6 +113,31 @@ internal class RoomHomeRepository(private val db: AppDatabase, private val setti
         val states = modes.associateWith { mode ->
             if (mode in kanjiModes) kanjiStates[mode].orEmpty() else wordStates[mode].orEmpty()
         }
+        val pad = padModes(source, inventory, kanjiModes, states)
+        val preferences = selection.study
+        val focus = if (preferences.focusEnabled) {
+            val since = settings.focusSince(source, inventory.stack.id, now.toEpochMilli())
+            db.focusStatus(source, inventory.stack.id, inventory.inStack, preferences.focusSize, since)
+        } else null
+        val capture = db.allowanceCapture(source, now, zone, preferences.dailyNew, preferences.weekPlan)
+        val holds = listOf(AllowanceSection.Kanji, AllowanceSection.Words).associateWith { section ->
+            db.sectionHold(settings, source, section, capture, now, zone)
+        }
+        HomeSnapshot(
+            inventory, states,
+            capture.allowance,
+            db.weekProgress(source, now, zone, preferences.weekPlan),
+            MeaningUnlock.learned(reviews.unlockLog(source, Stacks.stateId(inventory.stack.id)), preferences.unlockRule, zone),
+            reviews.readingCardsIntroducedSince(
+                source, Stacks.stateId(inventory.stack.id), now.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli(),
+            ),
+            pad, focus, statesByStack, durableStatesByStack, holds,
+        )
+    }
+
+    private suspend fun padModes(
+        source: String, inventory: HomeInventory, kanjiModes: List<StudyMode>, states: Map<StudyMode, Map<String, *>>,
+    ): Set<StudyMode> {
         val pad = kanjiModes.filterTo(HashSet()) { mode ->
             val pool = if (mode == StudyMode.Draw) inventory.kanji.filter { it.strokesJson != null } else inventory.kanji
             db.padCandidates(source, inventory.stack.id, mode, pool, inventory.inStack.mapTo(HashSet()) { it.kanji }).isNotEmpty()
@@ -119,20 +148,6 @@ internal class RoomHomeRepository(private val db: AppDatabase, private val setti
                 pad += direction.mode
             }
         }
-        val preferences = selection.study
-        val focus = if (preferences.focusEnabled) {
-            val since = settings.focusSince(source, inventory.stack.id, now.toEpochMilli())
-            db.focusStatus(source, inventory.stack.id, inventory.inStack, preferences.focusSize, since)
-        } else null
-        HomeSnapshot(
-            inventory, states,
-            db.newAllowance(source, now, zone, preferences.dailyNew, preferences.weekPlan),
-            db.weekProgress(source, now, zone, preferences.weekPlan),
-            MeaningUnlock.learned(reviews.unlockLog(source, Stacks.stateId(inventory.stack.id)), preferences.unlockRule, zone),
-            reviews.readingCardsIntroducedSince(
-                source, Stacks.stateId(inventory.stack.id), now.atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli(),
-            ),
-            pad, focus, statesByStack, durableStatesByStack,
-        )
+        return pad
     }
 }

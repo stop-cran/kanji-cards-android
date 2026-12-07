@@ -135,6 +135,12 @@ data class ReviewStateEntity(
 data class DurableReviewKey(val stack: String, val kanji: String, val mode: String, val reading: String)
 
 /** Latest canonical answer to [kanji] in [mode] within a window (Counter cross-mode spacing, #164). */
+/** First charges by the mode that made them (#163): the latest one and how many happened since the day start. */
+data class ModeIntroductions(val mode: String, val lastAtMs: Long, val today: Int)
+
+/** The latest study_sessions start per mode (#163). */
+data class ModeStart(val mode: String, val lastAtMs: Long)
+
 data class RecentModeAnswer(val kanji: String, val mode: String, val atMs: Long)
 
 @Entity(
@@ -657,6 +663,26 @@ interface ReviewDao {
         "JOIN review_log initial_log ON initial_log.id = intro.firstId WHERE intro.firstAt >= :sinceMs AND " +
         "(initial_log.mode NOT IN ('KanjiOn', 'KanjiKun') OR initial_log.reading = '' OR COALESCE(initial_log.previousReadingStarted, 0) = 0)")
     suspend fun itemsIntroducedSince(sourceId: String, sinceMs: Long): Int
+
+    /** [itemsIntroducedSince]'s charges grouped by the mode of the review that first charged them, for allowance holds (#163). */
+    @Query("SELECT initial_log.mode AS mode, MAX(intro.firstAt) AS lastAtMs, " +
+        "SUM(CASE WHEN intro.firstAt >= :startOfDayMs THEN 1 ELSE 0 END) AS today FROM (SELECT MIN(id) AS firstId, MIN(atMs) AS firstAt " +
+        "FROM review_log WHERE sourceId = :sourceId GROUP BY " +
+        "CASE WHEN stack IN ('kanji-jlpt', 'jlpt-n5', 'jlpt-n4', 'jlpt-n3', 'jlpt-n2', 'jlpt-n1') " +
+        "AND mode IN ('Quiz', 'Draw', 'KanjiOn', 'KanjiKun') THEN 'kanji-jlpt' ELSE stack END, kanji, reading, " +
+        "CASE WHEN sourceId = '$KANA_SOURCE_ID' OR reading != '' THEN mode ELSE '' END) intro " +
+        "JOIN review_log initial_log ON initial_log.id = intro.firstId WHERE " +
+        "(initial_log.mode NOT IN ('KanjiOn', 'KanjiKun') OR initial_log.reading = '' OR COALESCE(initial_log.previousReadingStarted, 0) = 0) " +
+        "GROUP BY initial_log.mode")
+    suspend fun introductionsByMode(sourceId: String, startOfDayMs: Long): List<ModeIntroductions>
+
+    /** The latest session start per mode since [sinceMs], ordinary or extra, including starts with an empty queue (#163). */
+    @Query("SELECT mode, MAX(startedAtMs) AS lastAtMs FROM study_sessions WHERE sourceId = :sourceId AND startedAtMs >= :sinceMs GROUP BY mode")
+    suspend fun sessionStartsByMode(sourceId: String, sinceMs: Long): List<ModeStart>
+
+    /** Items of [stack] already charged against the allowance: any first review with an empty reading, in any mode (#163). */
+    @Query("SELECT DISTINCT kanji FROM review_log WHERE sourceId = :sourceId AND stack = :stack AND reading = ''")
+    suspend fun chargedItems(sourceId: String, stack: String): List<String>
 
     /** Cards that were reviewed before and are due at [nowMs], in any mode. */
     @Query("SELECT COUNT(*) FROM review_state WHERE sourceId = :sourceId AND phase != 'New' AND dueMs <= :nowMs " +

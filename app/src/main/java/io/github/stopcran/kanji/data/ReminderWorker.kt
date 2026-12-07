@@ -22,6 +22,7 @@ import io.github.stopcran.kanji.R
 import io.github.stopcran.kanji.core.srs.QueueBuilder
 import io.github.stopcran.kanji.core.srs.ReminderPolicy
 import io.github.stopcran.kanji.core.srs.Stacks
+import io.github.stopcran.kanji.core.srs.AllowanceSection
 import io.github.stopcran.kanji.core.srs.StudyMode
 import io.github.stopcran.kanji.core.words.WordDirection
 import io.github.stopcran.kanji.core.words.WordQueues
@@ -47,7 +48,12 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
             val stack = Stacks.find(app.settings.stack.value, content.stacks()).id
             val cards = content.inStack(stack)
             val newEligible = cards.newKanjiInStack(stack)
-            val newRemaining = app.db.newAllowance(app.settings, source.id, Instant.ofEpochMilli(now)).remaining
+            // Each section's own available share under the P2 hold (#163); read-only, nothing is persisted.
+            suspend fun available(section: AllowanceSection) =
+                app.db.heldAllowance(app.settings, source.id, section, Instant.ofEpochMilli(now)).available
+            val newRemaining = available(AllowanceSection.Kanji)
+            val wordsRemaining = available(AllowanceSection.Words)
+            val countersRemaining = available(AllowanceSection.Counters)
             var due = 0
             val learned = app.db.meaningLearned(app.settings, source.id, stack)
             val focus = app.db.focusStatus(app.settings, source.id, stack, cards, now)
@@ -65,9 +71,9 @@ class ReminderWorker(context: Context, params: WorkerParameters) : CoroutineWork
             due += app.db.readingData(app.settings, cards, ReadingRequest(source.id, stack, newRemaining, Instant.ofEpochMilli(now))).items.size
             for (d in WordDirection.entries) {
                 val ids = wordEntities.forDirection(d).map { it.word }
-                due += WordQueues.build(d, ids, wordStates.getValue(d), wordStates.getValue(d.gate), Instant.ofEpochMilli(now), newRemaining).size
+                due += WordQueues.build(d, ids, wordStates.getValue(d), wordStates.getValue(d.gate), Instant.ofEpochMilli(now), wordsRemaining).size
             }
-            due += app.db.counterWaitingCount(app.settings, source.id, Instant.ofEpochMilli(now), newRemaining)
+            due += app.db.counterWaitingCount(app.settings, source.id, Instant.ofEpochMilli(now), countersRemaining)
             val grammar = app.db.grammarStudy(app.settings, source.id, Instant.ofEpochMilli(now))
             due += QueueBuilder.build(grammar.ordinaryIds, grammar.states, grammar.now, grammar.budget).size
             val listening = app.db.withTransaction {

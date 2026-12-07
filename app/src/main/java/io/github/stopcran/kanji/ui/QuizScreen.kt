@@ -37,7 +37,10 @@ fun QuizScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (String) -> Un
     Page(stringResource(R.string.quiz_title), onBack, scrollToTopOnBack = true) {
         when (val s = vm.ui) {
             QuizUi.Loading -> Text(stringResource(R.string.loading), Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite })
-            is QuizUi.Empty -> Text(stringResource(s.messageId))
+            is QuizUi.Empty -> {
+                HeldAllowanceNote(vm.heldNotice)
+                Text(stringResource(s.messageId))
+            }
             is QuizUi.Done -> {
                 Text(stringResource(R.string.session_complete), style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { heading() })
                 Text(stringResource(R.string.of_answers_correct, s.correct, s.answered))
@@ -46,7 +49,7 @@ fun QuizScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (String) -> Un
             }
             is QuizUi.Study -> StudyState(s, vm, onOpenDoc)
             is QuizUi.Question -> {
-                SessionRemaining(s.remaining)
+                SessionRemaining(s.remaining, vm.heldNotice)
                 Text(s.card.kanji, fontSize = bigKanjiSize(120), fontFamily = s.font.family(), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
                 Text(stringResource(R.string.what_does_it_mean), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
                 s.options.forEach { o ->
@@ -62,7 +65,7 @@ fun QuizScreen(sessionKey: String, onBack: () -> Unit, onOpenDoc: (String) -> Un
 
 @Composable
 private fun StudyState(s: QuizUi.Study, vm: QuizViewModel, onOpenDoc: (String) -> Unit) {
-    SessionRemaining(s.remaining)
+    SessionRemaining(s.remaining, vm.heldNotice)
     Text(stringResource(R.string.new_kanji), style = MaterialTheme.typography.labelMedium)
     Text(s.card.kanji, fontSize = bigKanjiSize(120), fontFamily = s.font.family(), textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     Text(s.card.title, style = MaterialTheme.typography.headlineSmall, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth().semantics { heading() })

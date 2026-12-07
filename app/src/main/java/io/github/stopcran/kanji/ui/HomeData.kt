@@ -8,6 +8,9 @@ import io.github.stopcran.kanji.core.draw.DrawGate
 import io.github.stopcran.kanji.core.reading.KanjiReadingQueue
 import io.github.stopcran.kanji.core.reading.ReadingId
 import io.github.stopcran.kanji.core.reading.ReadingKind
+import io.github.stopcran.kanji.core.srs.AllowanceHold
+import io.github.stopcran.kanji.core.srs.AllowanceHolds
+import io.github.stopcran.kanji.core.srs.AllowanceSection
 import io.github.stopcran.kanji.core.srs.NewAllowance
 import io.github.stopcran.kanji.core.srs.QueueBuilder
 import io.github.stopcran.kanji.core.srs.SrsState
@@ -126,7 +129,15 @@ private class Unlocks(
 private class Extras(
     val allowance: NewAllowance, val unlocks: Unlocks,
     val focus: io.github.stopcran.kanji.data.FocusStatus?, val newEligible: Set<String>?,
-)
+    val holds: Map<AllowanceSection, AllowanceHold> = emptyMap(),
+) {
+    /**
+     * [section]'s mode row queue as an ordinary start would build it under the P2 hold (#163): the available share, or the
+     * one-item floor when that leaves the row empty. Evaluated per mode row, like the session start.
+     */
+    fun <T> held(section: AllowanceSection, build: (Int) -> List<T>): List<T> =
+        AllowanceHolds.build(holds[section], allowance.remaining) { budget, _ -> build(budget) }.queue
+}
 
 /** All seven scheduling-state maps, each non-null; exists so loading is decided once instead of with !! at each use. */
 internal data class StateSet(
@@ -157,7 +168,7 @@ internal fun projectHome(snapshot: HomeSnapshot, now: Instant): HomeData {
     val extras = Extras(
         snapshot.allowance,
         Unlocks(snapshot.learned, selection.study.unlockRule, snapshot.introducedReadings, snapshot.padModes, states), snapshot.focus,
-        inventory.inStack.newKanjiInStack(inventory.stack.id),
+        inventory.inStack.newKanjiInStack(inventory.stack.id), snapshot.holds,
     )
     val projection = computeModes(inventory.inStack, inventory.wordsInStack, extras, now, stateSet)
     val progress = homeProgress(snapshot, stateSet, now)
@@ -245,9 +256,10 @@ private fun StateSet.asMap(): Map<StudyMode, Map<String, SrsState>> = mapOf(
 
 private fun meaningMode(inStack: List<KanjiEntity>, quiz: Map<String, SrsState>, ex: Extras, now: Instant): ModeState {
     val ids = inStack.map { it.kanji }
-    val newLeft = ex.allowance.remaining
-    val meaningNew = ex.focus?.let { minOf(newLeft, it.capacity) } ?: newLeft
-    val q = QueueBuilder.build(ids, quiz, now, meaningNew, noise = 0.0, newEligible = ex.newEligible)
+    val q = ex.held(AllowanceSection.Kanji) { newLeft ->
+        val meaningNew = ex.focus?.let { minOf(newLeft, it.capacity) } ?: newLeft
+        QueueBuilder.build(ids, quiz, now, meaningNew, noise = 0.0, newEligible = ex.newEligible)
+    }
     val extra = QueueBuilder.extra(
         ids, quiz, now, limit = 1, noise = 0.0, newEligible = ex.newEligible,
         newCardsLimit = ex.focus?.capacity ?: Int.MAX_VALUE,
@@ -265,20 +277,19 @@ private fun computeModes(
     inStack: List<KanjiEntity>, words: List<io.github.stopcran.kanji.data.WordEntity>, ex: Extras, now: Instant, states: StateSet,
 ): HomeModes {
     val (quiz, draw, on, kun, jp, en, rd) = states
-    val newLeft = ex.allowance.remaining
     val newEligible = ex.newEligible
     val readiness = mutableMapOf<WordDirection, WordReadiness>()
     fun plain(
         ids: List<String>, states: Map<String, SrsState>, min: Int, what: String, locked: String = "", pool: Int = ids.size, pad: Boolean = false,
     ): ModeState {
-        val q = QueueBuilder.build(ids, states, now, newLeft, noise = 0.0, newEligible = newEligible)
+        val q = ex.held(AllowanceSection.Kanji) { QueueBuilder.build(ids, states, now, it, noise = 0.0, newEligible = newEligible) }
         val extra = QueueBuilder.extra(ids, states, now, limit = 1, noise = 0.0, newEligible = newEligible)
         return ModeState.of(pool >= min, "Needs at least $min $what", q.count { !it.isNew }, q.count { it.isNew }, extra.isNotEmpty() || pad, locked)
     }
     fun word(d: WordDirection, own: Map<String, SrsState>, other: Map<String, SrsState>, locked: String): ModeState {
         val ids = words.forDirection(d).map { it.word }
         readiness[d] = WordReadiness(ids.size, WordQueues.eligible(d, ids, own, other).size)
-        val q = WordQueues.build(d, ids, own, other, now, newLeft, noise = 0.0)
+        val q = ex.held(AllowanceSection.Words) { WordQueues.build(d, ids, own, other, now, it, noise = 0.0) }
         val extra = WordQueues.build(d, ids, own, other, now, 0, extra = true, noise = 0.0)
         val offerExtra = extra.isNotEmpty() || d.mode in ex.unlocks.padModes
         val unavailable = if (d == WordDirection.Reading) "Needs at least two words with kanji" else "Needs at least 2 words"
@@ -286,11 +297,11 @@ private fun computeModes(
     }
     val cards = inStack.map { it.toReadingCard() }
     val readingStates = mapOf(ReadingKind.On to on, ReadingKind.Kun to kun)
-    fun readings(extra: Boolean) = KanjiReadingQueue.build(
+    fun readings(extra: Boolean, newLeft: Int = ex.allowance.remaining) = KanjiReadingQueue.build(
         cards, readingStates, ex.unlocks.learned, ex.unlocks.introducedReadings,
         newLeft + ex.unlocks.introducedReadings, now, extra, noise = 0.0, newEligible = newEligible,
     )
-    val rq = readings(false)
+    val rq = ex.held(AllowanceSection.Kanji) { readings(false, it) }
     val locked = ex.unlocks.rule.hint
     val modes = mapOf(
         HomeMode.Meaning to meaningMode(inStack, quiz, ex, now),

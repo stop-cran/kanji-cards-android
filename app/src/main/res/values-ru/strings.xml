@@ -1118,4 +1118,18 @@
     <string name="crash_report_copied">Отчёт скопирован.</string>
     <string name="crash_report_share_unavailable">Нет приложения для отправки отчёта.</string>
     <string name="crash_report_error">Не удалось открыть отчёт о сбое. Попробуйте снова в настройках.</string>
+    <string name="allowance_section_kanji">Кандзи</string>
+    <string name="allowance_section_words">Слова</string>
+    <string name="allowance_section_grammar">Грамматика</string>
+    <string name="allowance_section_counters">Счётные суффиксы</string>
+    <string name="allowance_sections_one">«%1$s»</string>
+    <string name="allowance_sections_two">«%1$s» и «%2$s»</string>
+    <string name="allowance_sections_many">«%1$s» и «%2$s»</string>
+    <string name="allowance_sections_list">%1$s», «%2$s</string>
+    <plurals name="allowance_reserved">
+        <item quantity="one">До %2$s новые элементы оставлены для раздела %1$s</item>
+        <item quantity="few">До %2$s новые элементы оставлены для разделов %1$s</item>
+        <item quantity="many">До %2$s новые элементы оставлены для разделов %1$s</item>
+        <item quantity="other">До %2$s новые элементы оставлены для разделов %1$s</item>
+    </plurals>
 </resources>

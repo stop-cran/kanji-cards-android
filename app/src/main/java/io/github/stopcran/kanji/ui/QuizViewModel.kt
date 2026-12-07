@@ -36,7 +36,9 @@ import io.github.stopcran.kanji.data.newKanjiInStack
 import io.github.stopcran.kanji.data.stacks
 import io.github.stopcran.kanji.data.toQuizCard
 import io.github.stopcran.kanji.data.toEntity
-import io.github.stopcran.kanji.data.allowanceCapture
+import io.github.stopcran.kanji.data.startAllowance
+import io.github.stopcran.kanji.core.srs.AllowanceHolds
+import io.github.stopcran.kanji.core.srs.AllowanceSection
 import io.github.stopcran.kanji.data.sessionTelemetry
 import io.github.stopcran.kanji.data.focusStatus
 import io.github.stopcran.kanji.data.toSrs
@@ -69,6 +71,9 @@ class QuizViewModel(
     var ui: QuizUi by mutableStateOf(QuizUi.Loading)
         private set
     var contentLanguage by mutableStateOf("en")
+        private set
+    /** Set when the P2 hold (#163) limits this ordinary session's new kanji. */
+    var heldNotice: HeldAllowanceNotice? by mutableStateOf(null)
         private set
 
     private var sourceId = ""
@@ -107,8 +112,9 @@ class QuizViewModel(
         quizCards = all.map { it.toQuizCard() }
         app.db.reviews().states(sourceId, Stacks.stateId(stack), StudyMode.Quiz.name).forEach { states[it.kanji] = it.toSrs() }
 
-        val allowance = app.db.allowanceCapture(app.settings, sourceId, Instant.now())
+        val allowance = app.db.startAllowance(app.settings, sourceId, AllowanceSection.Kanji, Instant.now(), extra)
         val budget = allowance.allowance.remaining
+        var floorApplied = false
         val capacity = app.db.focusStatus(app.settings, sourceId, stack, all, System.currentTimeMillis())?.capacity
         val newEligible = all.newKanjiInStack(stack)
         val items = if (extra) {
@@ -121,10 +127,15 @@ class QuizViewModel(
             val padding = pad(base, minimum - base.size, all)
             QueueMeta.of(queued) + QueueMeta.padding(padding, owners, base.size) to base + padding
         } else {
-            val queued = QueueBuilder.build(all.map { it.kanji }, states, Instant.now(), minOf(budget, capacity ?: budget), newEligible = newEligible)
-            QueueMeta.of(queued) to queued.map { it.kanji }
+            val now = Instant.now()
+            val built = AllowanceHolds.build(allowance.hold, budget) { limit, rnd ->
+                QueueBuilder.build(all.map { it.kanji }, states, now, minOf(limit, capacity ?: limit), rnd = rnd, newEligible = newEligible)
+            }
+            floorApplied = built.floorApplied
+            heldNotice = HeldAllowanceNotice.of(allowance.hold)
+            QueueMeta.of(built.queue) to built.queue.map { it.kanji }
         }
-        val telemetry = app.db.sessionTelemetry(sourceId, extra, items.first, allowance)
+        val telemetry = app.db.sessionTelemetry(sourceId, extra, items.first, allowance, floorApplied = floorApplied)
         session = trackSession(QuizSession(items.second, { it }), sourceId, stack, StudyMode.Quiz.name, extra, telemetry)
         showNext()
     }

@@ -126,10 +126,11 @@ class ListeningStudy(
             encode(state), if (study) "study" else "graded", now.toEpochMilli(),
             ListeningPolicy.estimatedMs(audio.durationMs), newReservation = !study && !reviewed,
         )
+        val allowance = admissionAllowance(encounter.newReservation, sourceId, now)
         dao.putEncounter(encounter)
         db.startSingleItemSession(
             events, StudySessionEntity(id, sourceId, LISTENING_STACK, LISTENING_MODE, study || extra, now.toEpochMilli()),
-            sessionRoute(extra),
+            sessionRoute(extra), allowance = allowance, section = "listening",
         )
         return id
     }
@@ -303,4 +304,8 @@ class ListeningStudy(
     }
 
     private fun encode(state: ListeningAttempt) = json.encodeToString(ListeningAttempt.serializer(), state)
+
+    /** The allowance capture recorded with a new-item admission, which reserves the shared pool (#163). */
+    private suspend fun admissionAllowance(reserves: Boolean, sourceId: String, now: java.time.Instant): AllowanceCapture? =
+        if (reserves) db.allowanceCapture(settings, sourceId, now, zone()) else null
 }

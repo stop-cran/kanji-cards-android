@@ -66,7 +66,8 @@ private data class Look(val container: Color, val content: Color, val mark: Stri
 const val NO_ANSWER = ""
 
 @Composable
-internal fun SessionRemaining(count: Int) {
+internal fun SessionRemaining(count: Int, held: HeldAllowanceNotice? = null) {
+    HeldAllowanceNote(held)
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,

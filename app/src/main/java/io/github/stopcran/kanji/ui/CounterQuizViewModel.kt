@@ -14,7 +14,9 @@ import io.github.stopcran.kanji.core.counters.CounterGrader
 import io.github.stopcran.kanji.core.counters.CounterIndex
 import io.github.stopcran.kanji.core.counters.CounterMode
 import io.github.stopcran.kanji.core.counters.CounterOptions
+import io.github.stopcran.kanji.core.counters.CounterQueuePlan
 import io.github.stopcran.kanji.core.counters.CounterQueueRequest
+import io.github.stopcran.kanji.core.srs.AllowanceHolds
 import io.github.stopcran.kanji.core.counters.CounterQueues
 import io.github.stopcran.kanji.core.counters.CounterResult
 import io.github.stopcran.kanji.core.counters.CounterSpacing
@@ -89,6 +91,10 @@ class CounterQuizViewModel(private val data: CounterRepository, sessions: StudyS
     private var session = QuizSession<String>(emptyList(), { it })
     private var started = false
 
+    /** Set when the P2 hold (#163) limits this ordinary session's new cards. */
+    var heldNotice: HeldAllowanceNotice? by mutableStateOf(null)
+        private set
+
     fun ensureStarted(
         mode: CounterMode, extra: Boolean, group: CounterGroup = CounterGroup.All, scope: CounterScope = CounterScope.All,
     ) {
@@ -101,22 +107,32 @@ class CounterQuizViewModel(private val data: CounterRepository, sessions: StudyS
     private suspend fun start(extra: Boolean, group: CounterGroup, scope: CounterScope) {
         sourceId = data.sourceId
         val now = Instant.now()
-        val snapshot = data.snapshot(sourceId, mode, now)
+        val snapshot = data.snapshot(sourceId, mode, now, extra)
         index = snapshot.index.inScope(group, scope)
         if (index.ids(mode).isEmpty()) {
+            snapshot.allowance?.let { data.unstartedDecision(sourceId, it) }
             ui = CounterUi.Empty(CounterEmptyReason.Selection)
             return
         }
+        heldNotice = if (extra) null else HeldAllowanceNotice.of(snapshot.allowance?.hold)
         states += snapshot.states
         val choose = if (mode == CounterMode.Choose) states else snapshot.choose
         val limit = if (extra) data.practiceMinimum() else null
         val spacing = CounterSpacing(snapshot.recent)
-        val plan = CounterQueues.plan(index, CounterQueueRequest(mode, states, choose, now, snapshot.budget, limit, spacing = spacing))
-        val queue = plan.queue
+        var plan: CounterQueuePlan? = null
+        val built = AllowanceHolds.build(snapshot.allowance?.hold.takeUnless { extra }, snapshot.budget) { budget, rnd ->
+            CounterQueues.plan(index, CounterQueueRequest(mode, states, choose, now, budget, limit, rnd = rnd, spacing = spacing))
+                .also { plan = it }.queue
+        }
+        val final = checkNotNull(plan)
+        val queue = final.queue
+        val allowance = snapshot.allowance
         val telemetry = SessionTelemetry(
             snapshot.provenance, if (extra) SessionRoute.Extra else SessionRoute.Ordinary, QueueMeta.of(queue),
-            snapshot.allowance?.snapshot, snapshot.allowance?.reservations.orEmpty(),
-            plan.sessionDecisions(UUID.randomUUID().toString(), spacing), SchedulingPolicy.counterVersions(),
+            allowance?.snapshot, allowance?.reservations.orEmpty(),
+            listOfNotNull(allowance?.decision(sourceId, built.floorApplied)) +
+                final.sessionDecisions(UUID.randomUUID().toString(), spacing),
+            allowance?.policies(SchedulingPolicy.counterVersions()) ?: SchedulingPolicy.counterVersions(),
         )
         session = trackSession(QuizSession(queue.map { it.kanji }, { it }), sourceId, COUNTER_STACK, mode.mode.name, extra, telemetry)
         showNext()

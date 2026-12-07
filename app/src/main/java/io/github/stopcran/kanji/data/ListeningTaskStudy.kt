@@ -91,18 +91,21 @@ class ListeningTaskStudy(
         val state = ListeningTaskAttempt(phase = if (study) "study" else "listen", describedStudy = described,
             optionOrder = if (study) null else ListeningTaskPolicy.shuffledOptions(captured.task))
         val prior = queue.states[taskId] ?: SrsState()
+        val reserves = !study && prior.phase == CardPhase.New
+        val allowance = admissionAllowance(reserves, sourceId, now)
         dao.putEncounter(ListeningTaskEncounterEntity(
             id, sourceId, taskId, captured.task.exposureId, requireNotNull(sync.acceptedBranch), sync.acceptedRevision,
             requireNotNull(sync.acceptedContentVersion), captured.json, captured.contentHash, requireNotNull(captured.mediaHash),
             captured.task.policyVersion, JsonObject(words.associate { it.word to JsonPrimitive(it.body) }).toString(),
             encode(state), if (study) "study" else "graded", null, now.toEpochMilli(), requireNotNull(captured.estimatedMs),
-            newReservation = !study && prior.phase == CardPhase.New,
+            newReservation = reserves,
         ))
         dao.pin(captured.assetHashes.map { ListeningAssetPinEntity(sourceId, "encounter", id, it) })
         db.startSingleItemSession(
             events, StudySessionEntity(id, sourceId, LISTENING_STACK, LISTENING_MODE, study || extra, now.toEpochMilli()),
             sessionRoute(extra),
             Provenance(sourceId, sync.acceptedBranch, sync.acceptedContentVersion, sync.acceptedRevision),
+            allowance, section = "listening",
         )
         id
     }
@@ -263,4 +266,8 @@ class ListeningTaskStudy(
     }
 
     private fun encode(state: ListeningTaskAttempt) = json.encodeToString(ListeningTaskAttempt.serializer(), state)
+
+    /** The allowance capture recorded with a new-item admission, which reserves the shared pool (#163). */
+    private suspend fun admissionAllowance(reserves: Boolean, sourceId: String, now: java.time.Instant): AllowanceCapture? =
+        if (reserves) db.allowanceCapture(settings, sourceId, now, zone()) else null
 }

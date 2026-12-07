@@ -1104,4 +1104,16 @@
     <string name="crash_report_copied">Crash report copied.</string>
     <string name="crash_report_share_unavailable">No app is available to share the report.</string>
     <string name="crash_report_error">Could not access the crash report. Try again from Settings.</string>
+    <string name="allowance_section_kanji">Kanji</string>
+    <string name="allowance_section_words">Words</string>
+    <string name="allowance_section_grammar">Grammar</string>
+    <string name="allowance_section_counters">Counters</string>
+    <string name="allowance_sections_one">%1$s</string>
+    <string name="allowance_sections_two">%1$s and %2$s</string>
+    <string name="allowance_sections_many">%1$s and %2$s</string>
+    <string name="allowance_sections_list">%1$s, %2$s</string>
+    <plurals name="allowance_reserved">
+        <item quantity="one">New items are reserved for %1$s until %2$s</item>
+        <item quantity="other">New items are reserved for %1$s until %2$s</item>
+    </plurals>
 </resources>

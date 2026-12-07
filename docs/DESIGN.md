@@ -129,6 +129,8 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   selection, allowances and record-on-advance remain unchanged.
   Home uses the same "X due, Y new" summary as Kanji and Words: due reviews are summed across actionable modes,
   while eligible per-mode new opportunities are summed and capped by the remaining shared content allowance.
+  Under a P2 hold (#163) each mode row uses Counters' available share with the one-item floor, and the summary cap is
+  `max(available, floor budget)` so it agrees with the rows.
   This is not a count of unique exercises or a separate budget; detailed shared-limit guidance stays separate.
   Cross-mode spacing (#164, `counter-xmode-v1`, `core/counters/CounterSpacing.kt`): a sentence answered canonically in another
   Counter mode within H = 48 h (`atMs >= now - H`; exactly H ago still counts, H + 1 ms does not) is held, read with the
@@ -384,6 +386,26 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   locked modes add no opportunities, and due reviews remain uncapped.
   Listening additionally limits introductions/time and reserves repository slots before recorded introductions.
   Home's backlog notice is explicitly for content; expanded help shows each pool's remaining amount and reason separately.
+- **Deficit-priority sharing (#163, P2, `alloc-p2-v1`, `core/srs/AllowanceHolds.kt`, `data/AllowanceHoldData.kt`):** the shared
+  repository allowance is split between four sections: Kanji (every Kanji stack and mode), Words, Grammar and Counters. Kana, Reading
+  and Listening are not sections and are never held; Reading/Listening admissions still reserve the pool and record a `not-section`
+  `allowance_decision`. Approved policy: share 0.1, d0 = 4, release 18:00 local, protect {Grammar, Counters}, floor 1.
+  For an ordinary start in section S before 18:00, another section W is protected iff W is in the protect set, active (a
+  `study_sessions` row, ordinary or extra, including empty starts, on one of the last 8 local dates), introduced nothing today, has
+  eligible fresh items (distinct uncharged items its ordinary queues could introduce under saved scope and gates), its last
+  first-time charge is at least d0 local days ago, and that deficit is strictly longer than S's (never introduced = infinity; infinity is
+  not longer than infinity). held = sum over protected W of min(max(1, floor(0.1 x total)), eligibleFresh(W));
+  available(S) = max(0, remaining - held). All inputs come from one transaction with one instant and zone (`introductionsByMode`,
+  `sessionStartsByMode`, `chargedItems`).
+  Floor: a held ordinary build that is empty with `available` is rebuilt with the same seed and min(remaining, 1), so a hold never
+  empties a start that `remaining` would fill; due reviews are never held. Extra practice, Practice more and the Grammar targeted
+  start (an extra route without an allowance budget) are never held and keep charging the shared allowance as before.
+  The same function feeds session starts, Home and Counter Home rows (floor evaluated per mode row) and reminders (each section's
+  own `available`); projections never persist. Every held-evaluated ordinary start records an `allowance_decision` in its
+  `session_start` transaction; a user-tapped Start that writes no session (blocked/no content) records one with a null session.
+  When a hold limits a session, its new-item area (above the remaining-count line, or above the empty-session text) shows the
+  localized note "New items are reserved for Counters until 6:00 PM" (`HeldAllowanceNotice`; section names joined by resources,
+  release time in the composed locale's short format). Home rows show only the held counts, without the note.
 - **Weekly study days (#94):** the home indicator counts distinct local dates, Monday through Sunday, with
   persisted answers in built-in Kana or the selected repository. Overlapping modes/scripts/sources count once;
   unrelated repositories are excluded. It observes review history directly, including writes completing after
@@ -1239,11 +1261,11 @@ Compact payload keys (version 1; mandatory unless ranked):
 
 | Kind | Keys |
 | --- | --- |
-| `session_start` | `src` source, `br` branch, `cv` content version, `rev` revision, `rt` route, `stk` stack, `md` mode, `pol` policy map (`q`, `p`, ...); optional rank 1 `rs` reservations `[{k,n}]`, rank 2 `al` allowance `{b, wl, bf, cap, due, it, tot, rem}` |
+| `session_start` | `src` source, `br` branch, `cv` content version, `rev` revision, `rt` route, `stk` stack, `md` mode, `pol` policy map (`q`, `p`, ..., `a: alloc-p2-v1` when a hold was evaluated); optional rank 1 `rs` reservations `[{k,n}]`, rank 2 `al` allowance `{b, wl, bf, cap, due, it, tot, rem}` plus `hld`/`av` when held-evaluated |
 | `answered_attempt` | `it` item, `md` mode, `rd` reading, `g` grade, `can` canonical, `og` origin (`due`/`new`/`relearn`/`padding`/`borrowed`/`extra-overdue`/`extra-fresh`/`extra-upcoming`), `pos` queue position, `own` owner stack, `chg` charged to allowance |
 | `queue_decision` candidate | `t:"c"`, `pol`, `rt`, `it`, `md`, `act` action, `nw` new, `du` original due, `urg` urgency, `od` days overdue, `h` horizon hours, `ovr` override, `mld` max late days, `om` other mode, `oa` other answered at |
 | `queue_decision` summary | `t:"s"`, `pol`, `rt`, `md`, `n` considered, `w` written, `ov` overflow, `q` queue size; optional rank 1 `ac` action counts |
-| `allowance_decision` | `pol`, `pl` pool, `src`, `sec` section, `d0`, `sh` share, `rh` release hour, `tot`, `rem`, `hld` held, `av` available, `rsn` reason, `ovr` override; optional rank 1 `w` sections `[[sec, active, it, ds, ef, prot, held]]`, rank 2 `rs` |
+| `allowance_decision` | `pol`, `pl` pool, `src`, `sec` section, `d0`, `sh` share, `rh` release hour, `tot`, `rem`, `hld` held, `av` available, `rsn` reason (`held`, `none`, `released`, `not-section`), `ovr` override, `fl` floor applied; optional rank 1 `w` sections `[[sec, active, it, ds, ef, prot, held]]` (`ds` null = never introduced, `ef` null = not counted), rank 2 `rs` |
 | `overflow` | `n` total, `k` counts by kind; optional rank 1 `s` `[[sessionId, n]]` |
 
 ## 9. Known gaps and evolution

@@ -38,7 +38,11 @@ import io.github.stopcran.kanji.data.newKanjiInStack
 import io.github.stopcran.kanji.data.recordKanjiReview
 import io.github.stopcran.kanji.data.stacks
 import io.github.stopcran.kanji.data.toEntity
-import io.github.stopcran.kanji.data.allowanceCapture
+import io.github.stopcran.kanji.data.startAllowance
+import io.github.stopcran.kanji.data.unstartedDecision
+import androidx.room.withTransaction
+import io.github.stopcran.kanji.core.srs.AllowanceHolds
+import io.github.stopcran.kanji.core.srs.AllowanceSection
 import io.github.stopcran.kanji.data.sessionTelemetry
 import io.github.stopcran.kanji.data.meaningLearned
 import io.github.stopcran.kanji.data.toSrs
@@ -98,6 +102,9 @@ class DrawViewModel(private val app: Services, private val recognizer: InkRecogn
         private set
     var modelState: ModelState by mutableStateOf(ModelState.Unknown)
         private set
+    /** Set when the P2 hold (#163) limits this ordinary session's new kanji. */
+    var heldNotice: HeldAllowanceNotice? by mutableStateOf(null)
+        private set
 
     private var sourceId = ""
     private var stack = Stacks.ALL
@@ -155,12 +162,14 @@ class DrawViewModel(private val app: Services, private val recognizer: InkRecogn
         app.db.reviews().states(sourceId, Stacks.stateId(stack), StudyMode.Draw.name).forEach { states[it.kanji] = it.toSrs() }
         val ids = DrawGate.eligible(drawable.map { it.kanji }, states, app.db.meaningLearned(app.settings, sourceId, stack))
         if (rejectFreshDrawingIfChanged(source, capturedSourceId)) return
+        val allowance = app.db.startAllowance(app.settings, sourceId, AllowanceSection.Kanji, Instant.now(), extra)
         if (ids.isEmpty() && !extra) {
+            app.db.withTransaction { app.schedulingEvents.unstartedDecision(sourceId, allowance, System.currentTimeMillis()) }
             ui = DrawUi.Empty(DrawEmptyReason.UnlockBlocked)
             return
         }
-        val allowance = app.db.allowanceCapture(app.settings, sourceId, Instant.now())
-        val budget = allowance.allowance.remaining
+        heldNotice = HeldAllowanceNotice.of(allowance.hold)
+        var floorApplied = false
         val newEligible = drawable.newKanjiInStack(stack)
         val (queue, items) = if (extra) {
             val minimum = app.settings.practiceMinimum()
@@ -169,13 +178,17 @@ class DrawViewModel(private val app: Services, private val recognizer: InkRecogn
             val padding = pad(base, minimum - base.size, all)
             QueueMeta.of(queued) + QueueMeta.padding(padding, owners, base.size) to base + padding
         } else {
-            val queued = QueueBuilder.build(ids, states, Instant.now(), budget, newEligible = newEligible)
-            QueueMeta.of(queued) to queued.map { it.kanji }
+            val now = Instant.now()
+            val built = AllowanceHolds.build(allowance.hold, allowance.allowance.remaining) { budget, rnd ->
+                QueueBuilder.build(ids, states, now, budget, rnd = rnd, newEligible = newEligible)
+            }
+            floorApplied = built.floorApplied
+            QueueMeta.of(built.queue) to built.queue.map { it.kanji }
         }
         if (rejectFreshDrawingIfChanged(source, capturedSourceId)) return
         modelState = ModelState.Downloading
         viewModelScope.launch { modelState = recognizer.prepare() }
-        val telemetry = app.db.sessionTelemetry(sourceId, extra, queue, allowance)
+        val telemetry = app.db.sessionTelemetry(sourceId, extra, queue, allowance, floorApplied = floorApplied)
         session = trackSession(QuizSession(items, { it }, confirm = false), sourceId, stack, StudyMode.Draw.name, extra, telemetry)
         showNext()
     }

@@ -34,7 +34,8 @@ import io.github.stopcran.kanji.core.words.Advancement
 import io.github.stopcran.kanji.data.counterIndex
 import io.github.stopcran.kanji.data.counterModeStates
 import io.github.stopcran.kanji.data.counterSpacedModes
-import io.github.stopcran.kanji.data.newAllowance
+import io.github.stopcran.kanji.data.heldAllowance
+import io.github.stopcran.kanji.core.srs.AllowanceSection
 import io.github.stopcran.kanji.data.counterStates
 import io.github.stopcran.kanji.data.COUNTER_STACK
 import io.github.stopcran.kanji.data.AdvancementKey
@@ -120,13 +121,16 @@ internal fun rememberCounterHome(app: Services, group: CounterGroup = CounterGro
                         val durableStates = stateByMode.mapValues { (mode, states) ->
                             states.filterKeys { DurableReviewKey(COUNTER_STACK, it, mode.mode.name, "") in durableKeys }
                         }
-                        val budget = app.db.newAllowance(app.settings, source.id, now).remaining
+                        val held = app.db.heldAllowance(app.settings, source.id, AllowanceSection.Counters, now)
+                        // A floored row can still introduce one card while the held share is 0.
+                        val budget = maxOf(held.available, held.hold?.floorBudget ?: 0)
+                        val rows = app.db.counterModeStates(source.id, index, held.allowance.remaining, now, held.hold)
                         CounterHome(
-                            index.cards.size + index.expressions.size, app.db.counterModeStates(source.id, index, budget, now), budget,
+                            index.cards.size + index.expressions.size, rows, budget,
                             index.files.mapNotNull { f -> f.article?.let { it to articleLabel } }.toMap(),
                             CounterScope.entries.associateWith { counterProgress(allIndex, stateByMode, it, group, now) },
                             CounterAdvancement(now, CounterScope.entries.associateWith { counterProgress(allIndex, durableStates, it, group, now) }),
-                            app.db.counterSpacedModes(source.id, index, budget, now),
+                            app.db.counterSpacedModes(source.id, index, held.available, now),
                         )
                     }
                 }
