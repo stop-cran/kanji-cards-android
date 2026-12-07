@@ -62,12 +62,29 @@ object PayloadEncoder {
         return value.substring(0, end)
     }
 
+    /**
+     * [clamp] to [maxChars], then shortened further until the JSON-encoded string body (without quotes, after escaping)
+     * is at most [maxBytes] UTF-8 bytes. Bounds a mandatory code by bytes so its worst case is provable.
+     */
+    fun clampEncoded(value: String?, maxChars: Int, maxBytes: Int): String? {
+        var s = clamp(value, maxChars) ?: return null
+        while (bytes(JsonPrimitive(s).toString()) - 2 > maxBytes) s = clamp(s, s.length - 1)!!
+        return s
+    }
+
     /** A real as an integer in thousandths; non-finite values become null. */
     fun milli(value: Double?): Long? = value?.takeIf { it.isFinite() }?.let { (it * 1000).roundToLong() }
 
     fun bytes(text: String): Int = text.toByteArray(Charsets.UTF_8).size
 
-    fun encode(draft: PayloadDraft): String {
+    fun encode(draft: PayloadDraft): String = encode(draft, emptyList(), null)
+
+    /**
+     * [encode] where, after optional trimming, the mandatory fields [nullable] (key to loss bit) are set to JSON `null` in
+     * order until the payload fits, each OR-ing its bit into the integer field [lossKey] (#165 Phase B `session_start`
+     * v2). With a non-empty [nullable] the shortening loop is unreachable by contract: still not fitting throws.
+     */
+    fun encode(draft: PayloadDraft, nullable: List<Pair<String, Int>>, lossKey: String?): String {
         val fields = LinkedHashMap<String, JsonElement>()
         draft.fields.forEach { fields[it.key] = it.value }
         val full = JsonObject(fields).toString()
@@ -78,12 +95,32 @@ object PayloadEncoder {
             if (fits() || trimArray(fields, field, fits)) return truncated()
             fields.remove(field.key)
         }
+        if (nullable.isNotEmpty()) {
+            nullUntilFits(fields, nullable, requireNotNull(lossKey) { "nullable fields need a loss key" }, fits)
+            check(fits()) { "payload exceeds $MAX_PAYLOAD_BYTES bytes after nulling provenance" }
+            return truncated()
+        }
         while (!fits()) {
             val key = fields.keys.maxByOrNull { longestString(fields.getValue(it)) }
             if (key == null || longestString(fields.getValue(key)) == 0) break
             fields[key] = shortenLongest(fields.getValue(key))
         }
         return truncated()
+    }
+
+    /** Sets each non-null [nullable] field to JSON `null` in order, OR-ing its bit into [lossKey], until [fits]. */
+    private fun nullUntilFits(
+        fields: MutableMap<String, JsonElement>,
+        nullable: List<Pair<String, Int>>,
+        lossKey: String,
+        fits: () -> Boolean,
+    ) {
+        nullable.filter { (name, _) -> fields[name] != null && fields[name] != JsonNull }.forEach { (name, bit) ->
+            if (fits()) return
+            fields[name] = JsonNull
+            val loss = (fields[lossKey] as? JsonPrimitive)?.content?.toInt() ?: 0
+            fields[lossKey] = JsonPrimitive(loss or bit)
+        }
     }
 
     /** Shortens an optional array field one element at a time (keeping at least one); true once the payload fits. */

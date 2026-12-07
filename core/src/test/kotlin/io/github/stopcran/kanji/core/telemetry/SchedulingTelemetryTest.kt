@@ -40,21 +40,97 @@ class SchedulingTelemetryTest {
     )
 
     @Test
-    fun maximalAsciiSessionStartKeepsEveryMandatoryValue() {
+    fun overLimitProvenanceIsNullNeverClampedAndCountedInLn() {
         val json = maximalSessionStart().encode()
         fits(json)
         val o = obj(json)
-        assertEquals(s(64), o["src"]!!.jsonPrimitive.content)
-        assertEquals(s(48), o["br"]!!.jsonPrimitive.content)
-        assertEquals(s(40), o["cv"]!!.jsonPrimitive.content)
-        assertEquals(s(40), o["rev"]!!.jsonPrimitive.content)
+        listOf("src", "br", "cv", "rev").forEach { assertEquals(it, JsonNull, o[it]) }
+        assertEquals(15, o["ln"]!!.jsonPrimitive.content.toInt())
         assertEquals("targeted", o["rt"]!!.jsonPrimitive.content)
         assertEquals(s(32), o["stk"]!!.jsonPrimitive.content)
         assertEquals(s(24), o["md"]!!.jsonPrimitive.content)
         assertEquals(SchedulingPolicy.QUEUE, o["pol"]!!.jsonObject["q"]!!.jsonPrimitive.content)
         assertEquals(SchedulingPolicy.PACING, o["pol"]!!.jsonObject["p"]!!.jsonPrimitive.content)
+        assertEquals(15, SessionStartPayload.loss(json))
+    }
+
+    private val counterPolicies = SchedulingPolicy.withAllocation(SchedulingPolicy.counterVersions())
+    private val rev40 = "0123456789abcdef0123456789abcdef01234567"
+
+    private fun counterStart(src: String?, br: String?, cv: String?, rev: String?, allowance: AllowanceSnapshot? = null) = SessionStartPayload(
+        Provenance(src, br, cv, rev), SessionRoute.Ordinary, "counters", "CounterExpression", allowance, emptyList(), counterPolicies,
+    )
+
+    @Test
+    fun longSourceAndBranchAreNullWithLn3() {
+        val o = obj(counterStart(s(140), s(100), "v1", rev40).encode())
+        assertEquals(JsonNull, o["src"])
+        assertEquals(JsonNull, o["br"])
+        assertEquals("v1", o["cv"]!!.jsonPrimitive.content)
+        assertEquals(rev40, o["rev"]!!.jsonPrimitive.content)
+        assertEquals(3, o["ln"]!!.jsonPrimitive.content.toInt())
+    }
+
+    @Test
+    fun cjkVersionAtTheLimitIsExactAndOneUnitOverIsNull() {
+        val exact = obj(counterStart("o/r", "main", s(40, '語'), rev40).encode())
+        assertEquals(s(40, '語'), exact["cv"]!!.jsonPrimitive.content)
+        assertEquals(0, exact["ln"]!!.jsonPrimitive.content.toInt())
+        val over = obj(counterStart("o/r", "main", s(41, '語'), rev40).encode())
+        assertEquals(JsonNull, over["cv"])
+        assertEquals(4, over["ln"]!!.jsonPrimitive.content.toInt())
+        assertEquals(8, obj(counterStart("o/r", "main", "v", "ABC").encode())["ln"]!!.jsonPrimitive.content.toInt())
+    }
+
+    private val fixtureAllowance = AllowanceSnapshot(20, "Normal", 0.5, 100, 50, 5, 20, 15, held = 2, available = 13)
+
+    /**
+     * docs/C2-POLICIES.md §9.5 item 6: the committed 352-byte fixture through the real v2 encoder: 64-char `src`, 48-char
+     * `br`, 40-CJK `cv` (nulled by the budget, `ln` = 4), 40-hex `rev`, Counter `CounterExpression` with the Counter `pol`
+     * map; the optional `rs` and allowance are trimmed (`truncated`).
+     */
+    @Test
+    fun budgetNullsCvFirstInTheCommitted352ByteFixture() {
+        val json = counterStart(s(64), s(48), s(40, '語'), rev40, fixtureAllowance).encode()
+        val o = obj(json)
+        assertEquals(352, PayloadEncoder.bytes(json))
+        assertEquals(JsonNull, o["cv"])
+        assertEquals(4, o["ln"]!!.jsonPrimitive.content.toInt())
+        assertEquals(s(64), o["src"]!!.jsonPrimitive.content)
+        assertEquals(s(48), o["br"]!!.jsonPrimitive.content)
+        assertEquals(rev40, o["rev"]!!.jsonPrimitive.content)
         assertEquals(true, o[PayloadEncoder.TRUNCATED_KEY]!!.jsonPrimitive.content.toBoolean())
-        assertNull("reservations are dropped before the allowance snapshot", o["rs"])
+    }
+
+    @Test
+    fun budgetNullingFollowsCvBrRevSrcOrder() {
+        val long = SessionStartPayload(
+            Provenance(s(64, 'é'), s(48, 'é'), s(40, '語'), rev40), SessionRoute.Targeted, s(32, '語'), s(24, '語'),
+            fixtureAllowance, emptyList(), counterPolicies,
+        )
+        val o = obj(long.encode().also(::fits))
+        val ln = o["ln"]!!.jsonPrimitive.content.toInt()
+        // Nulling stops as soon as the payload fits, and each nulled field precedes every kept one in the fixed order.
+        val order = listOf("cv" to 4, "br" to 2, "rev" to 8, "src" to 1)
+        val nulled = order.map { (k, bit) -> (o[k] == JsonNull).also { assertEquals(k, it, ln and bit != 0) } }
+        assertEquals(nulled.sortedDescending(), nulled)
+        assertTrue(nulled[0] && nulled[1])
+    }
+
+    @Test
+    fun allNullV2SessionStartWithMaximalCodesFitsWithoutShortening() {
+        val policies = (1..6).associate { "k${it}x" to s(20, '語') }
+        val json = SessionStartPayload(
+            Provenance(s(65), s(49), s(41), "x"), SessionRoute.Targeted, s(32, '語'), s(24, '語'),
+            AllowanceSnapshot(99999, s(24), 0.123456, 99999, 99999, 99999, 99999, 99999, 99999, 99999), maxReservations, policies,
+        ).encode()
+        fits(json)
+        val o = obj(json)
+        // Codes are bounded by encoded bytes: 32 B for `stk` and 24 B for `md`, i.e. 10 and 8 CJK characters.
+        assertEquals(s(10, '語'), o["stk"]!!.jsonPrimitive.content)
+        assertEquals(s(8, '語'), o["md"]!!.jsonPrimitive.content)
+        assertFalse(o.containsKey("rs"))
+        assertEquals(15, o["ln"]!!.jsonPrimitive.content.toInt())
     }
 
     @Test

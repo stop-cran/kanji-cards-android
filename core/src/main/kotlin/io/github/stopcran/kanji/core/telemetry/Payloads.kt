@@ -17,8 +17,11 @@ sealed interface SchedulingPayload {
     fun encode(): String
 
     companion object {
-        /** `payloadVersion` of every payload defined here. */
-        const val VERSION = 1
+        /**
+         * Global `payloadVersion` of new rows. Version 2 (#165 Phase B) adds the shadow kinds and the exact-or-null
+         * `session_start` provenance with `ln`; every other kind keeps its version-1 shape.
+         */
+        const val VERSION = 2
 
         const val MAX_RESERVATIONS = 4
         const val MAX_SECTIONS = 12
@@ -73,41 +76,73 @@ data class SessionStartPayload(
 ) : SchedulingPayload {
     override val kind get() = SchedulingEventKind.SESSION_START
 
-    override fun encode(): String = PayloadEncoder.encode(
-        PayloadDraft().apply {
-            put("src", PayloadEncoder.text(provenance.sourceId, SchedulingPayload.ID_CHARS))
-            put("br", PayloadEncoder.text(provenance.branch, SchedulingPayload.BRANCH_CHARS))
-            put("cv", PayloadEncoder.text(provenance.contentVersion, SchedulingPayload.VERSION_CHARS))
-            put("rev", PayloadEncoder.text(provenance.contentRevision, SchedulingPayload.VERSION_CHARS))
-            put("rt", route.code)
-            put("stk", PayloadEncoder.text(stack, SchedulingPayload.STACK_CHARS))
-            put("md", PayloadEncoder.text(mode, SchedulingPayload.MODE_CHARS))
-            put("pol", policyObject(policies))
-            optional("rs", 1, reservations(reservations))
-            if (allowance != null) {
-                optional("al", 2, buildJsonObject {
-                    put("b", allowance.base)
-                    put("wl", PayloadEncoder.clamp(allowance.weekdayLevel, SchedulingPayload.CODE_CHARS))
-                    put("bf", PayloadEncoder.milli(allowance.backlogFactor))
-                    put("cap", allowance.capacity)
-                    put("due", allowance.due)
-                    put("it", allowance.introducedToday)
-                    put("tot", allowance.total)
-                    put("rem", allowance.remaining)
-                    allowance.held?.let { put("hld", it) }
-                    allowance.available?.let { put("av", it) }
-                })
-            }
-        },
-    )
-
-    private fun policyObject(map: Map<String, String>): JsonObject = buildJsonObject {
-        map.entries.take(MAX_POLICIES).forEach { (k, v) -> put(PayloadEncoder.clamp(k, 3)!!, PayloadEncoder.clamp(v, POLICY_CHARS)) }
+    /**
+     * Version 2 (#165 Phase B, docs/C2-POLICIES.md §9.5 item 6): each provenance field is exact or JSON `null`, never
+     * clamped. A value over its limit is `null` and its bit is set in `ln` (1 src, 2 br, 4 cv, 8 rev); when the payload
+     * still exceeds the limit after optional trimming, `cv`, `br`, `rev`, `src` are nulled in that order. `stk`, `md` and the
+     * `pol` entries are bounded by encoded bytes, so the all-null payload always fits and mandatory shortening is unreachable.
+     */
+    override fun encode(): String {
+        val src = provenance.sourceId?.takeIf { it.length <= SchedulingPayload.ID_CHARS }
+        val br = provenance.branch?.takeIf { it.length <= SchedulingPayload.BRANCH_CHARS }
+        val cv = provenance.contentVersion?.takeIf { it.length <= SchedulingPayload.VERSION_CHARS }
+        val rev = provenance.contentRevision?.takeIf { REVISION.matches(it) }
+        var loss = 0
+        if (provenance.sourceId != null && src == null) loss = loss or LOSS_SRC
+        if (provenance.branch != null && br == null) loss = loss or LOSS_BR
+        if (provenance.contentVersion != null && cv == null) loss = loss or LOSS_CV
+        if (provenance.contentRevision != null && rev == null) loss = loss or LOSS_REV
+        return PayloadEncoder.encode(
+            PayloadDraft().apply {
+                put("src", JsonPrimitive(src))
+                put("br", JsonPrimitive(br))
+                put("cv", JsonPrimitive(cv))
+                put("rev", JsonPrimitive(rev))
+                put("ln", loss)
+                put("rt", route.code)
+                put("stk", PayloadEncoder.clampEncoded(stack, SchedulingPayload.STACK_CHARS, SchedulingPayload.STACK_CHARS))
+                put("md", PayloadEncoder.clampEncoded(mode, SchedulingPayload.MODE_CHARS, SchedulingPayload.MODE_CHARS))
+                put("pol", policyObject(policies))
+                optional("rs", 1, reservations(reservations))
+                if (allowance != null) optional("al", 2, allowanceObject(allowance))
+            },
+            listOf("cv" to LOSS_CV, "br" to LOSS_BR, "rev" to LOSS_REV, "src" to LOSS_SRC),
+            "ln",
+        )
     }
 
-    private companion object {
-        const val MAX_POLICIES = 6
-        const val POLICY_CHARS = 20
+    private fun allowanceObject(allowance: AllowanceSnapshot): JsonObject = buildJsonObject {
+        put("b", allowance.base)
+        put("wl", PayloadEncoder.clamp(allowance.weekdayLevel, SchedulingPayload.CODE_CHARS))
+        put("bf", PayloadEncoder.milli(allowance.backlogFactor))
+        put("cap", allowance.capacity)
+        put("due", allowance.due)
+        put("it", allowance.introducedToday)
+        put("tot", allowance.total)
+        put("rem", allowance.remaining)
+        allowance.held?.let { put("hld", it) }
+        allowance.available?.let { put("av", it) }
+    }
+
+    private fun policyObject(map: Map<String, String>): JsonObject = buildJsonObject {
+        map.entries.take(MAX_POLICIES).forEach { (k, v) ->
+            put(PayloadEncoder.clampEncoded(k, 3, 3)!!, PayloadEncoder.clampEncoded(v, POLICY_CHARS, POLICY_CHARS))
+        }
+    }
+
+    companion object {
+        const val LOSS_SRC = 1
+        const val LOSS_BR = 2
+        const val LOSS_CV = 4
+        const val LOSS_REV = 8
+        private const val MAX_POLICIES = 6
+        private const val POLICY_CHARS = 20
+        private val REVISION = Regex("^[0-9a-f]{40}$")
+
+        /** The `ln` bits of an encoded v2 `session_start`; 0 when absent or not an integer. */
+        fun loss(payloadJson: String): Int = runCatching {
+            (kotlinx.serialization.json.Json.parseToJsonElement(payloadJson) as JsonObject)["ln"]?.let { (it as JsonPrimitive).content.toInt() }
+        }.getOrNull() ?: 0
     }
 }
 

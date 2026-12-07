@@ -38,8 +38,11 @@ object SchedulingEventKind {
     /** One upserted row per local day counting rows dropped by the rate cap ([SchedulingRateCap]). */
     const val OVERFLOW = "overflow"
 
-    // Reserved for Phase B: "shadow_concept". Not implemented; blocked until #162 fixes the target-history rule and
-    // the factor derivation.
+    /** Phase B (#165, docs/C2-POLICIES.md §9.1): the c7d0 shadow decision of one covered answer. Never read by scheduling. */
+    const val SHADOW_CONCEPT = "shadow_concept"
+
+    /** Phase B (§9.2): the session's snapshot capture, written once when the approval registry has a genuine revision. */
+    const val SHADOW_CAPTURE = "shadow_capture"
 
     val DECISIONS: Set<String> = setOf(QUEUE_DECISION, ALLOWANCE_DECISION)
 }
