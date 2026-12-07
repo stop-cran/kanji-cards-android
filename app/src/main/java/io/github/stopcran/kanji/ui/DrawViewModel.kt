@@ -31,6 +31,7 @@ import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.srs.Stacks
 import io.github.stopcran.kanji.core.srs.StudyMode
 import io.github.stopcran.kanji.data.DrawingLog
+import io.github.stopcran.kanji.data.savedDrawing
 import io.github.stopcran.kanji.data.KanjiEntity
 import io.github.stopcran.kanji.data.ReviewLogEntity
 import io.github.stopcran.kanji.data.inStack
@@ -288,7 +289,12 @@ class DrawViewModel(private val app: Services, private val recognizer: InkRecogn
             val outcome = DrawGrader.outcome(candidates, q.card.kanji, match, strokeLookalike = byStrokes)
             val guess = byStrokes ?: if (outcome == DrawOutcome.NotRecognized && strokes.isNotEmpty()) lookalikeFromCandidates(candidates, q.card.kanji) else null
             val lookalike = guess?.let { g -> app.db.content().kanji(sourceId).firstOrNull { it.kanji == g }.let { Lookalike(g, it?.title, it != null) } }
-            if (app.settings.saveDrawings.value && !q.trace) DrawingLog.save(app.context, q.card.kanji, canvasPx, strokes, outcome, match, candidates)
+            if (app.settings.saveDrawings.value && !q.trace) {
+                withContext(Dispatchers.IO) {
+                    val recording = match.savedDrawing(q.card.kanji, canvasPx, strokes, outcome, candidates)
+                    DrawingLog.save(app.context, recording.withReference(ref))
+                }
+            }
             ui = DrawUi.Answer(q.card, q.remaining, ref, strokes, canvasPx, outcome, match, candidates != null, lookalike, q.trace)
         }
     }

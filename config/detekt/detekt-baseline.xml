@@ -40,7 +40,6 @@
     <ID>InstanceOfCheckForException:InkRecognizer.kt$InkRecognizer$e is CancellationException</ID>
     <ID>LongMethod:ContentParser.kt$ContentParser$fun parse(files: Map&lt;String, ByteArray&gt;): ParsedContent</ID>
     <ID>LongParameterList:Brush.kt$(pts: List&lt;Offset&gt;, color: Color, peak: Float, endWidth: Float, rough: Float, blur: Float = 0f)</ID>
-    <ID>LongParameterList:DrawingLog.kt$DrawingLog$(context: Context, kanji: String, canvasPx: Float, strokes: List&lt;List&lt;TimedPt&gt;&gt;, outcome: DrawOutcome, match: MatchResult, candidates: List&lt;String&gt;?)</ID>
     <ID>LongParameterList:HomeData.kt$( inStack: List&lt;KanjiEntity&gt;, words: List&lt;io.github.stopcran.kanji.data.WordEntity&gt;, levels: Map&lt;String, Int?&gt;, wordStack: WordStack, s: StateSet, n4Unlocked: Boolean, dismissedMs: Long, now: Instant, nowMs: Long, )</ID>
     <ID>LongParameterList:HomeData.kt$StateSet.Companion$( quiz: Map&lt;String, SrsState&gt;?, draw: Map&lt;String, SrsState&gt;?, on: Map&lt;String, SrsState&gt;?, kun: Map&lt;String, SrsState&gt;?, jp: Map&lt;String, SrsState&gt;?, en: Map&lt;String, SrsState&gt;?, rd: Map&lt;String, SrsState&gt;?, )</ID>
     <ID>LongParameterList:HomeScreen.kt$HomeActions$( val onSettings: () -&gt; Unit, val onCards: () -&gt; Unit, val onWordCards: () -&gt; Unit, val onKanjiPage: () -&gt; Unit, val onWordsPage: () -&gt; Unit, val onCountersPage: () -&gt; Unit, val onCounters: (io.github.stopcran.kanji.core.counters.CounterMode, extra: Boolean) -&gt; Unit, val onQuiz: (extra: Boolean) -&gt; Unit, val onDraw: (extra: Boolean) -&gt; Unit, val onReadings: (extra: Boolean) -&gt; Unit, val onWords: (WordDirection, extra: Boolean) -&gt; Unit, )</ID>
@@ -90,7 +89,6 @@
     <ID>MaxLineLength:DrawViewModel.kt$DrawViewModel$val grade = session.answer(a.card.kanji, a.outcome != DrawOutcome.NotRecognized, weak = a.outcome == DrawOutcome.Mistakes, countsAsCorrect = a.outcome == DrawOutcome.Clean).grade</ID>
     <ID>MaxLineLength:DrawViewModel.kt$DrawViewModel$val guess = byStrokes ?: if (outcome == DrawOutcome.NotRecognized &amp;&amp; strokes.isNotEmpty()) lookalikeFromCandidates(candidates, q.card.kanji) else null</ID>
     <ID>MaxLineLength:DrawViewModel.kt$DrawViewModel$val updated = fsrs.review(states[a.card.kanji] ?: SrsState(), grade, now, fuzzSeed = Fsrs.seed(a.card.kanji, StudyMode.Draw.name, states[a.card.kanji]?.reps ?: 0))</ID>
-    <ID>MaxLineLength:DrawingLog.kt$DrawingLog$fun</ID>
     <ID>MaxLineLength:EndHook.kt$abs(refTurn) &gt;= HOOK_REF &amp;&amp; !sameSide(drawn, HOOK_MIN) &amp;&amp; !(sameSide(drawnLong, HOOK_LONG_MIN) &amp;&amp; drawnLong.tail &lt;= HOOK_LONG_TAIL) -&gt; IssueType.MissingHook</ID>
     <ID>MaxLineLength:Fsrs.kt$Fsrs$*</ID>
     <ID>MaxLineLength:HomeData.kt$HomeMode.Readings to ModeState.of(cards.size &gt;= 2, "Needs at least 2 kanji in this stack", rq.count { !it.isNew }, rq.count { it.isNew }, readings(true).isNotEmpty(), locked)</ID>

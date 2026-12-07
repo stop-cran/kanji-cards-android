@@ -920,6 +920,23 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
 
 ## 6. Drawing and the matcher
 
+- **Opt-in diagnostic export:** Settings' existing Handwriting data switch records nonempty checked Kanji recall and Kana
+  attempts locally; Kana includes tracing, explicitly tagged `trace` so it cannot be confused with unaided recall. Empty give-ups
+  are not samples. The existing Export saved drawings action uses Android's document picker to save a ZIP (including on release
+  builds without USB debugging); saving or subsequently sharing it is explicit, never an automatic upload. Export does not clear
+  originals or alter learning history. Its EN/RU explanation covers Kana/voiced marks and the handwriting privacy boundary.
+  Each JSON retains legacy `kanji`, `strokes` ([x,y,t] in canvas pixels/ms), `canvasPx`, `outcome`, issues and candidates.
+  New records add exact, unjittered grading `reference` ([x,y] in `referenceBox` = 109 units), matcher stroke counts/fit cost,
+  issue fault IDs and, for Kana, `kana` context (script, full kana, mode, trace). The composed reference includes dakuten/handakuten
+  and yoon geometry; an empty reference explicitly exposes missing assets instead of fabricating strokes.
+  Records are written on IO and atomically renamed from unique temporary names, so export never includes partial writes or
+  overwrites two attempts saved in the same millisecond. Write failures are logged without changing grading.
+  To diagnose an exported sample, unzip it locally and feed each `reference` point and the first two coordinates of each raw
+  `strokes` point to `StrokeMatcher.match`; the matcher normalizes pixel geometry itself. Compare returned issue types and
+  0-based indexes against the saved 1-based `refStroke`/`drawnStroke`, preserving mark strokes and excluding `kana.trace = true`
+  from unaided-hand fixtures. The existing `RealDrawingsTest` shows the raw-point fixture pattern; Kana needs its captured
+  reference rather than a content-repository Kanji lookup. Captured verdicts are diagnostic evidence, not proof they were correct.
+
 - Drawing keeps the selected brush family (Dot, Chisel, Soft, Ink) from Settings. One subtle randomized look is fixed for each drawing
   session across all cards and answer views: thickness, chisel angle, taper, smoothing, Ink texture/softness, and independent small hue
   (±2–4°) and brightness (±1–5 RGB levels) shifts around deep indigo `#1A237E`. These affect only rendering, never the recorded points or stroke grading.

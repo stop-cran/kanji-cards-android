@@ -22,6 +22,9 @@ import io.github.stopcran.kanji.core.srs.Fsrs
 import io.github.stopcran.kanji.core.srs.QueueBuilder
 import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.data.ReviewLogEntity
+import io.github.stopcran.kanji.data.DrawingLog
+import io.github.stopcran.kanji.data.savedDrawing
+import io.github.stopcran.kanji.data.SavedKana
 import io.github.stopcran.kanji.data.ReviewStateEntity
 import io.github.stopcran.kanji.data.allowanceCapture
 import io.github.stopcran.kanji.data.answered
@@ -239,6 +242,12 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
             val match = matcher.match(reference, points)
             val candidates = if (strokes.isEmpty()) emptyList() else recognizer.candidates(strokes)
             val outcome = DrawGrader.outcome(candidates, question.card.kana, match)
+            if (app.settings.saveDrawings.value) {
+                val recording = match.savedDrawing(question.card.kana, canvasPx, strokes, outcome, candidates)
+                    .withReference(reference)
+                    .copy(kana = SavedKana(script.id, question.card.kana, mode.name, question.trace))
+                withContext(Dispatchers.IO) { DrawingLog.save(app.context, recording) }
+            }
             ui = KanaStudyUi.DrawAnswer(
                 question.card,
                 reference,

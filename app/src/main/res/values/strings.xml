@@ -646,8 +646,8 @@
     <string name="reminder_schedule_description">Only when cards are due and you have not studied today. If you ignore them, the gaps grow (1, 2, 4, 7, 14 days) and then they stop until you study again.</string>
     <string name="voice_input_description">Adds a microphone button to meaning quizzes and Japanese-to-meaning word quizzes. Recognition runs only on this device; audio is never sent or saved, and there is no online fallback. The option appears only when an on-device recognizer supports the selected language.</string>
     <string name="trace_new_kanji">Trace new kanji first (light reference, practice only)</string>
-    <string name="drawings_private_storage">Off by default. When on, each checked drawing (strokes, kanji, result) is stored only in the app\'s private storage. Nothing is uploaded.</string>
-    <string name="drawings_backup_warning">Drawings are also included in Android\'s automatic backup, but uninstalling the app deletes them, so export a copy first.</string>
+    <string name="drawings_private_storage">Off by default. Saves checked Kanji and Kana drawings, including voiced marks and Kana tracing, with strokes, reference and grading details in private app storage. Nothing is uploaded automatically.</string>
+    <string name="drawings_backup_warning">Export a ZIP to Downloads or another location you choose, then share it for diagnosis. Exports contain your handwriting. Android backup may include saved drawings; uninstalling deletes the private originals.</string>
     <string name="export_progress">Export progress</string>
     <string name="progress_export_description">Review states, answer history, session boundaries, Grammar responses and settings as JSON in a ZIP. Keep exports private.</string>
     <string name="app_version">App version %1$s (%2$s)</string>
