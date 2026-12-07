@@ -419,7 +419,8 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
   comparing it unchanged with imported groups worked only while the real corpus had no new gates.
 - **Scheduling telemetry (#165):** write `scheduling_events` only via `SchedulingEventWriter` inside the subject's Room transaction
   (session insert or canonical `review_log` insert); never catch its failure. Non-null `sessionId` must exist in `study_sessions`
-  and `(sessionId, seq)` is unique: the analyzer rejects orphans and duplicates. Export v9 adds the member; update the analyzer with it.
+  and `(sessionId, seq)` is unique: the analyzer rejects orphans and duplicates. Export v9 adds the member and v10 `scheduling_ledger.json` plus mandatory `eventsTruncated`; update the analyzer
+  with every payload/export change. Production concept registries are empty, so every `shadow_concept` is `v` and no `shadow_capture` exists.
 - **Room:** list columns are joined with `SEP` (`\u001F`); use `joinSep()`/`splitSep()`. `review_log.id` is auto-generated, so pass `0`.
   Chained Room migrations retain the original `user_version` and identity until the entire chain succeeds. Validate
   historical identities against the original version, not an intermediate migration target; preserve queued-v22 extras
