@@ -278,7 +278,9 @@ class GrammarQuizViewModel(
             else -> SessionRoute.Ordinary
         }
         heldNotice = if (extra) null else HeldAllowanceNotice.of(study.allowance?.hold)
-        val telemetry = app.db.sessionTelemetry(sourceId, extra, QueueMeta.of(queue), study.allowance, route, study.floorApplied)
+        val telemetry = app.db.sessionTelemetry(
+            sourceId, extra, QueueMeta.of(queue), study.allowance, route, study.floorApplied, shadowDomain = "g",
+        )
         session = trackSession(QuizSession(queue.map { it.kanji }, { it }), sourceId, GRAMMAR_STACK, StudyMode.Grammar.name, extra, telemetry)
         showNext()
     }
@@ -373,7 +375,7 @@ class GrammarQuizViewModel(
 
     private fun record(answer: GrammarUi.Answer, grade: Grade) {
         val now = Instant.now()
-        val attempt = attempt(answer.exercise.id, states[answer.exercise.id]?.phase.let { it == null || it == CardPhase.New })
+        val previous = states[answer.exercise.id]
         val updated = fsrs.review(
             states[answer.exercise.id] ?: SrsState(),
             grade,
@@ -382,6 +384,7 @@ class GrammarQuizViewModel(
             fuzzSeed = Fsrs.seed(answer.exercise.id, StudyMode.Grammar.name, states[answer.exercise.id]?.reps ?: 0),
         )
         states[answer.exercise.id] = updated
+        val attempt = shadowAttempt(answer.exercise.id, "g", grade.value, previous, updated, now, answer.type)
         val detail = GrammarResponseEntity(
             reviewLogId = 0,
             sourceId = sourceId,
@@ -400,7 +403,7 @@ class GrammarQuizViewModel(
             )
             val error = app.db.recordGrammarAnswer(
                 app.settings, updated.toEntity(sourceId, GRAMMAR_STACK, answer.exercise.id, StudyMode.Grammar), log, detail, focusTicket,
-                events = app.schedulingEvents, attempt = attempt,
+                events = app.schedulingEvents, attempt = attempt, shadows = app.shadows,
             )
             if (error != null) {
                 Log.e("GrammarFocus", "Could not record focus progress: $error")

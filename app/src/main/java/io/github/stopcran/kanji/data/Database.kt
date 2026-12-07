@@ -764,6 +764,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun sourceAcceptance(): SourceAcceptanceDao
     abstract fun reading(): ReadingDao
     abstract fun schedulingEvents(): SchedulingEventDao
+    abstract fun shadow(): ShadowDao
 }
 
 /** Typing-only spelling hints (#153); the epoch forces a reimport so hints reach caches of unchanged revisions. */

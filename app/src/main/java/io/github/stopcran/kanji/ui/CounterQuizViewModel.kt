@@ -133,6 +133,7 @@ class CounterQuizViewModel(private val data: CounterRepository, sessions: StudyS
             listOfNotNull(allowance?.decision(sourceId, built.floorApplied)) +
                 final.sessionDecisions(UUID.randomUUID().toString(), spacing),
             allowance?.policies(SchedulingPolicy.counterVersions()) ?: SchedulingPolicy.counterVersions(),
+            capture = data.shadowCapture(sourceId),
         )
         session = trackSession(QuizSession(queue.map { it.kanji }, { it }), sourceId, COUNTER_STACK, mode.mode.name, extra, telemetry)
         showNext()
@@ -232,7 +233,7 @@ class CounterQuizViewModel(private val data: CounterRepository, sessions: StudyS
 
     private fun record(id: String, grade: Grade) {
         val now = Instant.now()
-        val attempt = attempt(id, states[id]?.phase.let { it == null || it == CardPhase.New })
+        val previous = states[id]
         val cap = if (mode in listOf(CounterMode.Type, CounterMode.Expression, CounterMode.Reading)) null
             else Fsrs.GUESSABLE_FIRST_SUCCESS_DAYS
         val updated = fsrs.review(
@@ -240,6 +241,7 @@ class CounterQuizViewModel(private val data: CounterRepository, sessions: StudyS
             firstSuccessCapDays = cap, fuzzSeed = Fsrs.seed(id, mode.mode.name, states[id]?.reps ?: 0),
         )
         states[id] = updated
+        val attempt = shadowAttempt(id, "c", grade.value, previous, updated, now)
         val record = ReviewRecord(updated, sourceId, COUNTER_STACK, id, mode.mode, grade, now, reviewSessionId, attempt = attempt)
         recordSession { data.record(record) }
     }

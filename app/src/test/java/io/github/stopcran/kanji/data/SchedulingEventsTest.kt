@@ -135,6 +135,27 @@ class SchedulingEventsTest {
     }
 
     @Test
+    fun answerPairIsAdmittedOnlyWhenBothRowsFitTheDailyCap() = runBlocking<Unit> {
+        val since = now.minusSeconds(86_400).toEpochMilli()
+        listOf(SchedulingRateCap.DAY_CAP - 2 to true, SchedulingRateCap.DAY_CAP - 1 to false, SchedulingRateCap.DAY_CAP to false)
+            .forEach { (filled, admitted) ->
+                val fresh = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+                val freshWriter = RoomSchedulingEventWriter(fresh, clock)
+                fresh.withTransaction {
+                    repeat(filled) { freshWriter.write(attempt("f", it + 1)) }
+                    val (a, b) = freshWriter.writePair(attempt("p", 1), attempt("p", 2))
+                    assertEquals("filled $filled", admitted, a != null && b != null)
+                    assertEquals("filled $filled", admitted, a != null || b != null)
+                }
+                val dao = fresh.schedulingEvents()
+                assertEquals("filled $filled", if (admitted) SchedulingRateCap.DAY_CAP else filled, dao.eventsOn("2026-11-20", since))
+                val overflow = dao.overflowOn("2026-11-20")?.let { OverflowPayload.decode(it.payloadJson).total } ?: 0
+                assertEquals("filled $filled", if (admitted) 0 else 2, overflow)
+                fresh.close()
+            }
+    }
+
+    @Test
     fun exportAtCapStreamsTheNewestRowsWithinTheAnalyzerLimits() = runBlocking<Unit> {
         val dao = db.schedulingEvents()
         val payload = io.github.stopcran.kanji.core.telemetry.AllowanceDecisionPayload(

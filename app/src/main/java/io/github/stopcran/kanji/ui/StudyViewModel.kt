@@ -3,7 +3,13 @@ package io.github.stopcran.kanji.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.stopcran.kanji.core.quiz.QuizSession
+import io.github.stopcran.kanji.core.concept.QueuedShadow
+import io.github.stopcran.kanji.core.srs.CardPhase
+import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.telemetry.AttemptTelemetry
+import io.github.stopcran.kanji.core.telemetry.ShadowCapturePayload
+import java.time.Instant
+import java.time.ZoneId
 import io.github.stopcran.kanji.core.telemetry.QueueMeta
 import io.github.stopcran.kanji.core.telemetry.SessionTelemetry
 import io.github.stopcran.kanji.data.ReviewLogEntity
@@ -81,6 +87,7 @@ abstract class StudyViewModel(
     private var writeJob: Job? = null
     private var queueMeta: Map<String, QueueMeta> = emptyMap()
     private var nextSeq = 1
+    private var capture: ShadowCapturePayload? = null
     protected val reviewSessionId: String get() = checkNotNull(id) { "Study session has not started" }
     protected fun registeredCapturedSourceId(): String? =
         registeredRoute?.let { route -> registry?.capturedSourceId(route) }
@@ -105,7 +112,8 @@ abstract class StudyViewModel(
         val row = StudyStart(UUID.randomUUID().toString(), sourceId, stack, mode, extra, System.currentTimeMillis(), telemetry)
         id = row.id
         queueMeta = telemetry?.queue.orEmpty()
-        nextSeq = 1 + telemetry?.decisions.orEmpty().size
+        nextSeq = telemetry?.firstAnswerSeq ?: 1
+        capture = telemetry?.capture
         counts = { session.answered to session.correct }
         val start = persist { store.start(row) }
         start.join()
@@ -125,6 +133,23 @@ abstract class StudyViewModel(
      */
     protected fun attempt(key: String, isNew: Boolean, canonical: Boolean = true): AttemptTelemetry =
         AttemptTelemetry(nextSeq++, queueMeta[key] ?: QueueMeta.unplanned(isNew), canonical)
+
+    /**
+     * Telemetry of a scored Grammar/Counter answer: a covered one (canonical, grade >= 2) also queues its c7d0 shadow
+     * inputs, whose row takes the next sequence number (#165 Phase B, docs/C2-POLICIES.md §8.1).
+     */
+    @Suppress("LongParameterList")
+    protected fun shadowAttempt(
+        key: String, domain: String, grade: Int, pre: SrsState?, post: SrsState, at: Instant, prompt: String? = null,
+    ): AttemptTelemetry {
+        val isNew = pre?.phase.let { it == null || it == CardPhase.New }
+        if (grade < 2) return attempt(key, isNew)
+        val shadow = QueuedShadow(
+            domain, capture, at.toEpochMilli(), ZoneId.systemDefault().id, pre, post, pre?.reps ?: 0,
+            production = false, prompt = prompt,
+        )
+        return AttemptTelemetry(nextSeq, queueMeta[key] ?: QueueMeta.unplanned(isNew), true, shadow).also { nextSeq += 2 }
+    }
 
     /** A practice-only confirmation that advanced the session without a review log (`canonical = false`). */
     @Suppress("LongParameterList")

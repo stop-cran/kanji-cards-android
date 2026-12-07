@@ -46,6 +46,9 @@ interface CounterRepository {
 
     /** Records the `allowance_decision` of a user-tapped Start that wrote no session row (#163). */
     suspend fun unstartedDecision(sourceId: String, allowance: AllowanceCapture) = Unit
+
+    /** The #165 Phase B shadow_capture of a counter session (domain c); null without a registry approval. */
+    suspend fun shadowCapture(sourceId: String): io.github.stopcran.kanji.core.telemetry.ShadowCapturePayload? = null
 }
 
 /** One consistent read for a counter session; [allowance] and [provenance] feed its session_start row. */
@@ -83,6 +86,8 @@ class RoomCounterRepository(
             db.counterCrossModeAnswers(sourceId, mode, now),
         )
     }
+
+    override suspend fun shadowCapture(sourceId: String) = db.shadowCapture(sourceId, "c")
 
     override suspend fun unstartedDecision(sourceId: String, allowance: AllowanceCapture) = db.withTransaction {
         events.unstartedDecision(sourceId, allowance, System.currentTimeMillis())

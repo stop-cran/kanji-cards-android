@@ -105,6 +105,10 @@ interface SchedulingEventWriter {
 
     /** Writes [events] in order; equivalent to calling [write] for each. */
     suspend fun writeAll(events: List<SchedulingEventDraft>): List<Long?> = events.map { write(it) }
+
+    /** Writes two rows that are admitted or dropped together (the attempt and its shadow row, §10.2). */
+    suspend fun writePair(first: SchedulingEventDraft, second: SchedulingEventDraft): Pair<Long?, Long?> =
+        write(first) to write(second)
 }
 
 /** Telemetry off: used by non-interference tests comparing scheduling with and without the Room writer. */
@@ -117,39 +121,61 @@ class RoomSchedulingEventWriter(
     private val clock: Clock = Clock.systemDefaultZone(),
 ) : SchedulingEventWriter {
     override suspend fun write(event: SchedulingEventDraft): Long? {
+        val day = day(event)
+        if (!SchedulingRateCap.admits(event.payload.kind, day.counts)) {
+            overflow(day, listOf(event))
+            return null
+        }
+        return insert(day, event)
+    }
+
+    /** §10.2: the pair is admitted only if both rows fit under the day cap; otherwise both are counted in `overflow`. */
+    override suspend fun writePair(first: SchedulingEventDraft, second: SchedulingEventDraft): Pair<Long?, Long?> {
+        val day = day(first)
+        if (day.counts.events + 2 > SchedulingRateCap.DAY_CAP) {
+            overflow(day, listOf(first, second))
+            return null to null
+        }
+        return insert(day, first) to insert(day(second), second)
+    }
+
+    private class Day(val atMs: Long, val localDate: String, val zone: String, val counts: SchedulingRateCap.DayCounts)
+
+    private suspend fun day(event: SchedulingEventDraft): Day {
         check(db.inTransaction()) { "scheduling events must be written inside the subject's Room transaction" }
         val dao = db.schedulingEvents()
         val zone: ZoneId = clock.zone
         val atMs = event.atMs ?: clock.millis()
         val localDate = Instant.ofEpochMilli(atMs).atZone(zone).toLocalDate().toString()
         val since = atMs - DAY_WINDOW_MS
-        val today = SchedulingRateCap.DayCounts(dao.eventsOn(localDate, since), dao.decisionsOn(localDate, since))
-        val zoneId = PayloadEncoder.clamp(zone.id, SchedulingRetention.MAX_ZONE_CHARS)!!
-        val payload = event.payload
-        if (!SchedulingRateCap.admits(payload.kind, today)) {
-            val existing = dao.overflowOn(localDate)
-            val counts = OverflowPayload.decode(existing?.payloadJson).add(payload.kind, event.sessionId)
-            if (existing == null) {
-                dao.insert(
-                    SchedulingEventEntity(
-                        sessionId = null, decisionId = null, seq = 0, atMs = atMs, localDate = localDate, zone = zoneId,
-                        kind = SchedulingEventKind.OVERFLOW, reviewLogId = null, payloadVersion = SchedulingPayload.VERSION,
-                        payloadJson = counts.encode(),
-                    ),
-                )
-            } else {
-                dao.update(existing.copy(payloadJson = counts.encode()))
-            }
-            return null
-        }
-        return dao.insert(
-            SchedulingEventEntity(
-                sessionId = event.sessionId, decisionId = event.decisionId, seq = seq(event), atMs = atMs, localDate = localDate,
-                zone = zoneId, kind = payload.kind, reviewLogId = event.reviewLogId, payloadVersion = SchedulingPayload.VERSION,
-                payloadJson = payload.encode(),
-            ),
-        )
+        val counts = SchedulingRateCap.DayCounts(dao.eventsOn(localDate, since), dao.decisionsOn(localDate, since))
+        return Day(atMs, localDate, PayloadEncoder.clamp(zone.id, SchedulingRetention.MAX_ZONE_CHARS)!!, counts)
     }
+
+    private suspend fun overflow(day: Day, events: List<SchedulingEventDraft>) {
+        val dao = db.schedulingEvents()
+        val existing = dao.overflowOn(day.localDate)
+        val counts = events.fold(OverflowPayload.decode(existing?.payloadJson)) { c, e -> c.add(e.payload.kind, e.sessionId) }
+        if (existing == null) {
+            dao.insert(
+                SchedulingEventEntity(
+                    sessionId = null, decisionId = null, seq = 0, atMs = day.atMs, localDate = day.localDate, zone = day.zone,
+                    kind = SchedulingEventKind.OVERFLOW, reviewLogId = null, payloadVersion = SchedulingPayload.VERSION,
+                    payloadJson = counts.encode(),
+                ),
+            )
+        } else {
+            dao.update(existing.copy(payloadJson = counts.encode()))
+        }
+    }
+
+    private suspend fun insert(day: Day, event: SchedulingEventDraft): Long = db.schedulingEvents().insert(
+        SchedulingEventEntity(
+            sessionId = event.sessionId, decisionId = event.decisionId, seq = seq(event), atMs = day.atMs,
+            localDate = day.localDate, zone = day.zone, kind = event.payload.kind, reviewLogId = event.reviewLogId,
+            payloadVersion = SchedulingPayload.VERSION, payloadJson = event.payload.encode(),
+        ),
+    )
 
     /**
      * Callers number rows in their own order; a session resumed after process death restarts its counter, so a row never

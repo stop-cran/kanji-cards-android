@@ -65,7 +65,18 @@ data class SessionTelemetry(
     val decisions: List<SessionDecision> = emptyList(),
     /** The `pol` map of the `session_start` row. */
     val policies: Map<String, String> = SchedulingPolicy.versions(),
-)
+    /** The #165 Phase B shadow_capture, written after the decisions; null for an empty registry or uncovered section. */
+    val capture: ShadowCapturePayload? = null,
+) {
+    /** The seq of the first answer: after session_start, its decisions and the capture. */
+    val firstAnswerSeq: Int get() = 1 + decisions.size + (if (capture != null) 1 else 0)
+}
 
 /** Per-answer telemetry: [seq] is unique within the session; the writer raises it past rows already stored. */
-data class AttemptTelemetry(val seq: Int, val meta: QueueMeta, val canonical: Boolean = true)
+data class AttemptTelemetry(
+    val seq: Int,
+    val meta: QueueMeta,
+    val canonical: Boolean = true,
+    /** The queued c7d0 shadow inputs of a covered Grammar/Counter answer; its row takes [seq] + 1. */
+    val shadow: io.github.stopcran.kanji.core.concept.QueuedShadow? = null,
+)

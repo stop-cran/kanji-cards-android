@@ -50,6 +50,7 @@ fun interface ReviewStore {
 class RoomReviewStore(
     private val db: AppDatabase,
     private val events: SchedulingEventWriter = NoOpSchedulingEventWriter,
+    private val shadows: ShadowConceptEvaluator? = null,
 ) : ReviewStore {
     override suspend fun record(value: ReviewRecord) {
         val state = value.state.toEntity(value.sourceId, value.stack, value.itemId, value.mode)
@@ -58,6 +59,9 @@ class RoomReviewStore(
             value.at.toEpochMilli(), sessionId = value.sessionId,
         )
         if (value.stack == Stacks.JLPT_STATE && value.mode == StudyMode.Quiz) db.recordKanjiReview(state, log, events, value.attempt)
-        else db.withTransaction { events.answered(log, db.reviews().record(state, log), value.attempt) }
+        else db.withTransaction {
+            val shadow = shadows?.covered(log, value.attempt)
+            events.answeredWithShadow(log, db.reviews().record(state, log), value.attempt, shadow?.payload)
+        }
     }
 }

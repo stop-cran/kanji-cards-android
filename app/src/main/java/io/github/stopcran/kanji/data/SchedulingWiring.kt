@@ -18,7 +18,11 @@ import io.github.stopcran.kanji.core.telemetry.SessionDecision
 import io.github.stopcran.kanji.core.telemetry.SessionRoute
 import io.github.stopcran.kanji.core.telemetry.SessionStartPayload
 import io.github.stopcran.kanji.core.telemetry.SessionTelemetry
+import io.github.stopcran.kanji.core.concept.ConceptRegistry
+import io.github.stopcran.kanji.core.concept.ShadowCaptures
+import io.github.stopcran.kanji.core.telemetry.ShadowCapturePayload
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 
 /**
@@ -94,22 +98,26 @@ suspend fun SchedulingEventWriter.sessionStart(start: StudyStart) {
     telemetry.decisions.forEachIndexed { i, decision ->
         write(SchedulingEventDraft(start.id, decision.decisionId, i + 1, decision.payload, atMs = start.atMs))
     }
+    telemetry.capture?.let { write(SchedulingEventDraft(start.id, null, telemetry.decisions.size + 1, it, atMs = start.atMs)) }
 }
 
 /** One `answered_attempt` row joined to the review log [logId], in the review's transaction. */
 suspend fun SchedulingEventWriter.answered(log: ReviewLogEntity, logId: Long?, attempt: AttemptTelemetry?) {
-    val sessionId = log.sessionId ?: return
+    log.sessionId ?: return
     attempt ?: return
+    write(attemptDraft(log, logId, attempt))
+}
+
+/** The `answered_attempt` draft of [attempt]; [log] must have a session. */
+fun attemptDraft(log: ReviewLogEntity, logId: Long?, attempt: AttemptTelemetry): SchedulingEventDraft {
     val meta = attempt.meta
-    write(
-        SchedulingEventDraft(
-            sessionId, null, attempt.seq,
-            AnsweredAttemptPayload(
-                log.kanji, log.mode, log.reading, log.grade, attempt.canonical, meta.origin, meta.position, meta.ownerStack,
-                meta.chargedToAllowance,
-            ),
-            reviewLogId = logId, atMs = log.atMs,
+    return SchedulingEventDraft(
+        requireNotNull(log.sessionId), null, attempt.seq,
+        AnsweredAttemptPayload(
+            log.kanji, log.mode, log.reading, log.grade, attempt.canonical, meta.origin, meta.position, meta.ownerStack,
+            meta.chargedToAllowance,
         ),
+        reviewLogId = logId, atMs = log.atMs,
     )
 }
 
@@ -154,12 +162,29 @@ suspend fun AppDatabase.answeredSingleItem(
 suspend fun AppDatabase.sessionTelemetry(
     sourceId: String, extra: Boolean, queue: Map<String, QueueMeta>, allowance: AllowanceCapture?, route: SessionRoute? = null,
     floorApplied: Boolean = false,
+    shadowDomain: String? = null,
 ): SessionTelemetry = SessionTelemetry(
     provenance(sourceId), route ?: sessionRoute(extra), queue,
     allowance?.snapshot, allowance?.reservations.orEmpty(),
     listOfNotNull(allowance?.decision(sourceId, floorApplied)),
     allowance?.policies() ?: SchedulingPolicy.versions(),
+    capture = shadowDomain?.let { shadowCapture(sourceId, it) },
 )
+
+/**
+ * The session's shadow_capture (#165 Phase B, docs/C2-POLICIES.md §2.3) for Grammar (g) or Counters (c): the cached
+ * revision, accepted branch and stored effective-content fingerprint, resolved against [registry]. Null while the registry
+ * has no approval (the session is then unverified).
+ */
+suspend fun AppDatabase.shadowCapture(
+    sourceId: String, domain: String, registry: ConceptRegistry = ConceptRegistry.bundled, zone: ZoneId = ZoneId.systemDefault(),
+): ShadowCapturePayload? {
+    registry.ar ?: return null
+    val provenance = provenance(sourceId)
+    val meta = content().meta(sourceId)
+    val fp = if (domain == "g") meta?.fpg else meta?.fpc
+    return ShadowCaptures.build(registry, sourceId, domain, provenance.branch, provenance.contentRevision, fp, zone.id)
+}
 
 /**
  * The `allowance_decision` of a user-tapped Start that wrote no session row (blocked or empty), without a session ID.
