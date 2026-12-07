@@ -285,6 +285,15 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
 
 ## 3. Scheduling (FSRS-5)
 
+- **Shared concept evidence (#162, #165):** the owner approved the `c7d0` contract in
+  [C2-POLICIES.md](C2-POLICIES.md) for a future shadow-only Phase B, not a production interval
+  boost. It derives evidence from reviewed, source-bound Grammar/Counter mappings and retained
+  verified reviews, excluding the target context and preserving every existing gate and allowance.
+  Mapping artifacts and effective-content fingerprints require the separate, initially empty
+  [mapping](CONCEPT-MAPS.md) and [approval](CONCEPT-FP.md) registries; no mapping review or
+  fingerprint is established by this decision. The approved telemetry amendment requires durable
+  coverage accounting and commit-or-fail semantics, including disclosed replay limitations.
+  This documentation does not implement Phase B or establish a qualifying observation window.
 - Every recorded review goes through `Fsrs.review`; there is one `SrsState` per **(sourceId, stack, item, mode, reading)**. The key is never a title or
   position. `sourceId` is the lower-case `owner/repo`, so switching to a fork keeps separate progress.
 - **Cumulative JLPT kanji (#135):** N5 through the selected level form the review and answer-option range; only cards of the selected
