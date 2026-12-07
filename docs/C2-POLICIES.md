@@ -14,16 +14,27 @@ and [final O6 disclosure](https://github.com/stop-cran/kanji-cards-android/issue
 References to the Phase A implementation use
 `09e6d04e27ffd15b52cdc034e3d35d83678a2c03`; this document itself does not implement Phase B.
 
-- `c7d0` is approved for implementation and shadow observation, not for a production/live boost.
-  Existing eligibility, allowances, scheduling and extra-practice behavior remain unchanged.
-- The [mapping](CONCEPT-MAPS.md) and [fingerprint](CONCEPT-FP.md) registries are empty. No
-  production mapping, fingerprint, or content semantic review is implied by policy approval.
-  When no approval revision exists, omit `shadow_capture` and use the existing unverified
-  session path; do not fabricate `ar`. A genuine approval or a separately approved
-  schema/policy change is needed to supply `ar`.
-- Implementation, mapping/content review, independent implementation review, observed shadow
-  qualification and #160 calibration remain outstanding. Owner approval does not establish
-  a qualifying window or authorize release of a live trial.
+- `c7d0` is approved for implementation and shadow observation. Existing eligibility,
+  allowances, scheduling and extra-practice behavior remain unchanged by default.
+- **Owner decisions of 2026-12-07** ([decision](https://github.com/stop-cran/kanji-cards-android/issues/165#issuecomment-7489844620)):
+  - **Mapping approved.** The reviewed Grammar and Counters candidate, with the review-guide
+    corrections (one Counter concept per counter file; Grammar `ofm-scenes` split into facets;
+    exercises without a concept left unmapped), is the first genuine approval. It was authored
+    with [`ConceptReview`](CONCEPT-FP.md#review-tool) bound to `stop-cran/learning-japanese@main`
+    and is registered in [CONCEPT-MAPS.md](CONCEPT-MAPS.md) and [CONCEPT-FP.md](CONCEPT-FP.md).
+  - **Time basis: UTC and elapsed time** (§8.3). C2 evidence, qualification and replay use UTC
+    instants and UTC dates; spacing uses elapsed time (≥ 24 h) or UTC dates. No time-zone rules
+    are needed, so `tz = null` no longer makes replay inconclusive. Learner-facing daily limits
+    and reminders keep the device's local day.
+  - **Acceptance bar: sanity, not proven efficacy** (§11.1). `c7d0` is worth trying if, in
+    modelled runs, it reduces repetitive Grammar/Counter reviews without breaching the
+    guardrails (time-averaged backlog, lapses, retention at fixed probe times). Simulation
+    results are not evidence that it helps real learners.
+  - **Opt-in applied mode, conditional** (§11.2). Only if the sanity bar passes would `c7d0` ship
+    as an applied mode, off by default, for the owner's own trial. **The modelled sanity run
+    ([PR #167 at `960b146`](https://github.com/stop-cran/kanji-cards-android/pull/167)) did not pass**, so no applied mode is implemented; the next step is the owner's decision.
+- Independent implementation review, observed shadow qualification and #160 calibration remain
+  outstanding.
 - C1 remains separate: Grammar may adopt it (#157), Counters defaults to off (#158); it never
   changes existing allowance, eligibility, scope or extra-practice gates.
 
@@ -31,7 +42,7 @@ The synthetic arithmetic, byte bounds and FSRS vectors below are not learner obs
 No private learner history is contained in this policy.
 
 ## 1. Scope and invariants
-- **Shadow-only.** A decision never changes any of the following: a due date, FSRS state, queue, grade, allowance, gate, readiness or familiarity, guided focus, per-facet quota, targeted or extra-practice behaviour, or any `Random` draw.
+- **Shadow only.** A decision never changes any of the following: a due date, FSRS state, queue, grade, allowance, gate, readiness or familiarity, guided focus, per-facet quota, targeted or extra-practice behaviour, or any `Random` draw.
 - The concept signal is derived. It is never written into a sibling's state, and unseen items get no state or score.
 - **Required outputs.** Phase B will write one `shadow_capture` per eligible session start when a genuine approval revision exists, one `shadow_concept` per covered answer (§10.1), and `scheduling_ledger` updates (§10.4). With an empty approval registry, omit the capture and use the unverified path (§2.3). It will extend `session_start` with snapshot provenance. These are implementation requirements, not a claim that the rows already exist.
 
@@ -71,7 +82,7 @@ No private learner history is contained in this policy.
 - **What is read.** Inside the transaction that captures questions and state (Grammar ordinary 219–232 and targeted 153–174, and the Counter snapshot), the capture reads:
   - `sourceId`, branch, `contentVersion` and the cached revision;
   - the current-cache domain `fp` with its `fv` (§2.4) and the bundled approval-registry revision `ar`;
-  - the java.time tzdb version (§8.3);
+  - the informational `tz` label (§8.3; always null on Android, never read);
   - and resolves `mv`, set only if a registry entry with `n ≤ ar` approves (`mv`, source, domain, selected branch, `fp`).
 - **Capture branch.** `shadow_capture.br` is the selected branch when it is ≤ 17 characters, and otherwise an explicit `null` counted in the ledger's `lb`. It is never an empty string or a prefix.
 - This capture is stored in the VM snapshot and carried unchanged through restoration.
@@ -150,12 +161,12 @@ No private learner history is contained in this policy.
 ## 3. Evidence
 ### 3.1 Source and as-of set
 - Only canonical `review_log` rows are evidence. Practice-only confirmations, `scheduling_events`, prior shadow results and due dates are never evidence.
-- **Frozen inputs.** Instant `T` (ms) and zone `Z`; `D` = local date of `T` in `Z`. `HW` = the largest `review_log.id` visible before the target insert.
+- **Frozen inputs.** Instant `T` (ms); `D` = the **UTC date** of `T` (§8.3). The zone `Z` is recorded for the ledger only and never affects a decision. `HW` = the largest `review_log.id` visible before the target insert.
 - **As-of set:** rows with all of the following:
   - the same `sourceId` and stack;
   - a key in the target's concept;
   - `id ≤ HW` and `atMs ≤ T`;
-  - a local date (in `Z`) in `[D−21, D−1]`, i.e. 21 **local dates**.
+  - a UTC date in `[D−21, D−1]`, i.e. 21 **UTC dates**.
   - Rows are ordered by `(atMs, id)`.
 - **ID invariant.** Room's `autoGenerate` yields positive IDs, but SQLite does not enforce positivity.
   - `HW` = `COALESCE(MAX(id), 0)`; an empty table gives the valid `HW = 0`.
@@ -163,11 +174,11 @@ No private learner history is contained in this policy.
   - If `HW ≥ 0` and any target or mapped-concept row with `id ≤ HW` has `id ≤ 0`, the status is `v` (all counts 0).
   - So `0 ≤ ne ≤ hw` always holds.
 ### 3.2 Units (O2: context/day)
-- One unit per **(context `cx`, local date)** among the remaining rows.
+- One unit per **(context `cx`, UTC date)** among the remaining rows.
 - Outcome = the worst over all of that context's rows that day: failure if any Again, else Hard if any Hard, else success.
 - A success unit is production if any of its rows was production (Counter Type, Expression, Reading; Grammar `type`).
 - **Per-date success cap (O2 default, `k = 3`).**
-  - On each local date, at most 3 verified success units are **counted**: production first, then by `cx` bytes.
+  - On each UTC date, at most 3 verified success units are **counted**: production first, then by `cx` bytes.
   - Failure, Hard and unverified units are never capped.
   - `ns`, `nc`, `np` and `nd` use counted units only, so `ns ≤ 63`.
   - Burst check: 197 different-context Goods on D−10, plus one Good and one Again on D−11 → `ns` = 3 + 1 = 4, `nf` = 1 → 80% → `p`. Uncapped, this would be 198/199 = 99.5% → `e`.
@@ -207,7 +218,7 @@ A success unit is verified iff every row in it is verified. Unverified success u
 All counts are over the as-of rows remaining after exclusion:
 - `ne`: those rows (`≤ hw`);
 - `ni`: distinct items (≤ 200);
-- `na`: distinct local dates, any outcome (≤ 21);
+- `na`: distinct UTC dates, any outcome (≤ 21);
 - `nm`: distinct modes (≤ 5);
 - `ns`, `nh`, `nf`, `nx`: verified-success, Hard, failure and unverified-success units (each ≤ 200 × 21). `nu = ns+nh+nf+nx` (counted units after the §3.2 cap) is derived by readers, not logged;
 - `nc`: distinct contexts with ≥ 1 verified success unit;
@@ -254,13 +265,13 @@ Target rows:
         1. `sessionId` null, or `coverageStart` null: **never-written**, excluded.
         2. `sessionId` non-null, but its `study_sessions` row is missing: **unresolvable**;
            the decision is inconclusive.
-        3. Session row exists, but its `startedAtMs` has a `Z`-local date before
+        3. Session row exists, but its `startedAtMs` has a UTC date before
            `coverageStart − 2`: **pre-coverage**, excluded as never-written.
         4. Otherwise: **anchored**.
       - If any prior success is unresolvable, the row is inconclusive. Otherwise, when the
         anchor set is empty the `fr` gate is evaluable; when nonempty let `s₀` be the minimum
         `study_sessions.startedAtMs` of its anchored sessions. The gate is evaluable only if:
-        - `prunedThrough` is null or < (`Z`-local date of `s₀`) − 2; and
+        - `prunedThrough` is null or < (UTC date of `s₀`) − 2; and
         - `eventsTruncated = false`, or the `atMs` of the `truncatedBeforeId` row is < `s₀`.
         An absent, inconsistent or unavailable export marker/row is inconclusive (§10.4).
       - If **any retained** `session_start`, capture or attempt link of an anchored session
@@ -285,8 +296,8 @@ Target rows:
 | 3 | `gr` | grade ≠ Good |
 | 4 | `nr` | `pm = 0`, or the persisted pre-phase ≠ Review |
 | 5 | `fr` | G2 (§5.2) |
-| 6 | `sd` | `pl = null`, **or** `T − pl < 86 400 000`, **or** the local date of `pl` in `Z` ≥ `D` |
-| 7 | `if` | any Again on the target item, any mode, dated `D−21 … D` |
+| 6 | `sd` | `pl = null`, **or** `T − pl < 86 400 000`, **or** the UTC date of `pl` ≥ `D` |
+| 7 | `if` | any Again on the target item, any mode, UTC-dated `D−21 … D` |
 | 8 | `tu` | §5.2 |
 | 9 | `tw` | §5.2 |
 | 10 | `up` / `um` / `am` / `sm` | `st` = `v` / `u` / `a` / `s` |
@@ -311,7 +322,9 @@ Target rows:
   - O1-a (approved `c7d0`): `a = min(⌊13b/10⌋, b+30, 365, maxIntervalDays)`.
   - O1-b (unapproved comparison): `a = min(⌊(13b+5)/10⌋, b+30, 365, maxIntervalDays)`.
 - `fa = fsrs.fuzzed(a, sd)`.
-- Only when `rs = el`: `dc = fa − fb` and `ef = ⌊(2000a + b)/(2b)⌋`. #165's `counterfactualDueMs = bd + dc·86 400 000` and `appliedDueMs = bd + da` (always `bd`).
+- Only when `rs = el`: `dc = fa − fb` and `ef = ⌊(2000a + b)/(2b)⌋`. #165's `counterfactualDueMs = bd + dc·86 400 000` and `appliedDueMs = bd + da`.
+  - Shadow: `da = 0`, so `appliedDueMs = bd` and the review keeps its base due. The
+    conditional applied mode (§11.2) is not implemented.
 ### 7.3 Frozen algorithms and known-answer vectors
 - **`fz = f1` (seed and fuzz):**
   - `seed = Java String.hashCode("$item|$modeName|$vr")` over UTF-16 code units, as a signed int32 widened to Long.
@@ -350,7 +363,7 @@ Target rows:
   context/day units, at most three counted verified success units per date); O3-a
   (Hard is denominator-only, fails the current Good gate, and typed weakness blocks);
   O4-a (effective-content fingerprint and human-reviewed approval registry, no forced import);
-  O5 (shadow-only, no production/live trial); O6-a (at least 28 qualifying dates, not
+  O5 (shadow-only; the conditional applied mode of §11.2 is not implemented); O6-a (at least 28 qualifying dates, not
   necessarily consecutive, ≥ 200 evaluable and ≥ 30 `el` rows per stratum on those dates);
   O7 (≥ 2 retained, verified same-key successes with the same approved `mv`); O8
   (review/state and telemetry commit or fail together). `fz = f1` and `fc = c1` (§7.3);
@@ -375,30 +388,28 @@ Steps, in order:
 4. Run the raw skew query, then the as-of evidence, target history, links and detail rows.
    - 4a. Pre-encode the target's `answered_attempt` payload (pure and deterministic) and determine whether it is lossy (§3.4).
 5. Compute the decision (read-only), including `st = v` for a lossy target with the §6 reason precedence.
-6. Write the **unchanged precomputed** state, then the canonical log and detail, then the `answered_attempt` (the bytes from step 4a)/`shadow_concept` pair, then the ledger update (§10.4).
+6. Write the precomputed state unchanged, then the canonical log and detail, then the `answered_attempt` (the bytes from step 4a)/`shadow_concept` pair, then the ledger update (§10.4).
    - The detail's `promptType` must equal the queued value; a mismatch is unexpected → rollback.
 
 Error handling:
 - Expected states are reasons or statuses.
 - Unexpected exceptions roll the whole review back, as #165 requires.
 - `CancellationException` is rethrown.
-- The actual FSRS state is never recomputed.
+- The actual FSRS state is never recomputed or changed.
 ### 8.2 Pre-state comparison
 - `pm = 0`: no persisted row and a null VM snapshot.
 - `pm = 1`: both present and equal at Room ms precision on phase, stability and difficulty bits, reps, lapses, `lastReview` and `due`.
 - `pm = 2`: anything else, including a VM snapshot with no persisted row, or a persisted row with no VM snapshot. Equality does not prove bit-identical VM input.
 - `ph`, `pl` come from the persisted row. They are null when there is no persisted row, and `pl` is also null when `lastReview` is null.
 - `vr` = the VM's seed reps (`state?.reps ?: 0`, int32) and `sd` = its int32 seed. Both are lossless.
-### 8.3 Clocks, zone, tzdb
-- `T` is the VM's FSRS `now`, floored to ms. `Z` is frozen with it and passed to the writer.
+### 8.3 Clocks and time basis (owner decision of 2026-12-07)
+- `T` is the VM's FSRS `now`, floored to ms. `Z` is frozen with it and passed to the writer, which uses it only for the ledger's writer-local date (§10.4) and the envelope.
 - `Z.id` must be at most 40 characters. Every `ZoneId.of` result for tzdb regions (longest 32) or offsets is at most 40. A release-blocking test asserts this over `ZoneId.getAvailableZoneIds()`. Any other zone is unexpected → rollback.
-- **tzdb version.** Record the version of the java.time rules provider that `ZonedDateTime` uses: `ZoneRulesProvider.getVersions(Z.id).lastKey()`.
-  - Phase B must show on API 29 and 35 that this label identifies the rules actually used. Otherwise `tz = null`, and local-date replay is inconclusive.
-  - If `getVersions` is unavailable, returns an empty map or throws (for example for a `ZoneOffset`), then `tz = null` → inconclusive. Never a rollback.
-  - An ICU label alone is not accepted.
-  - The decision transaction re-reads it; a change since capture → `v`.
+- **UTC basis.** Every C2 evidence, gate, qualification and replay date is the **UTC date** of an instant; spacing uses elapsed time (≥ 24 h) or UTC dates. No time-zone rules are needed to reproduce a decision.
+- **`tz` is informational.** The capture keeps the `tz` field, but Android cannot prove which rules provider `ZonedDateTime` uses (hidden-API policy on API 29 and 35), so it is always `null`. A `null` (or any) `tz` neither gates verification nor makes replay inconclusive.
+- Learner-facing daily limits, allowances and reminders are outside C2 and keep the device's local day.
 ### 8.4 Two replays
-- **Evidence replay:** from canonical rows (`id ≤ HW`), the registered artifact, links, `T`, `Z` and the recorded tzdb rules, it reproduces `st` and the counts. It is inconclusive if any needed row, link, artifact or tzdb rule set is unavailable.
+- **Evidence replay:** from canonical rows (`id ≤ HW`), the registered artifact, links and `T`, it reproduces `st` and the counts using UTC dates. It is inconclusive if any needed row, link or artifact is unavailable.
 - **Decision replay:** it also uses the persisted target detail's `promptType`, and checks `sd = hash(item|mode|vr)`, `fb`, the gates from `pm`/`ph`/`pl`, and `a`, `fa`, `ef`, `dc`. Rows with `pm = 2` and row-0 rows are excluded from counterfactual analysis.
 
 ## 9. Schemas
@@ -419,7 +430,7 @@ Error handling:
 | `sd` | VM seed | int32 | never |
 | `bd` | `baseDueMs` | 0 … 9 999 999 999 999 | row 0 |
 | `dc` | (`counterfactualDueMs` − `bd`) / 86 400 000 | 0 … 36 499 (non-zero only for `el`) | row 0 |
-| `da` | `appliedDueMs` − `bd` | `0` only; any other value throws | row 0 |
+| `da` | `appliedDueMs` − `bd` | `0` (shadow); any other value throws | row 0 |
 | `b`, `fb` | base days, fuzzed | 1 … 36 500 | no day interval, or row 0 |
 | `a`, `fa` | adjusted days, fuzzed | 1 … 36 500 | before row 13, or row 0 |
 | `rf` | `requestedFactor` ×1000 | `1300` | never |
@@ -440,7 +451,7 @@ Error handling:
 | `mv` | mapping version | `[a-z0-9]{1,6}` | none bound |
 | `fz` | fuzz algorithm | `"f1"` | never |
 | `fc` | FSRS config | `"c1"` | never |
-| `tz` | java.time tzdb version | `[0-9a-z]{1,8}` | not provable or unavailable |
+| `tz` | informational time-zone rules label (§8.3) | `[0-9a-z]{1,8}` | always on Android; never gates verification or replay |
 | `ar` | approval-registry revision (§2.4) | 1 … 999 999 | never (empty registry → no capture row, §2.3) |
 | `br` | selected branch (`c2s-5r1`) | ≤ 17 ASCII chars, RepoSource branch rule | longer than 17 → explicit `null`, counted in `lb`; never `""` or a prefix |
 
@@ -481,11 +492,11 @@ Tests must export maximal, row-0 and all-null rows and round-trip them.
 ### 9.5 Owner-approved #165 Phase B amendment
 The owner approved all items below with O1 and O8. They are required future implementation, not changes already made by this documentation. Reserve a Room version in [DB-VERSIONS.md](DB-VERSIONS.md) before changing or exporting the schema.
 1. **Statuses.** `e/w/p/n/u/a` = #165's six statuses; **added** `v` (unknown provenance) and `s` (small concept).
-2. **Evidence IDs.** Optional evidence IDs and `idsTruncated` are not emitted. Reconstruction is possible only while the canonical rows, the artifact, the registry, the tzdb rules and the links remain available; otherwise replay is inconclusive.
+2. **Evidence IDs.** Optional evidence IDs and `idsTruncated` are not emitted. Reconstruction is possible only while the canonical rows, the artifact, the registry and the links remain available; otherwise replay is inconclusive.
 3. **Mandatory fields encoded as derived values:**
    - `counterfactualDueMs = bd + dc·86 400 000`;
    - `appliedDueMs = bd + da`;
-   - evidence totals = `ne`/`ni`/`na`/`nm` (days = any-outcome local dates);
+   - evidence totals = `ne`/`ni`/`na`/`nm` (days = any-outcome UTC dates);
    - `requestedFactor = rf`.
 4. **Row 0.** An explicit no-boost variant with all keys present, where the time fields `bd`/`dc`/`da`/`b`/`fb`/`a`/`fa` (and `hw` when out of range) are null.
 5. **Versioning.** New kinds under global `payloadVersion = 2`, each with its own `sv`. Under v2, `session_start` follows item 6; all other existing kinds are unchanged. Analyzer per §9.4.
@@ -546,7 +557,6 @@ The owner approved all items below with O1 and O8. They are required future impl
   - not row 0, and `rs ∉ {pm, ck}`;
   - `st ∉ {v, u, a}` and `nx = 0`;
   - its capture and every lookback link resolve at replay exactly as at decision time;
-  - `tz` is known;
   - the target itself passes §3.4 (not write-time `tl`, nor replay-time `ta`);
   - the G2 gate replay succeeds (§5.2).
 - Evaluable counts are kept per stratum, separately from coverage (`v`-share, `nx > 0` share, overflow, `id-lossy`, `tl`).
@@ -577,7 +587,7 @@ The owner approved all items below with O1 and O8. They are required future impl
   - Dates after the latest ledger row are unknown.
 - **Late writes.** A write whose writer date is before the latest ledger date increments `late` on both its own date row (when it exists) and the latest date row.
 - **State row:** `coverageStart` and `prunedThrough` (null means no pruning since coverage start).
-- **Qualifying date.** A local date `D` qualifies for stratum S iff:
+- **Qualifying date.** A **UTC date** `D` qualifies for stratum S iff (decisions and canonical rows are dated by UTC; ledger rows by writer-local date):
   1. S has ≥ 1 evaluable row on `D`;
   2. every grade-≥2 canonical row of S's domain on `D` has exactly one admitted pair;
   3. a **date row** exists for **every** date in `[D−23, D+1]` (idle date rows allowed; a date covered only by a range row does not count), with no `of > 0`, `zc` or `late > 0` (the ±2-date margin covers every `ZoneOffset`, −18 h … +18 h);
@@ -585,8 +595,8 @@ The owner approved all items below with O1 and O8. They are required future impl
   5. `coverageStart` is non-null, `D−23 ≥ coverageStart`, and `prunedThrough` is null or before `D−23`; no date in `[D−23, D+1]` lies in a `gap` range;
   6. **export completeness:** the export has `formatVersion ≥ 10` and a boolean `eventsTruncated`. `false` → complete. `true` → `D−23` must be strictly after the local date of the row `truncatedBeforeId`.
   - A missing ledger or state row, a format below 10, a missing or non-boolean `eventsTruncated`, or a `truncatedBeforeId` inconsistent with it → inconclusive. The absence of an overflow row proves nothing.
-- **Why ±2 dates suffice.** Every `ZoneOffset` lies in −18 h … +18 h, so two zones' local dates of one instant differ by at most 2 (|Δ| ≤ 36 h < 48 h).
-  - Lower side: an evidence instant has a `Z`-local date ≥ `D−21`, so its writer date in any zone is ≥ `D−23`, inside the range.
+- **Why ±2 dates suffice.** Every `ZoneOffset` lies in −18 h … +18 h, so a writer-local date and the UTC date of one instant differ by at most 1, and two zones' local dates by at most 2.
+  - Lower side: an evidence instant has a UTC date ≥ `D−21`, so its writer date in any zone is ≥ `D−22`, inside the range.
   - Upper side: an evidence row has `atMs ≤ T`. If it were written on a writer date > `D+1`, the latest ledger date would exceed `D` before the decision's own write on `D`, making that write late (`late > 0` on `D`) → `D` does not qualify.
   - Inside the range, no `zc` means one zone throughout, so dates map exactly. Idle rows have no writes and so no zone of their own. Because `zc` compares with the last non-null zone carried across them, a change hidden behind an idle stretch sets `zc` on the next written date. If that date is in the range, `D` does not qualify.
   - Cross-zone tests: UTC−12 ↔ UTC+14 and UTC−18 ↔ UTC+18 switches at `D−24`, `D−23`, `D+1` and `D+2`, each giving the predicted qualify/inconclusive result.
@@ -598,7 +608,7 @@ The owner approved all items below with O1 and O8. They are required future impl
 - The claim is limited to "identical given successful writes and unchanged input/order".
 
 ## 11. Rationale, feedback and modelled evidence
-- The 21-local-date window is a hard expiry, not a continuous-decay formula; recent Again units
+- The 21-UTC-date window is a hard expiry, not a continuous-decay formula; recent Again units
   also block strong evidence. The target's whole context is excluded, and the per-date cap limits
   a same-day burst. A no-decay comparator remains an offline calibration question, not an
   approved production policy.
@@ -614,11 +624,30 @@ The owner approved all items below with O1 and O8. They are required future impl
 - Calibration needs two things:
   - a committed, data-free harness implementing a registered `pv` with paired-state assertions;
   - the owner-authorized private local replay (#160), if an authorized export is available. Do not commit, upload, attach to issues, or copy raw learner exports or timelines to another repository. This calibration has not been performed for this policy; an unavailable export is a disclosed limitation, not synthetic learner evidence.
+### 11.1 Acceptance bar (owner decision of 2026-12-07): sanity, not efficacy
+- In modelled runs, `c7d0` applied must reduce repetitive Grammar/Counter reviews compared with
+  the base scheduler, without breaching any guardrail: time-averaged backlog, lapses, and
+  retention at fixed probe times.
+- Passing this bar shows only that the mechanism is sane in the model. It is not a claim that it
+  helps real learners, and no efficacy claim is made.
+- The legacy-history-as-verified variant (`A_lv`) caused a Grammar bunching wave in those runs
+  and is **not** permitted: only verified, retained, same-`mv` evidence counts (O7, §3.4).
+- **Result (MODELLED, [PR #167 at `960b146`](https://github.com/stop-cran/kanji-cards-android/pull/167)):** the bar was **not** met. Repetitive Grammar/Counter reviews
+  changed by +0.1% at 56 days (10/20 seeds improved) and −1.0% at 112 days (12/20 seeds),
+  against a pass bar of 16/20 seeds. All guardrails held.
+### 11.2 Opt-in applied mode (conditional; not implemented)
+- The owner's condition: only if §11.1 passes, add a learner setting, **off by default**, for the
+  owner's own trial. §11.1 did not pass, so no setting, applied due or non-zero `da` exists;
+  the next step is the owner's decision. Shadow telemetry is unaffected.
+- Design notes, should the owner later approve it: an `el` decision would write
+  `due = bd + dc` days and `da = dc·86 400 000`, which needs a re-proof of the §9.3 byte bound and
+  the `da` validators; after an extension, a same-session re-ask compares a persisted `due` that
+  differs from the VM snapshot (`pm = 2`, never `el`).
 
 ## 12. Owner decisions and disclosed alternatives
 
 The [owner's decision](https://github.com/stop-cran/kanji-cards-android/issues/162#issuecomment-7482441259)
-approves the following defaults. Alternatives remain unapproved; none authorizes a live trial.
+approves the following defaults. Alternatives remain unapproved; O5 was later given a conditional amendment (§11.2).
 
 | Decision | Approved `c7d0` selection |
 |---|---|
@@ -626,7 +655,7 @@ approves the following defaults. Alternatives remain unapproved; none authorizes
 | O2 | O2-a: exclude the target's whole context; context/day units; cap of three counted verified success units per date. |
 | O3 | O3-a: Hard counts only in the denominator, fails the current-answer Good gate, and typed weakness blocks the Grammar boost. |
 | O4 | O4-a: effective-content fingerprint and append-only approval registry with documented human semantic review; no forced reimport. CI checks the review against the committed listing, not the correctness of that listing or the review. |
-| O5 | No production/live trial. Any future trial needs a separate owner decision after the qualifying evidence, independent re-review and compounding guard. Isolated test-only candidate experiments do not authorize a learner rollout. |
+| O5 | Originally no production/live trial. **Conditionally amended by the owner on 2026-12-07:** if the §11.1 sanity bar passes, ship an opt-in applied mode, off by default, for the owner's own trial (§11.2). The bar did not pass; nothing is applied. No default-on learner rollout. |
 | O6 | O6-a: ≥ 28 qualifying dates, not necessarily consecutive, and ≥ 200 evaluable plus ≥ 30 `el` rows on those dates in each stratum. Clock, retention, truncation and misdating limitations are disclosed in §§5.2 and 10.4. |
 | O7 | At least two verified, same-key successes under the same approved `mv` and retained telemetry. Legacy, unverified, pruned and other-`mv` history cannot provide permanent proof. |
 | O8 | Review/state writes and shadow telemetry commit or fail together, preserving the surfaced failed-write path. |
@@ -696,7 +725,7 @@ The owner decision and targeted policy re-review are recorded above; they do not
   - a migrated cache (`fv`, `fp` null) through session start, review commit (`v`, no rollback) and a later import (`fv = "f1"`);
   - `HW = −1` (only IDs −2 and −1) → row 0 with `hw` null; `HW = 0` on an empty table → valid;
   - **ID exhaustion → rollback (`c2s-6`):** `HW = 2⁵³−1` or `2⁵³`, a `review_log` sequence ahead of `MAX(id)` at 2⁵³−1, or a `scheduling_events` sequence at 2⁵³−2 → the envelope assertion throws, the whole review rolls back and nothing is written; an INT64-exhausted fake → rollback with SQLite's own error, distinguishable from the assertion; `HW = 2⁵³−2` with the event sequence ≤ 2⁵³−4 → a normal row;
-  - `getVersions` empty or throwing, or a `ZoneOffset` → `tz` null, no rollback;
+  - `getVersions` empty or throwing, or a `ZoneOffset` → `tz` null, no rollback; `tz` null never makes a row unverified or replay inconclusive (§8.3);
   - a nonpositive ID → `v`;
   - an ambiguous key → `cid` null.
 - **Arithmetic:** the K1–K8 vectors and seed vectors (§7.3); the §7.4 grids reproduced exactly.

@@ -4,7 +4,7 @@ import io.github.stopcran.kanji.core.srs.CardPhase
 import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.telemetry.ShadowCapturePayload
 
-/** The snapshot capture of one session (docs/C2-POLICIES.md §2.3) and the tzdb label it records (§8.3). */
+/** The snapshot capture of one session (docs/C2-POLICIES.md §2.3) and its informational tzdb label (§8.3: never gates replay). */
 object ShadowCaptures {
     /**
      * The session's `shadow_capture`, or null when [registry] is empty (no genuine `ar`: the session is unverified).
@@ -27,7 +27,7 @@ object ShadowCaptures {
     /**
      * The java.time rules version used for [zone] (ZoneRulesProvider.getVersions(zone).lastKey()), or null when it is not
      * provable (offsets, empty maps, errors, or a runtime without the provider API). Looked up reflectively because Android's
-     * SDK does not expose ZoneRulesProvider; the app passes [NOT_PROVEN] instead (§8.3: no proven label → 	z null).
+     * SDK does not expose ZoneRulesProvider; the app passes [NOT_PROVEN] instead. Decisions use UTC dates, so `tz` is informational.
      */
     fun tzdb(zone: String): String? = runCatching {
         val versions = Class.forName("java.time.zone.ZoneRulesProvider").getMethod("getVersions", String::class.java).invoke(null, zone)

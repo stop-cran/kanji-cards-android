@@ -36,7 +36,8 @@ data class TargetReview(
  * Grades are 1..4; phases [ph]/[postPhase] are 0 New, 1 Learning, 2 Review. [prompt] is queued choose/type.
  * [targetLossless] describes the pre-encoded attempt, not a guess from the item's character count.
  *
- * JSON uses T for [atMs], a ZoneId string for [zone], and these property names for all other fields.
+ * JSON uses T for [atMs] and these property names for all other fields. All dates are UTC dates of instants
+ * (docs/C2-POLICIES.md §8.3): the optional [zone] records the session's zone for diagnostics and is never read.
  * Additional mapping inputs are contexts, provenanceKnown, ambiguous and targetLossless.
  * Replay is separate: [G2ReplayInput] carries coverageStart/prunedThrough ISO dates, export truncation
  * instant, and prior successes with nullable sessionId/startedAtMs and retainedLinkTimes (ms).
@@ -46,7 +47,7 @@ data class TargetReview(
 @Serializable
 data class DecisionInput(
     @SerialName("T") val atMs: Long,
-    val zone: String,
+    val zone: String? = null,
     val target: ReviewKey,
     val targetCx: String?,
     val cid: String?,
@@ -109,12 +110,13 @@ data class ReplaySuccess(
  * [priorSuccesses] contains all prior same-key grade >= 3 canonical rows at id <= HW, atMs <= T,
  * including unverified ones. Null startedAtMs with non-null sessionId means an unresolved session.
  * [truncatedBeforeAtMs] is the first retained event's instant; null while truncated fails closed.
- * Target verification, artifacts and tzdb availability must be checked by the replay caller separately.
+ * Target verification and artifacts must be checked by the replay caller separately; [coverageStart]/[prunedThrough] are
+ * ledger (writer-local) dates compared with UTC dates through the ±2-date margin, so no zone rules are needed.
  */
 @Serializable
 data class G2ReplayInput(
     val rs: String,
-    val zone: String,
+    val zone: String? = null,
     val verifiedSuccesses: Int,
     val priorSuccesses: List<ReplaySuccess>,
     val coverageStart: String?,

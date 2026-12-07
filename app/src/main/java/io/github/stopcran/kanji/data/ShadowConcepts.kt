@@ -125,7 +125,7 @@ class ShadowConceptEvaluator(
         val capture = shadow.capture ?: return false
         val session = log.sessionId ?: return false
         return dao.captures(listOf(session)).map { it.payloadJson } == listOf(capture.encode()) &&
-            ShadowCaptures.NOT_PROVEN(shadow.zone) == capture.tz && capture.src == log.sourceId && capture.dm == shadow.domain
+            capture.src == log.sourceId && capture.dm == shadow.domain
     }
 
     private fun evidence(
@@ -211,7 +211,7 @@ class ShadowConceptEvaluator(
     }
 
     companion object {
-        /** 21 local dates plus a day of zone slack either side; the evaluator applies the exact date window. */
+        /** 21 UTC dates plus a day of slack either side; the evaluator applies the exact UTC-date window. */
         private const val LOOKBACK_MS = 23L * 86_400_000L
         private const val CHUNK = 900
         private const val GOOD = 3

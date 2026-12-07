@@ -3,24 +3,26 @@ package io.github.stopcran.kanji.core.concept
 import io.github.stopcran.kanji.core.srs.Fsrs
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
+import java.time.ZoneOffset
 
-/** Pure c7d0 shadow policy. No scheduling state, due date or random generator is mutated. */
+/**
+ * Pure c7d0 shadow policy. No scheduling state, due date or random generator is mutated. Dates are UTC dates of
+ * instants (docs/C2-POLICIES.md §8.3); the recorded zone is informational and never read.
+ */
 class C2Evaluator(private val fsrs: Fsrs = Fsrs()) {
     fun decide(input: DecisionInput): Decision {
         if (!representable(input)) {
             return Decision(st = "v", rs = "tr", cid = null, dc = null, da = null)
         }
-        val zone = ZoneId.of(input.zone)
-        val date = localDate(input.atMs, zone)
+        val date = utcDate(input.atMs)
         val raw = input.asOf.filter { it.key.stack == input.target.stack && it.id <= input.hw }
         val history = input.targetHistory.filter { it.id == null || it.id <= input.hw }
-        val evidence = evidence(input, raw, date, zone)
+        val evidence = evidence(input, raw, date)
         val b = input.b.takeIf { input.postPhase == REVIEW }
         require(b == null || b in 1..fsrs.maxIntervalDays.toLong()) { "Invalid base day interval: $b" }
         val seed = Fsrs.seed(input.target.item, input.target.mode, input.vr)
         val base = evidence.copy(b = b, fb = b?.let { fsrs.fuzzed(it, seed) })
-        val reason = earlyReason(input, raw, history, base, date, zone)
+        val reason = earlyReason(input, raw, history, base, date)
         if (reason != null) return base.copy(rs = reason)
         if (b == null || b < 3) return base.copy(rs = "si")
         val a = minOf(13 * b / 10, b + 30, 365, fsrs.maxIntervalDays.toLong())
@@ -45,14 +47,13 @@ class C2Evaluator(private val fsrs: Fsrs = Fsrs()) {
         if (REASONS.indexOf(input.rs) < REASONS.indexOf("fr")) return true
         if (input.rs != "fr") return input.verifiedSuccesses >= 2
         val coverage = input.coverageStart?.let(LocalDate::parse) ?: return true
-        val zone = ZoneId.of(input.zone)
         val candidates = input.priorSuccesses.filter { it.sessionId != null }
         if (candidates.any { it.startedAtMs == null }) return false
-        val anchored = candidates.filter { localDate(checkNotNull(it.startedAtMs), zone) >= coverage.minusDays(2) }
+        val anchored = candidates.filter { utcDate(checkNotNull(it.startedAtMs)) >= coverage.minusDays(2) }
         val start = anchored.minOfOrNull { checkNotNull(it.startedAtMs) } ?: return true
         if (anchored.any { row -> row.retainedLinkTimes.any { it < start } }) return false
         val pruned = input.prunedThrough?.let(LocalDate::parse)
-        return (pruned == null || pruned < localDate(start, zone).minusDays(2)) &&
+        return (pruned == null || pruned < utcDate(start).minusDays(2)) &&
             (!input.eventsTruncated || input.truncatedBeforeAtMs?.let { it < start } == true)
     }
 
@@ -63,9 +64,8 @@ class C2Evaluator(private val fsrs: Fsrs = Fsrs()) {
         history: List<TargetReview>,
         evidence: Decision,
         date: LocalDate,
-        zone: ZoneId,
     ): String? {
-        return comparisonReason(input, raw, history) ?: historyReason(input, history, date, zone) ?: statusReason(evidence.st)
+        return comparisonReason(input, raw, history) ?: historyReason(input, history, date) ?: statusReason(evidence.st)
     }
 
     private fun comparisonReason(input: DecisionInput, raw: List<EvidenceRow>, history: List<TargetReview>): String? =
@@ -79,11 +79,11 @@ class C2Evaluator(private val fsrs: Fsrs = Fsrs()) {
             else -> null
         }
 
-    private fun historyReason(input: DecisionInput, history: List<TargetReview>, date: LocalDate, zone: ZoneId): String? {
+    private fun historyReason(input: DecisionInput, history: List<TargetReview>, date: LocalDate): String? {
         val prior = history.filter { it.atMs <= input.atMs }
         return when {
-            input.pl == null || input.atMs - input.pl < DAY_MS || localDate(input.pl, zone) >= date -> "sd"
-            prior.any { it.grade == AGAIN && localDate(it.atMs, zone) in date.minusDays(21)..date } -> "if"
+            input.pl == null || input.atMs - input.pl < DAY_MS || utcDate(input.pl) >= date -> "sd"
+            prior.any { it.grade == AGAIN && utcDate(it.atMs) in date.minusDays(21)..date } -> "if"
             else -> typedReason(input, prior)
         }
     }
@@ -105,16 +105,16 @@ class C2Evaluator(private val fsrs: Fsrs = Fsrs()) {
         else -> null
     }
 
-    private fun evidence(input: DecisionInput, raw: List<EvidenceRow>, date: LocalDate, zone: ZoneId): Decision {
+    private fun evidence(input: DecisionInput, raw: List<EvidenceRow>, date: LocalDate): Decision {
         if (!knownProvenance(input, raw)) return Decision("v", "", null)
         if (!input.ambiguous && (input.cid == null || input.targetCx == null)) return Decision("u", "", null)
         if (input.ambiguous) return Decision("a", "", null)
         val rows = raw.filter {
-            it.cx != input.targetCx && it.atMs <= input.atMs && localDate(it.atMs, zone) in date.minusDays(21)..date.minusDays(1)
+            it.cx != input.targetCx && it.atMs <= input.atMs && utcDate(it.atMs) in date.minusDays(21)..date.minusDays(1)
         }
         require(rows.map { it.id }.distinct().size == rows.size) { "Duplicate canonical review IDs" }
         check(rows.size.toLong() <= input.hw) { "Canonical review count exceeds high-water ID" }
-        val units = rows.groupBy { it.cx to localDate(it.atMs, zone) }.map { (key, group) ->
+        val units = rows.groupBy { it.cx to utcDate(it.atMs) }.map { (key, group) ->
             UnitEvidence(key.first, key.second, group.minOf { it.grade }, group.any { it.production }, group.all { it.verified })
         }
         val successes = units.filter { it.grade >= GOOD && it.verified }.groupBy { it.date }.values.flatMap { daily ->
@@ -170,7 +170,7 @@ class C2Evaluator(private val fsrs: Fsrs = Fsrs()) {
         private val PROMPTS = listOf("choose", "type")
         private val REASONS = listOf("tr", "pm", "ck", "gr", "nr", "fr", "sd", "if", "tu", "tw", "up", "um", "am", "sm", "ne", "si", "cg", "fc", "el")
 
-        private fun localDate(atMs: Long, zone: ZoneId): LocalDate = Instant.ofEpochMilli(atMs).atZone(zone).toLocalDate()
+        private fun utcDate(atMs: Long): LocalDate = Instant.ofEpochMilli(atMs).atOffset(ZoneOffset.UTC).toLocalDate()
 
         private fun compareBytes(left: String, right: String): Int {
             val a = left.toByteArray(Charsets.UTF_8)

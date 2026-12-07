@@ -1,7 +1,7 @@
 package io.github.stopcran.kanji.core.concept
 
 import java.time.Instant
-import java.time.ZoneId
+import java.time.ZoneOffset
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -157,7 +157,7 @@ class C2EvaluatorTest {
     }
 
     @Test
-    fun asOfUsesHighWaterAndPreviousTwentyOneLocalDates() {
+    fun asOfUsesHighWaterAndPreviousTwentyOneUtcDates() {
         val rows = successful + listOf(row("d", 0, 4, 1), row("e", 22, 5, 1),
             row("f", 21, 6), row("g", 1, 7, 1))
         val result = evaluator.decide(input(rows).copy(hw = 6))
@@ -168,16 +168,18 @@ class C2EvaluatorTest {
     }
 
     @Test
-    fun localDatesNotElapsedDurationsHandleDstAndZoneOffsets() {
+    fun utcDatesBoundTheWindowAndTheRecordedZoneIsIgnored() {
         val time = Instant.parse("2026-03-09T01:00:00Z").toEpochMilli()
-        val zone = ZoneId.of("America/New_York")
-        val date = Instant.ofEpochMilli(time).atZone(zone).toLocalDate()
+        val date = Instant.ofEpochMilli(time).atZone(ZoneOffset.UTC).toLocalDate()
         val rows = listOf(-21, -1, 0, -22).mapIndexed { index, days ->
-            row("cx$index", 10, index + 1L).copy(atMs = date.plusDays(days.toLong()).atStartOfDay(zone).toInstant().toEpochMilli())
+            row("cx$index", 10, index + 1L).copy(atMs = date.plusDays(days.toLong()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli())
+        } + row("late", 10, 5L).copy(atMs = Instant.parse("2026-03-08T23:30:00Z").toEpochMilli())
+        val utc = evaluator.decide(input(rows).copy(atMs = time, zone = "UTC", pl = time - 3 * DAY))
+        assertEquals(3L, utc.ne)
+        assertEquals(2, utc.na)
+        listOf("America/New_York", "+14:00", "-12:00").forEach {
+            assertEquals(utc, evaluator.decide(input(rows).copy(atMs = time, zone = it, pl = time - 3 * DAY)))
         }
-        val result = evaluator.decide(input(rows).copy(atMs = time, zone = zone.id, pl = time - 3 * DAY))
-        assertEquals(2L, result.ne)
-        assertEquals(2, result.na)
     }
 
     @Test
@@ -253,11 +255,26 @@ class C2EvaluatorTest {
     }
 
     @Test
-    fun twentyFourHoursOnLongDstDayStillFailsSameLocalDateGate() {
+    fun datesAreUtcAndZoneIsIgnoredIncludingNull() {
+        val time = Instant.parse("2026-03-09T10:00:00Z").toEpochMilli()
+        val rows = listOf(
+            row("early", 10, 1L).copy(atMs = Instant.parse("2026-03-05T12:00:00Z").toEpochMilli()),
+            row("late", 10, 2L).copy(atMs = Instant.parse("2026-03-08T23:30:00Z").toEpochMilli()),
+        )
+        val results = listOf(null, "UTC", "+01:00").map {
+            evaluator.decide(input(rows).copy(atMs = time, zone = it, pl = time - 3 * DAY))
+        }
+        assertEquals(2L, results.first().ne)
+        results.forEach { assertEquals(results.first(), it) }
+    }
+
+    @Test
+    fun spacingUsesElapsedTimeAndUtcDatesNotLocalDst() {
         val start = Instant.parse("2026-11-01T04:00:00Z").toEpochMilli()
         val finish = Instant.parse("2026-11-02T04:30:00Z").toEpochMilli()
-        val result = evaluator.decide(input().copy(atMs = finish, pl = start, zone = "America/New_York"))
-        assertEquals("sd", result.rs)
+        assertNotEquals("sd", evaluator.decide(input().copy(atMs = finish, pl = start, zone = "America/New_York")).rs)
+        val nearMidnight = Instant.parse("2026-11-02T00:10:00Z").toEpochMilli()
+        assertEquals("sd", evaluator.decide(input().copy(atMs = nearMidnight, pl = nearMidnight - DAY + 1)).rs)
     }
 
     @Test
