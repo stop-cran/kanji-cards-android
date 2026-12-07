@@ -305,8 +305,8 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   Mapping artifacts and effective-content fingerprints require the separate
   [mapping](CONCEPT-MAPS.md) and [approval](CONCEPT-FP.md) registries. The owner's 2026-12-07 decisions
   ([#165 comment](https://github.com/stop-cran/kanji-cards-android/issues/165#issuecomment-7489844620)) approved
-  Grammar `mv` 0 (n=1) and Counters `mv` 1 (n=2, one concept per counter file), bound to `main` at content
-  `568514ee`, so `ar` = 2; review evidence is in `docs/concept-reviews/`. Changed Grammar/Counter content changes the
+  Grammar `mv` 0 and Counters `mv` 1 (one concept per counter file) together as approval revision n=1, bound to `main` at content
+  `568514ee`, so `ar` = 1; review evidence is in `docs/concept-reviews/`. Changed Grammar/Counter content changes the
   fingerprint, and rows fall back to unverified until a new approval. The approved telemetry amendment requires durable
   coverage accounting and commit-or-fail semantics, including disclosed replay limitations.
   **Implemented shadow (Phase B):** `core.concept.C2Evaluator` decides §3–§7; `ShadowConceptEvaluator` writes one

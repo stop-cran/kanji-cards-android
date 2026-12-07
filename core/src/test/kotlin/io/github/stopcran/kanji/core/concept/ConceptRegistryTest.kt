@@ -23,7 +23,8 @@ class ConceptRegistryTest {
     fun bundledRegistryApprovesTheReviewedGrammarAndCounterMappingsOnMainOnly() {
         val registry = ConceptRegistry.bundled
         assertEquals(emptyList<String>(), registry.problems())
-        assertEquals(2, registry.ar)
+        assertEquals(1, registry.ar)
+        assertEquals(setOf(1), registry.file.approvals.map { it.n }.toSet())
         val g = "0f9a1c71ceaca776cb5faeb25d8c63456242cd0d56552f9f5baab0dee11a678b"
         val c = "8b062b5e696b09bf9aa124f38342dccc511d754668b93ec4bb5d0758522e6b6c"
         assertEquals("0", registry.resolve(source, "g", "main", g).mv)
@@ -31,7 +32,7 @@ class ConceptRegistryTest {
         assertNull(registry.resolve(source, "g", "ru-pilot-a", g).mv)
         assertNull(registry.resolve(source, "c", "main", g).mv)
         assertNull(registry.resolve(source, "g", "main", fp).mv)
-        assertEquals(2, registry.resolve(source, "g", "main", fp).ar)
+        assertEquals(1, registry.resolve(source, "g", "main", fp).ar)
     }
 
     @Test
@@ -136,17 +137,33 @@ class ConceptRegistryTest {
     }
 
     @Test
-    fun registryRejectsNonIncreasingAndDanglingApprovals() {
+    fun registryRejectsDecreasingRepeatedAndDanglingApprovals() {
         val r = ConceptRegistry(
             RegistryFile(
                 listOf(RegisteredArtifact("m1", source, "g", "p", "0".repeat(64)), RegisteredArtifact("m2", source, "g", "q", "0".repeat(64))),
-                listOf(ApprovalEntry(2, "m1", source, "g", "main", fp), ApprovalEntry(2, "m3", source, "g", "main", fp)),
+                listOf(
+                    ApprovalEntry(2, "m1", source, "g", "main", fp), ApprovalEntry(2, "m3", source, "g", "main", fp),
+                    ApprovalEntry(1, "m1", source, "c", "main", fp),
+                ),
             ),
         ) { null }
         val problems = r.problems()
-        assertTrue("approval n not strictly increasing" in problems)
+        assertTrue("approval n decreasing" in problems)
+        assertTrue("approval 2 repeats a source/domain/branch" in problems)
         assertTrue("approval 2 names an unregistered artifact" in problems)
         assertTrue("two active mv for $source/g" in problems)
+    }
+
+    @Test
+    fun oneApprovalRevisionMayApproveSeveralDomains() {
+        val r = ConceptRegistry(
+            RegistryFile(
+                listOf(RegisteredArtifact("m1", source, "g", "p", "0".repeat(64)), RegisteredArtifact("m2", source, "c", "q", "0".repeat(64))),
+                listOf(ApprovalEntry(1, "m1", source, "g", "main", fp), ApprovalEntry(1, "m2", source, "c", "main", fp)),
+            ),
+        ) { null }
+        assertEquals(emptyList<String>(), r.problems())
+        assertEquals(1, r.ar)
     }
 
     @Test

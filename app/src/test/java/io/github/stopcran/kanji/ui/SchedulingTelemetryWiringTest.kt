@@ -222,9 +222,9 @@ class SchedulingTelemetryWiringTest {
         assertTrue("allowance snapshot", start.payload().containsKey("al"))
         val logs = runBlocking { loggedServices.db.reviews().allLog() }
         assertEquals(logs.map { it.id }.toSet(), rows.filter { it.kind == SchedulingEventKind.ANSWERED_ATTEMPT }.map { it.reviewLogId }.toSet())
-        // The approved registry (ar = 2) yields a capture, but the seeded content has no approved fingerprint: no mapping version, so `v`.
+        // The approved registry (ar = 1) yields a capture, but the seeded content has no approved fingerprint: no mapping version, so `v`.
         val capture = rows.single { it.kind == SchedulingEventKind.SHADOW_CAPTURE }.payload()
-        assertEquals("2", capture.text("ar"))
+        assertEquals("1", capture.text("ar"))
         assertTrue(capture["mv"] == null || capture["mv"] is kotlinx.serialization.json.JsonNull)
         val shadow = rows.filter { it.kind == SchedulingEventKind.SHADOW_CONCEPT }
         assertEquals(logs.filter { it.grade >= 2 }.map { it.id }.toSet(), shadow.map { it.reviewLogId }.toSet())

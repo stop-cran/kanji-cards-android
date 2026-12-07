@@ -104,7 +104,7 @@ class ShadowConceptsTest {
         val capture = ShadowCaptures.build(empty, source, "g", "main", revision, fp, zone, ShadowCaptures.NOT_PROVEN)
         assertNull("an empty registry has no approval revision, so no capture", capture)
         val bundled = ShadowCaptures.build(ConceptRegistry.bundled, source, "g", "main", revision, fp, zone, ShadowCaptures.NOT_PROVEN)!!
-        assertEquals("an unapproved source records the approval revision but no mapping version", 2, bundled.ar)
+        assertEquals("an unapproved source records the approval revision but no mapping version", 1, bundled.ar)
         assertNull(bundled.mv)
         val (log, attempt) = start("s", capture, 3)
         val outcome = answer(ShadowConceptEvaluator(db, empty), log, attempt)!!

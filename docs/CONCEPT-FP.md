@@ -4,11 +4,10 @@ This append-only registry is the approval authority for mapping artifacts in
 [CONCEPT-MAPS.md](CONCEPT-MAPS.md). The encoding, snapshot, replay, and failure rules are
 specified in [C2-POLICIES.md](C2-POLICIES.md), especially sections 2.3, 2.4, and 9.2.
 
-**Registry status: two approvals (`ar` = 2).** The owner approved the reviewed Grammar and
-Counters mapping on 2026-12-07 ([decision](https://github.com/stop-cran/kanji-cards-android/issues/165#issuecomment-7489844620)). Entry `n` = 1 approves Grammar
-(`mv` 0) and `n` = 2 approves Counters (`mv` 1), both for `stop-cran/learning-japanese@main` at
-content commit `568514ee5241af6baf4a520466a109922f241b2e`. The schema requires a distinct,
-strictly increasing `n` per entry, so the build's approval revision is 2, not 1. The committed
+**Registry status: one approval revision (`ar` = 1).** The owner approved the reviewed Grammar
+and Counters mapping on 2026-12-07 ([decision](https://github.com/stop-cran/kanji-cards-android/issues/165#issuecomment-7489844620)). Revision `n` = 1 has two
+entries: Grammar (`mv` 0) and Counters (`mv` 1), both for `stop-cran/learning-japanese@main` at
+content commit `568514ee5241af6baf4a520466a109922f241b2e`. The committed
 evidence is in [`concept-reviews/`](concept-reviews/). Test-only mappings and fingerprints must
 never be treated as real approvals.
 
@@ -16,7 +15,8 @@ never be treated as real approvals.
 
 Every entry has the tuple `(n, mv, source, domain, branch, fp)`:
 
-- `n` is a strictly increasing global approval revision, in `1..999999`;
+- `n` is a non-decreasing global approval revision, in `1..999999`; one revision may hold several
+  entries, at most one per `(source, domain, branch)`;
 - `mv` is an existing immutable mapping artifact from `CONCEPT-MAPS.md`;
 - `source` is the canonical lower-case repository, `domain` is Grammar (`g`) or Counters (`c`),
   and `branch` is the full selected branch;
@@ -104,14 +104,14 @@ review. Its output is candidate evidence; it never registers, bundles or approve
 | `n` | `mv` | Source | Domain | Branch | `fp` |
 | --- | --- | --- | --- | --- | --- |
 | 1 | `0` | `stop-cran/learning-japanese` | `g` | `main` | `0f9a1c71ceaca776cb5faeb25d8c63456242cd0d56552f9f5baab0dee11a678b` |
-| 2 | `1` | `stop-cran/learning-japanese` | `c` | `main` | `8b062b5e696b09bf9aa124f38342dccc511d754668b93ec4bb5d0758522e6b6c` |
+| 1 | `1` | `stop-cran/learning-japanese` | `c` | `main` | `8b062b5e696b09bf9aa124f38342dccc511d754668b93ec4bb5d0758522e6b6c` |
 
 Review records (first approval under each `mv`, so each lists every domain row and dependency):
 
-- `n` = 1: [`concept-reviews/n1-g-mv0/`](concept-reviews/n1-g-mv0/): `proposal-g.json`,
+- Grammar (`n` = 1): [`concept-reviews/n1-g-mv0/`](concept-reviews/n1-g-mv0/): `proposal-g.json`,
   `listing-g.json` (119 rows, 424 dependencies), `review-g-0.md`, `validation-g-0.json`
   (0 problems). 3,539 items: 3,427 mapped into 455 concepts, 112 explicitly unmapped, 0 ambiguous.
-- `n` = 2: [`concept-reviews/n2-c-mv1/`](concept-reviews/n2-c-mv1/): `proposal-c.json`,
+- Counters (`n` = 1): [`concept-reviews/n1-c-mv1/`](concept-reviews/n1-c-mv1/): `proposal-c.json`,
   `listing-c.json` (140 rows, 68 dependencies), `review-c-1.md`, `validation-c-1.json`
   (0 problems). 689 items in 140 concepts (one per counter file), 0 unmapped, 0 ambiguous.
 

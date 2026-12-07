@@ -58,7 +58,7 @@ matching effective-content approval must also exist in [CONCEPT-FP.md](CONCEPT-F
 | `mv` | Source | Domain | Resource path | SHA-256 | Review record |
 | --- | --- | --- | --- | --- | --- |
 | `0` | `stop-cran/learning-japanese` | `g` | `concept/artifact-g-0.json` | `228ab5414fefcff74e142acf77fbb31ccf2e31408f6b799d0e1b42eee5c812d6` | [n1-g-mv0](concept-reviews/n1-g-mv0/review-g-0.md) |
-| `1` | `stop-cran/learning-japanese` | `c` | `concept/artifact-c-1.json` | `2041ddd536ed87c10770753b72804c62b0f7be4dab6566abedfe06d40538a1bd` | [n2-c-mv1](concept-reviews/n2-c-mv1/review-c-1.md) |
+| `1` | `stop-cran/learning-japanese` | `c` | `concept/artifact-c-1.json` | `2041ddd536ed87c10770753b72804c62b0f7be4dab6566abedfe06d40538a1bd` | [n1-c-mv1](concept-reviews/n1-c-mv1/review-c-1.md) |
 
 Mapping decisions recorded in the proposals (`proposal-<d>.json` next to each review sheet):
 

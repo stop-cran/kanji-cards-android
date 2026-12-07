@@ -16,7 +16,10 @@ data class RegisteredArtifact(
     val active: Boolean = true,
 )
 
-/** One append-only effective-content approval `(n, mv, source, domain, branch, fp)` (docs/CONCEPT-FP.md). */
+/**
+ * One append-only effective-content approval `(n, mv, source, domain, branch, fp)` (docs/CONCEPT-FP.md). One approval
+ * revision `n` may approve several tuples; entries are non-decreasing in `n` and distinct in (source, domain, branch) per `n`.
+ */
 @Serializable
 data class ApprovalEntry(val n: Int, val mv: String, val source: String, val domain: String, val branch: String, val fp: String)
 
@@ -39,7 +42,9 @@ class ConceptRegistry(val file: RegistryFile, private val bytes: (String) -> Byt
     fun problems(): List<String> = buildList {
         val ns = file.approvals.map { it.n }
         if (ns.any { it !in 1..MAX_AR }) add("approval n out of range")
-        if (ns.zipWithNext().any { (a, b) -> b <= a }) add("approval n not strictly increasing")
+        if (ns.zipWithNext().any { (a, b) -> b < a }) add("approval n decreasing")
+        file.approvals.groupBy { it.n }.filterValues { e -> e.map { Triple(it.source, it.domain, it.branch) }.toSet().size < e.size }
+            .forEach { (n, _) -> add("approval $n repeats a source/domain/branch") }
         val mvs = file.artifacts.map { it.mv }
         if (mvs.size != mvs.toSet().size) add("duplicate mv")
         file.artifacts.filter { it.active }.groupBy { it.source to it.domain }.filterValues { it.size > 1 }
