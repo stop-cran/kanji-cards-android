@@ -384,6 +384,8 @@ data class OverflowPayload(val total: Int, val byKind: Map<String, Int>, val byS
  * A row a caller wants written: its payload plus envelope fields the writer does not derive. [seq] is the per-session
  * enqueue order; rows without a session use 0 (SQLite treats null `sessionId`s as distinct in the unique index).
  * [atMs] defaults to the writer's clock; pass the canonical event time (for example the `review_log` row's) to align them.
+ * [attribution] is the queued operation's `source|domain|pv` ledger key (docs/C2-POLICIES.md §10.4), null for `?`;
+ * [targetLossy] marks a `shadow_concept` whose target was lossy when encoded (ledger `tl`).
  */
 data class SchedulingEventDraft(
     val sessionId: String?,
@@ -392,4 +394,6 @@ data class SchedulingEventDraft(
     val payload: SchedulingPayload,
     val reviewLogId: Long? = null,
     val atMs: Long? = null,
+    val attribution: String? = null,
+    val targetLossy: Boolean = false,
 )

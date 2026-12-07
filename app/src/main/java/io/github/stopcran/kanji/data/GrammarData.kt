@@ -358,7 +358,7 @@ suspend fun AppDatabase.recordGrammarAnswer(
     val first = !reviews().grammarStarted(state.sourceId, state.kanji)
     val shadow = shadows?.covered(log, attempt)
     val logId = reviews().recordGrammar(state, log, response)
-    events.answeredWithShadow(log, logId, attempt, shadow?.payload)
+    events.answeredWithShadow(log, logId, attempt, shadow)
     attainGrammarReadiness(state.sourceId, now, log.atMs)
     if (!first || ticket == null) return@withTransaction null
     val preferences = settings.grammarFor(state.sourceId)

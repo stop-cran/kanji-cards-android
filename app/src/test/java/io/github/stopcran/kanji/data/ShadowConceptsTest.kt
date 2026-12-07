@@ -91,7 +91,7 @@ class ShadowConceptsTest {
         db.withTransaction {
             val outcome = evaluator.covered(log, attempt)
             val id = db.reviews().insertLog(log)
-            writer.answeredWithShadow(log, id, attempt, outcome?.payload)
+            writer.answeredWithShadow(log, id, attempt, outcome)
             outcome
         }
 

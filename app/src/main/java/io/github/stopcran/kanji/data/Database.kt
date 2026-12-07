@@ -751,9 +751,9 @@ interface ReviewDao {
         AcceptedSourceEntity::class,
         ReadingEntity::class, ReadingImageEntity::class, ReadingReaderEntity::class, ReadingReaderImageEntity::class, ReadingReaderWordEntity::class,
         ReadingWordIntentEntity::class, ReadingProgressEntity::class, ReadingQuizEntity::class,
-        SchedulingEventEntity::class,
+        SchedulingEventEntity::class, SchedulingLedgerEntity::class,
     ],
-    version = 30,
+    version = 31,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -764,6 +764,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun sourceAcceptance(): SourceAcceptanceDao
     abstract fun reading(): ReadingDao
     abstract fun schedulingEvents(): SchedulingEventDao
+    abstract fun schedulingLedger(): SchedulingLedgerDao
     abstract fun shadow(): ShadowDao
 }
 
@@ -805,6 +806,23 @@ val MIGRATION_29_30 = object : androidx.room.migration.Migration(29, 30) {
         db.execSQL("ALTER TABLE sync_meta ADD COLUMN fv TEXT")
         db.execSQL("ALTER TABLE sync_meta ADD COLUMN fpg TEXT")
         db.execSQL("ALTER TABLE sync_meta ADD COLUMN fpc TEXT")
+    }
+}
+
+/** Scheduling ledger (#165 Phase B §9.5 item 7): an additive table whose state row starts with null coverage. */
+val MIGRATION_30_31 = object : androidx.room.migration.Migration(30, 31) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `scheduling_ledger` (`key` TEXT NOT NULL, `kind` TEXT NOT NULL, `date` TEXT, " +
+                "`gapTo` TEXT, `zone` TEXT, `zc` INTEGER NOT NULL, `ev` INTEGER NOT NULL, `ofJson` TEXT NOT NULL, " +
+                "`late` INTEGER NOT NULL, `idle` INTEGER NOT NULL, `ls` INTEGER NOT NULL, `lb` INTEGER NOT NULL, " +
+                "`tlJson` TEXT NOT NULL, `coverageStart` TEXT, `prunedThrough` TEXT, PRIMARY KEY(`key`))",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_scheduling_ledger_kind_date` ON `scheduling_ledger` (`kind`, `date`)")
+        db.execSQL(
+            "INSERT INTO scheduling_ledger (`key`, kind, date, gapTo, zone, zc, ev, ofJson, late, idle, ls, lb, tlJson, " +
+                "coverageStart, prunedThrough) VALUES ('state', 'state', NULL, NULL, NULL, 0, 0, '{}', 0, 0, 0, 0, '{}', NULL, NULL)",
+        )
     }
 }
 

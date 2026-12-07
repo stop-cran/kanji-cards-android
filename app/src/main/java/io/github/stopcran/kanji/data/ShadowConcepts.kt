@@ -234,12 +234,20 @@ class ShadowConceptEvaluator(
 
 /** The answered_attempt/shadow_concept pair (§10.2), or the attempt alone for an uncovered answer. */
 suspend fun SchedulingEventWriter.answeredWithShadow(
-    log: ReviewLogEntity, logId: Long, attempt: AttemptTelemetry?, shadow: ShadowConceptPayload?,
+    log: ReviewLogEntity, logId: Long, attempt: AttemptTelemetry?, shadow: ShadowOutcome?,
 ) {
     val session = log.sessionId
-    if (shadow == null || attempt == null || session == null) return answered(log, logId, attempt)
+    val domain = attempt?.shadow?.domain
+    if (shadow == null || session == null || domain == null) return answered(log, logId, attempt)
+    val key = ledgerAttribution(log.sourceId, domain)
     writePair(
-        attemptDraft(log, logId, attempt),
-        SchedulingEventDraft(session, null, attempt.seq + 1, shadow, reviewLogId = logId, atMs = log.atMs),
+        attemptDraft(log, logId, attempt).copy(attribution = key),
+        SchedulingEventDraft(
+            session, null, attempt.seq + 1, shadow.payload, reviewLogId = logId, atMs = log.atMs,
+            attribution = key, targetLossy = shadow.targetLossy,
+        ),
     )
 }
+
+/** The §10.4 ledger attribution `source|domain|pv` of a queued shadow operation; `pv` is this build's policy. */
+fun ledgerAttribution(sourceId: String, domain: String): String = "$sourceId|$domain|${C2Evaluator.POLICY_ID}"

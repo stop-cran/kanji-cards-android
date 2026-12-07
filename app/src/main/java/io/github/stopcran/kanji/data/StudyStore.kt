@@ -61,7 +61,7 @@ class RoomReviewStore(
         if (value.stack == Stacks.JLPT_STATE && value.mode == StudyMode.Quiz) db.recordKanjiReview(state, log, events, value.attempt)
         else db.withTransaction {
             val shadow = shadows?.covered(log, value.attempt)
-            events.answeredWithShadow(log, db.reviews().record(state, log), value.attempt, shadow?.payload)
+            events.answeredWithShadow(log, db.reviews().record(state, log), value.attempt, shadow)
         }
     }
 }

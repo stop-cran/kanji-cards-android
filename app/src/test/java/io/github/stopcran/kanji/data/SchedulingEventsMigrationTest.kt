@@ -27,7 +27,7 @@ class SchedulingEventsMigrationTest {
 
     private suspend fun withDatabase(block: suspend (AppDatabase) -> Unit) {
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(MIGRATION_28_29, MIGRATION_29_30)
+            .addMigrations(MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31)
             .allowMainThreadQueries()
             .build()
         try {
@@ -51,7 +51,7 @@ class SchedulingEventsMigrationTest {
             )
         }
         withDatabase { db ->
-            assertEquals(30, db.openHelper.writableDatabase.version)
+            assertEquals(31, db.openHelper.writableDatabase.version)
             assertEquals(0, db.schedulingEvents().count())
             assertEquals(listOf(7L), db.reviews().allLog().map { it.id })
             assertEquals(listOf("s"), db.reviews().allSessions().map { it.id })
@@ -63,9 +63,26 @@ class SchedulingEventsMigrationTest {
             )
         }
         withDatabase { db ->
-            assertEquals(30, db.openHelper.writableDatabase.version)
+            assertEquals(31, db.openHelper.writableDatabase.version)
             assertEquals(7L, db.schedulingEvents().pageAfter(Long.MIN_VALUE, Long.MIN_VALUE, 10).single().reviewLogId)
             assertEquals(listOf(7L), db.reviews().allLog().map { it.id })
+        }
+    }
+
+    @Test
+    fun version30UpgradeAddsEmptyLedgerStateAndKeepsTelemetry() = runBlocking {
+        createMigrationSchema(context, name, 30) { sqlite ->
+            sqlite.execSQL(
+                "INSERT INTO scheduling_events (sessionId, decisionId, seq, atMs, localDate, zone, kind, reviewLogId, " +
+                    "payloadVersion, payloadJson) VALUES ('s', NULL, 0, 1, '2026-12-01', 'UTC', 'session_start', NULL, 1, '{}')",
+            )
+        }
+        repeat(2) {
+            withDatabase { db ->
+                assertEquals(31, db.openHelper.writableDatabase.version)
+                assertEquals(1, db.schedulingEvents().count())
+                assertEquals(listOf(SchedulingLedgerEntity.state()), db.schedulingLedger().all())
+            }
         }
     }
 }

@@ -98,7 +98,10 @@ suspend fun SchedulingEventWriter.sessionStart(start: StudyStart) {
     telemetry.decisions.forEachIndexed { i, decision ->
         write(SchedulingEventDraft(start.id, decision.decisionId, i + 1, decision.payload, atMs = start.atMs))
     }
-    telemetry.capture?.let { write(SchedulingEventDraft(start.id, null, telemetry.decisions.size + 1, it, atMs = start.atMs)) }
+    telemetry.capture?.let { capture ->
+        val key = capture.src?.let { ledgerAttribution(it, capture.dm) }
+        write(SchedulingEventDraft(start.id, null, telemetry.decisions.size + 1, capture, atMs = start.atMs, attribution = key))
+    }
 }
 
 /** One `answered_attempt` row joined to the review log [logId], in the review's transaction. */

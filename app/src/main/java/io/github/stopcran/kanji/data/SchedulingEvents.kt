@@ -8,6 +8,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 import androidx.room.Update
+import androidx.room.withTransaction
 import io.github.stopcran.kanji.core.telemetry.OverflowPayload
 import io.github.stopcran.kanji.core.telemetry.PayloadEncoder
 import io.github.stopcran.kanji.core.telemetry.SchedulingEventDraft
@@ -16,6 +17,12 @@ import io.github.stopcran.kanji.core.telemetry.SchedulingEventRow
 import io.github.stopcran.kanji.core.telemetry.SchedulingPayload
 import io.github.stopcran.kanji.core.telemetry.SchedulingRateCap
 import io.github.stopcran.kanji.core.telemetry.SchedulingRetention
+import io.github.stopcran.kanji.core.telemetry.SessionStartPayload
+import io.github.stopcran.kanji.core.telemetry.ShadowCapturePayload
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -83,15 +90,19 @@ interface SchedulingEventDao {
     )
     suspend fun pageAfter(afterAtMs: Long, afterId: Long, limit: Int): List<SchedulingEventEntity>
 
-    @Query(
-        "DELETE FROM scheduling_events WHERE id IN " +
-            "(SELECT id FROM scheduling_events WHERE atMs < :beforeMs ORDER BY atMs, id LIMIT :limit)",
-    )
-    suspend fun deleteOlderThan(beforeMs: Long, limit: Int): Int
+    @Query("SELECT id, localDate FROM scheduling_events WHERE atMs < :beforeMs ORDER BY atMs, id LIMIT :limit")
+    suspend fun olderThan(beforeMs: Long, limit: Int): List<EventDate>
 
-    @Query("DELETE FROM scheduling_events WHERE id IN (SELECT id FROM scheduling_events ORDER BY atMs, id LIMIT :limit)")
-    suspend fun deleteOldest(limit: Int): Int
+    @Query("SELECT id, localDate FROM scheduling_events ORDER BY atMs, id LIMIT :limit")
+    suspend fun oldest(limit: Int): List<EventDate>
+
+    /** At most [SchedulingRetention.BATCH] ids, below SQLite's 999-bind limit. */
+    @Query("DELETE FROM scheduling_events WHERE id IN (:ids)")
+    suspend fun deleteIds(ids: List<Long>): Int
 }
+
+/** A pruning batch row: its id and envelope local date (the §9.5 item 7e watermark source). */
+data class EventDate(val id: Long, val localDate: String)
 
 /**
  * Writes `scheduling_events` rows. Call only inside the Room transaction that commits the event's subject
@@ -120,6 +131,8 @@ class RoomSchedulingEventWriter(
     private val db: AppDatabase,
     private val clock: Clock = Clock.systemDefaultZone(),
 ) : SchedulingEventWriter {
+    private val ledger = SchedulingLedger(db.schedulingLedger())
+
     override suspend fun write(event: SchedulingEventDraft): Long? {
         val day = day(event)
         if (!SchedulingRateCap.admits(event.payload.kind, day.counts)) {
@@ -167,15 +180,36 @@ class RoomSchedulingEventWriter(
         } else {
             dao.update(existing.copy(payloadJson = counts.encode()))
         }
+        val of = LinkedHashMap<String, MutableMap<String, Int>>()
+        events.forEach { e ->
+            val byKey = of.getOrPut(e.payload.kind) { LinkedHashMap() }
+            val key = e.attribution ?: SchedulingLedger.FOLDED
+            byKey[key] = (byKey[key] ?: 0) + 1
+        }
+        ledger.record(day.localDate, day.zone, LedgerDelta(of = of))
     }
 
-    private suspend fun insert(day: Day, event: SchedulingEventDraft): Long = db.schedulingEvents().insert(
-        SchedulingEventEntity(
-            sessionId = event.sessionId, decisionId = event.decisionId, seq = seq(event), atMs = day.atMs,
-            localDate = day.localDate, zone = day.zone, kind = event.payload.kind, reviewLogId = event.reviewLogId,
-            payloadVersion = SchedulingPayload.VERSION, payloadJson = event.payload.encode(),
-        ),
-    )
+    private suspend fun insert(day: Day, event: SchedulingEventDraft): Long {
+        val json = event.payload.encode()
+        val id = db.schedulingEvents().insert(
+            SchedulingEventEntity(
+                sessionId = event.sessionId, decisionId = event.decisionId, seq = seq(event), atMs = day.atMs,
+                localDate = day.localDate, zone = day.zone, kind = event.payload.kind, reviewLogId = event.reviewLogId,
+                payloadVersion = SchedulingPayload.VERSION, payloadJson = json,
+            ),
+        )
+        val payload = event.payload
+        val lossyStart = payload is SessionStartPayload &&
+            (Json.parseToJsonElement(json).jsonObject["ln"]?.jsonPrimitive?.intOrNull ?: 0) > 0
+        val delta = LedgerDelta(
+            ev = 1,
+            ls = if (lossyStart) 1 else 0,
+            lb = if (payload is ShadowCapturePayload && payload.branchLost) 1 else 0,
+            tl = if (event.targetLossy) mapOf((event.attribution ?: SchedulingLedger.FOLDED) to 1) else emptyMap(),
+        )
+        ledger.record(day.localDate, day.zone, delta)
+        return id
+    }
 
     /**
      * Callers number rows in their own order; a session resumed after process death restarts its counter, so a row never
@@ -193,25 +227,42 @@ class RoomSchedulingEventWriter(
     }
 }
 
-/** Retention (#165): 180 days and at most 40,000 rows, deleted oldest first in batches, then a passive WAL checkpoint. */
+/**
+ * Retention (#165): 180 days and at most 40,000 rows, deleted oldest first in batches, then a passive WAL checkpoint.
+ * Each batch deletes its rows and raises the ledger's `prunedThrough` to the batch's newest local date in one
+ * transaction (§9.5 item 7e), so a pruned date is never mistaken for an uncovered one.
+ */
 class SchedulingEventPruner(private val db: AppDatabase, private val clock: Clock = Clock.systemUTC()) {
+    private val ledger = SchedulingLedger(db.schedulingLedger())
+
     /** Returns the number of deleted rows. Each batch commits on its own so pruning never holds a long write lock. */
     suspend fun prune(): Int {
         val dao = db.schedulingEvents()
         val cutoff = clock.millis() - TimeUnit.DAYS.toMillis(SchedulingRetention.MAX_AGE_DAYS)
         var deleted = 0
         while (true) {
-            val n = dao.deleteOlderThan(cutoff, SchedulingRetention.BATCH)
+            val n = batch { dao.olderThan(cutoff, SchedulingRetention.BATCH) }
             deleted += n
             if (n < SchedulingRetention.BATCH) break
         }
         while (true) {
-            val excess = dao.count() - SchedulingRetention.MAX_ROWS
-            if (excess <= 0) break
-            deleted += dao.deleteOldest(minOf(excess, SchedulingRetention.BATCH))
+            val n = batch {
+                val excess = dao.count() - SchedulingRetention.MAX_ROWS
+                if (excess <= 0) emptyList() else dao.oldest(minOf(excess, SchedulingRetention.BATCH))
+            }
+            if (n == 0) break
+            deleted += n
         }
         if (deleted > 0) checkpoint()
         return deleted
+    }
+
+    private suspend fun batch(select: suspend () -> List<EventDate>): Int = db.withTransaction {
+        val rows = select()
+        if (rows.isEmpty()) return@withTransaction 0
+        val n = db.schedulingEvents().deleteIds(rows.map { it.id })
+        ledger.pruneThrough(rows.maxOf { it.localDate })
+        n
     }
 
     private fun checkpoint() {
