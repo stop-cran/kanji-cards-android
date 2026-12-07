@@ -30,7 +30,7 @@ class TypingHintMigrationTest {
 
     private suspend fun withDatabase(block: suspend (AppDatabase) -> Unit) {
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29)
+            .addMigrations(MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30)
             .allowMainThreadQueries()
             .build()
         try {
@@ -56,7 +56,7 @@ class TypingHintMigrationTest {
         }
         repeat(2) {
             withDatabase { db ->
-                assertEquals(29, db.openHelper.writableDatabase.version)
+                assertEquals(30, db.openHelper.writableDatabase.version)
                 val word = db.content().word(source, "搾る")!!
                 assertEquals("squeeze", word.title)
                 assertNull(word.typingHint)
@@ -97,7 +97,7 @@ class TypingHintMigrationTest {
             )
         }
         withDatabase { db ->
-            assertEquals(29, db.openHelper.writableDatabase.version)
+            assertEquals(30, db.openHelper.writableDatabase.version)
             val word = db.content().word(source, "ちょっと")!!
             assertEquals("扌", word.typingHint)
             assertEquals("", word.typingAlternatives)

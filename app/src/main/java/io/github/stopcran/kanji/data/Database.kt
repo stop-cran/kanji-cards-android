@@ -213,6 +213,10 @@ data class SyncMetaEntity(
     val readingProblem: String? = null,
     val contentRevision: String? = null,
     @ColumnInfo(defaultValue = "0") val wordParserEpoch: Int = 0,
+    /** Effective-content fingerprints (#165 §2.4): `fv` is null exactly when no fingerprint was written. */
+    val fv: String? = null,
+    val fpg: String? = null,
+    val fpc: String? = null,
 )
 
 /** Durable source authority for the last accepted candidate or intentional built-in selection. */
@@ -749,7 +753,7 @@ interface ReviewDao {
         ReadingWordIntentEntity::class, ReadingProgressEntity::class, ReadingQuizEntity::class,
         SchedulingEventEntity::class,
     ],
-    version = 29,
+    version = 30,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -791,6 +795,15 @@ val MIGRATION_28_29 = object : androidx.room.migration.Migration(28, 29) {
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_scheduling_events_atMs` ON `scheduling_events` (`atMs`)")
         db.execSQL("CREATE INDEX IF NOT EXISTS `index_scheduling_events_reviewLogId` ON `scheduling_events` (`reviewLogId`)")
+    }
+}
+
+/** Domain content fingerprints (#165 Phase B §2.4); existing caches stay null (`v`) until their next accepted replacement. */
+val MIGRATION_29_30 = object : androidx.room.migration.Migration(29, 30) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE sync_meta ADD COLUMN fv TEXT")
+        db.execSQL("ALTER TABLE sync_meta ADD COLUMN fpg TEXT")
+        db.execSQL("ALTER TABLE sync_meta ADD COLUMN fpc TEXT")
     }
 }
 

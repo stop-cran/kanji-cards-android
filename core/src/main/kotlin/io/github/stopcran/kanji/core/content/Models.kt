@@ -235,4 +235,7 @@ data class ParsedContent(
         io.github.stopcran.kanji.core.listening.ListeningTaskCatalog(),
     val rejectedCounterQuestions: Int = 0,
     val reading: io.github.stopcran.kanji.core.readingtext.ReadingCatalog = io.github.stopcran.kanji.core.readingtext.ReadingCatalog(),
+    /** Fingerprint inputs (#165 §2.4); a test-built value without parsing is conservatively a drop. */
+    val grammarEvidence: DomainEvidence = DomainEvidence(dropped = true),
+    val counterEvidence: DomainEvidence = DomainEvidence(dropped = true),
 )

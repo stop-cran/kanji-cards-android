@@ -149,13 +149,14 @@ object ContentParser {
         val counters = resolveCounters(counterFiles, problems)
         val reading = io.github.stopcran.kanji.core.readingtext.ReadingContent.read(manifest.reading, manifest.readingImages, files, imageValidator)
         problems += reading.problems
-        val retainedCounterIds = counters.mapTo(hashSetOf()) { it.id }
-        val rejectedCounterQuestions = counterFiles.filter { it.id in retainedCounterIds }.sumOf { it.reverse.size } -
-            counters.sumOf { it.reverse.size }
+        val rejectedCounterQuestions = counterFiles.filter { f -> counters.any { it.id == f.id } }
+            .sumOf { it.reverse.size } - counters.sumOf { it.reverse.size }
         return ParsedContent(
             manifest, unique, words, text.articles, text.strokes, problems,
             counters, images, vocabularySets, grammarProblems,
             listening.records, listening.audio, listening.problems, curriculum, tasks, rejectedCounterQuestions, reading,
+            grammarEvidence = DomainEvidence.grammar(grammarResolution.sets, vocabularySets, problems, words),
+            counterEvidence = DomainEvidence.counters(counters, problems),
         )
     }
 
@@ -454,6 +455,8 @@ object ContentParser {
 
     private fun riffSize(b: ByteArray) =
         (0..3).sumOf { (b[4 + it].toLong() and 0xFF) shl (8 * it) }
+
+
 
     /** Card IDs are the SRS keys, so a duplicate anywhere drops the later file; reverse cards need all four options. */
     private fun resolveCounters(files: List<CounterFile>, problems: MutableList<String>): List<CounterFile> {

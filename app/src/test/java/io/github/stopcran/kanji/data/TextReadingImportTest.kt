@@ -35,7 +35,8 @@ class TextReadingImportTest {
             )
         }
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(MIGRATION_22_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29).allowMainThreadQueries().build()
+            .addMigrations(MIGRATION_22_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
+                MIGRATION_28_29, MIGRATION_29_30).allowMainThreadQueries().build()
         try {
             val saved = requireNotNull(db.reading().reader("owner/repo", "reading-fixture-peach", hash))
             assertEquals(raw, saved.contentJson)
@@ -60,7 +61,8 @@ class TextReadingImportTest {
             )
         }
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(MIGRATION_21_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29).allowMainThreadQueries().build()
+            .addMigrations(MIGRATION_21_25, MIGRATION_25_26, MIGRATION_26_27, MIGRATION_27_28,
+                MIGRATION_28_29, MIGRATION_29_30).allowMainThreadQueries().build()
         try {
             val raw = requireNotNull(javaClass.getResource("/reading-fixture.json")).readText()
             val hash = ContentParser.sha256(raw.toByteArray())
@@ -103,7 +105,7 @@ class TextReadingImportTest {
             )
         }
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(MIGRATION_23_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29).allowMainThreadQueries().build()
+            .addMigrations(MIGRATION_23_26, MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30).allowMainThreadQueries().build()
         try {
             val saved = requireNotNull(db.reading().reader("owner/repo", "reading-fixture-peach", hash))
             assertEquals("[]", saved.wordsJson)

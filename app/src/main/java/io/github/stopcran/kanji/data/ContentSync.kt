@@ -104,6 +104,18 @@ private fun List<io.github.stopcran.kanji.core.content.GrammarSet>.toGrammarEnti
         )
     }
 
+/** #165 §2.4: written with the rows in the same `replaceContent` transaction; a domain with any parser drop stays null. */
+internal fun SyncMetaEntity.withFingerprints(
+    parsed: io.github.stopcran.kanji.core.content.ParsedContent, rows: ContentRows, source: RepoSource,
+): SyncMetaEntity {
+    val fp = io.github.stopcran.kanji.core.content.DomainFingerprint
+    val grammar = fp.forDomain(fp.GRAMMAR, source.id, source.branch, parsed.grammarEvidence,
+        rows.grammar.map { fp.jsonRow(it.sourceId, it.id, it.json, it.position) })
+    val counters = fp.forDomain(fp.COUNTERS, source.id, source.branch, parsed.counterEvidence,
+        rows.counters.map { fp.jsonRow(it.sourceId, it.id, it.json, it.position) })
+    return copy(fv = fp.VERSION.takeIf { grammar != null || counters != null }, fpg = grammar, fpc = counters)
+}
+
 private fun io.github.stopcran.kanji.core.content.ParsedContent.toSyncMeta(sourceId: String) = SyncMetaEntity(
     sourceId, manifest.contentVersion, System.currentTimeMillis(), problems.size,
     grammarProblems.takeIf { it.isNotEmpty() }?.joinToString("\n"),
@@ -574,7 +586,7 @@ class ContentSync(
         val parsed = staged.parsed
         if (!isCurrent()) throw StaleSourceCandidateException()
         val rows = parsed.toRows(source.id)
-        val meta = parsed.toSyncMeta(source.id).copy(contentRevision = head)
+        val meta = parsed.toSyncMeta(source.id).copy(contentRevision = head).withFingerprints(parsed, rows, source)
         val tasks = db.importListeningTasks(parsed, source, head)
         db.content().replaceContent(source.id, rows, meta.copy(problems = meta.problems + tasks.problems.size))
         db.cancelUnavailableTransitionChecks(source.id, System.currentTimeMillis())

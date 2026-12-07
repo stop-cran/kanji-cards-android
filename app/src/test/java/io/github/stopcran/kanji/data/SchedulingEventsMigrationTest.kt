@@ -27,7 +27,7 @@ class SchedulingEventsMigrationTest {
 
     private suspend fun withDatabase(block: suspend (AppDatabase) -> Unit) {
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(MIGRATION_28_29)
+            .addMigrations(MIGRATION_28_29, MIGRATION_29_30)
             .allowMainThreadQueries()
             .build()
         try {
@@ -51,7 +51,7 @@ class SchedulingEventsMigrationTest {
             )
         }
         withDatabase { db ->
-            assertEquals(29, db.openHelper.writableDatabase.version)
+            assertEquals(30, db.openHelper.writableDatabase.version)
             assertEquals(0, db.schedulingEvents().count())
             assertEquals(listOf(7L), db.reviews().allLog().map { it.id })
             assertEquals(listOf("s"), db.reviews().allSessions().map { it.id })
@@ -63,7 +63,7 @@ class SchedulingEventsMigrationTest {
             )
         }
         withDatabase { db ->
-            assertEquals(29, db.openHelper.writableDatabase.version)
+            assertEquals(30, db.openHelper.writableDatabase.version)
             assertEquals(7L, db.schedulingEvents().pageAfter(Long.MIN_VALUE, Long.MIN_VALUE, 10).single().reviewLogId)
             assertEquals(listOf(7L), db.reviews().allLog().map { it.id })
         }

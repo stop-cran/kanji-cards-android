@@ -2104,3 +2104,54 @@ class IndexedPackageSyncTest {
         assertTrue(staged().isEmpty())
     }
 }
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], manifest = Config.NONE, application = Application::class)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+class DomainFingerprintSyncTest {
+    private fun counter(id: String, cardId: String) = """
+        {"schemaVersion":1,"id":"$id","counter":"本","reading":"ほん","title":"Long objects",
+         "cards":[{"id":"$cardId","text":"本を{}","en":"one book",
+          "noun":"本","phrase":"一本","reading":"いっぽん","good":["本"],
+          "distractors":["枚","人","個"]}]}
+    """.trimIndent().toByteArray()
+
+    @Test fun robolectricReproducesTheCommittedVector() {
+        val fp = io.github.stopcran.kanji.core.content.DomainFingerprint
+        assertEquals(io.github.stopcran.kanji.core.FingerprintVector.E_HEX, fp.hex(fp.encode(io.github.stopcran.kanji.core.FingerprintVector.input)))
+        assertEquals(io.github.stopcran.kanji.core.FingerprintVector.FP, fp.fingerprint(io.github.stopcran.kanji.core.FingerprintVector.input))
+    }
+
+    @Test fun everyAcceptedImportRewritesFingerprintsAndADropFailsClosed() = runBlocking {
+        val context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("settings", 0).edit().clear().commit()
+        val db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        try {
+            val http = FakeHttp()
+            val source = RepoSource("owner", "repo", "main")
+            val sync = ContentSync(db, Settings(context).sync, http)
+            val kanji = "kanji/日.md" to kanjiMd("日", "sun").toByteArray()
+            http.archiveBytes = archiveFiles("v1", mapOf(kanji, "counters/count.json" to counter("count", "count-1")))
+            assertTrue(sync.sync(source) is SyncResult.Updated)
+            val first = requireNotNull(db.content().meta(source.id))
+            val fp = io.github.stopcran.kanji.core.content.DomainFingerprint
+            assertEquals(fp.VERSION, first.fv)
+            assertNotNull(first.fpg)
+            val stored = db.content().counters(source.id).map { fp.jsonRow(it.sourceId, it.id, it.json, it.position) }
+            val evidence = io.github.stopcran.kanji.core.content.DomainEvidence()
+            assertEquals(fp.forDomain(fp.COUNTERS, source.id, source.branch, evidence, stored), first.fpc)
+
+            http.headSha = SHA_B
+            http.archiveBytes = archiveFiles("v2", mapOf(
+                kanji, "counters/count.json" to counter("count", "count-1"), "counters/other.json" to counter("other", "count-1"),
+            ))
+            assertTrue(sync.sync(source) is SyncResult.Updated)
+            val second = requireNotNull(db.content().meta(source.id))
+            assertNull(second.fpc)
+            assertEquals(first.fpg, second.fpg)
+            assertEquals(fp.VERSION, second.fv)
+        } finally {
+            db.close()
+        }
+    }
+}
