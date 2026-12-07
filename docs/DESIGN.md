@@ -323,7 +323,8 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   and reminders keep the device's local day. The ledger remains writer-local; G2 anchoring keeps its ±2-date margin.
   **Applied mode:** the owner made an opt-in applied `c7d0` conditional on a modelled sanity bar (fewer repetitive
   Grammar/Counter reviews in ≥ 16/20 seeds without guardrail breaches). It failed (12/20 at 112 days, PR #167 @ `960b146`),
-  so it is not implemented: `da` stays 0 and live scheduling is unchanged.
+  so it is not implemented: `da` stays 0 and live scheduling is unchanged. The owner then dropped the setting for now (too many
+  settings; #165); a later revisit might detect mechanical versus conceptual memory per learner instead of a toggle.
   **Review tooling:** `core.concept.ConceptReview` (`:core:conceptReview`, [CONCEPT-FP.md](CONCEPT-FP.md#review-tool))
   lists a content commit's complete key/mode inventory, f1 rows/dependencies and actual `fp`, and authors or
   validates artifacts only from explicit proposals. Its output is unapproved candidate evidence, never a registry entry.

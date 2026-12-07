@@ -103,7 +103,7 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
   `main` at content `568514ee` (`ar` = 1, #165 comment 7489844620): never invent approvals, and add one
   only with a reviewed `:core:conceptReview` artifact plus its listing/review in `docs/concept-reviews/`
   (`ConceptRegistryTest` checks coverage). C2 dates are UTC (local day only for learner limits).
-  The applied mode failed its sanity bar and is not implemented; keep `da` = 0. Preserve retained-history/clock limitations and
+  The applied mode failed its sanity bar and its setting was dropped (#165); keep `da` = 0. Preserve retained-history/clock limitations and
   unchanged live schedules and gates. Capture `mv` resolves with the durable `accepted_source` branch, not head-matched
   `provenance()` (null for default selections: ordinary sync records no accepted head); unit fakes missed this, the emulator did not.
 - Crash reports are written before delegation and mirrored best-effort to app-owned MediaStore Downloads on Android 10+.

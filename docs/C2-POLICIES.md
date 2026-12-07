@@ -32,7 +32,7 @@ References to the Phase A implementation use
     results are not evidence that it helps real learners.
   - **Opt-in applied mode, conditional** (§11.2). Only if the sanity bar passes would `c7d0` ship
     as an applied mode, off by default, for the owner's own trial. **The modelled sanity run
-    ([PR #167 at `960b146`](https://github.com/stop-cran/kanji-cards-android/pull/167)) did not pass**, so no applied mode is implemented; the next step is the owner's decision.
+    ([PR #167 at `960b146`](https://github.com/stop-cran/kanji-cards-android/pull/167)) did not pass**, so no applied mode is implemented. On 2026-12-08 the owner dropped the applied/opt-in setting for now (too many settings; [#165](https://github.com/stop-cran/kanji-cards-android/issues/165)); a later revisit might instead detect mechanical versus conceptual memory per learner.
 - Independent implementation review, observed shadow qualification and #160 calibration remain
   outstanding.
 - C1 remains separate: Grammar may adopt it (#157), Counters defaults to off (#158); it never
@@ -636,10 +636,12 @@ The owner approved all items below with O1 and O8. They are required future impl
 - **Result (MODELLED, [PR #167 at `960b146`](https://github.com/stop-cran/kanji-cards-android/pull/167)):** the bar was **not** met. Repetitive Grammar/Counter reviews
   changed by +0.1% at 56 days (10/20 seeds improved) and −1.0% at 112 days (12/20 seeds),
   against a pass bar of 16/20 seeds. All guardrails held.
-### 11.2 Opt-in applied mode (conditional; not implemented)
+### 11.2 Opt-in applied mode (conditional; not implemented; dropped for now)
 - The owner's condition: only if §11.1 passes, add a learner setting, **off by default**, for the
-  owner's own trial. §11.1 did not pass, so no setting, applied due or non-zero `da` exists;
-  the next step is the owner's decision. Shadow telemetry is unaffected.
+  owner's own trial. §11.1 did not pass, so no setting, applied due or non-zero `da` exists.
+  On 2026-12-08 the owner dropped the applied/opt-in setting for now (too many settings; #165); a possible
+  future revisit is automatic per-learner detection of mechanical versus conceptual memory, not a manual
+  toggle. Shadow telemetry is unaffected.
 - Design notes, should the owner later approve it: an `el` decision would write
   `due = bd + dc` days and `da = dc·86 400 000`, which needs a re-proof of the §9.3 byte bound and
   the `da` validators; after an extension, a same-session re-ask compares a persisted `due` that
@@ -656,7 +658,7 @@ approves the following defaults. Alternatives remain unapproved; O5 was later gi
 | O2 | O2-a: exclude the target's whole context; context/day units; cap of three counted verified success units per date. |
 | O3 | O3-a: Hard counts only in the denominator, fails the current-answer Good gate, and typed weakness blocks the Grammar boost. |
 | O4 | O4-a: effective-content fingerprint and append-only approval registry with documented human semantic review; no forced reimport. CI checks the review against the committed listing, not the correctness of that listing or the review. |
-| O5 | Originally no production/live trial. **Conditionally amended by the owner on 2026-12-07:** if the §11.1 sanity bar passes, ship an opt-in applied mode, off by default, for the owner's own trial (§11.2). The bar did not pass; nothing is applied. No default-on learner rollout. |
+| O5 | Originally no production/live trial. **Conditionally amended by the owner on 2026-12-07:** if the §11.1 sanity bar passes, ship an opt-in applied mode, off by default, for the owner's own trial (§11.2). The bar did not pass; nothing is applied, and on 2026-12-08 the owner dropped the setting for now. No default-on learner rollout. |
 | O6 | O6-a: ≥ 28 qualifying dates, not necessarily consecutive, and ≥ 200 evaluable plus ≥ 30 `el` rows on those dates in each stratum. Clock, retention, truncation and misdating limitations are disclosed in §§5.2 and 10.4. |
 | O7 | At least two verified, same-key successes under the same approved `mv` and retained telemetry. Legacy, unverified, pruned and other-`mv` history cannot provide permanent proof. |
 | O8 | Review/state writes and shadow telemetry commit or fail together, preserving the surfaced failed-write path. |
