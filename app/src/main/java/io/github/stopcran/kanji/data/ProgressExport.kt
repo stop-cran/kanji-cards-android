@@ -1,6 +1,7 @@
 package io.github.stopcran.kanji.data
 
 import androidx.room.withTransaction
+import io.github.stopcran.kanji.core.telemetry.SchedulingRetention
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -16,8 +17,10 @@ object ProgressExport {
     private val json = Json { prettyPrint = false }
 
     /** Returns the number of logged answers written. */
-    suspend fun write(db: AppDatabase, settings: Settings, out: OutputStream): Int {
+    suspend fun write(db: AppDatabase, settings: Settings, out: OutputStream): Int = ZipOutputStream(out).use { zip ->
+        var truncatedBeforeId: Long? = null
         val snapshot = db.withTransaction {
+            truncatedBeforeId = writeSchedulingEvents(db, zip)
             Snapshot(db.reviews().allStates(), db.reviews().allLog(), db.reviews().allTransitionChecks(), db.reviews().allGrammarResponses(),
                 db.reviews().allSessions(), db.listening().allEncounters(),
                 db.listeningTasks().allEncounters(), db.listeningTasks().allAssessments(), db.listeningTasks().allExposures(),
@@ -27,7 +30,7 @@ object ProgressExport {
                     }, db.reading().readerWords(quiz.sourceId, quiz.textId, quiz.captureId))
                 }, db.reading().allProgress())
         }
-        ZipOutputStream(out).use { zip ->
+        run {
             zip.entry("review_state.json", JsonArray(snapshot.states.map(::stateJson)))
             zip.entry("review_log.json", JsonArray(snapshot.log.map(::logJson)))
             zip.entry("jlpt_transition_checks.json", JsonArray(snapshot.transitionChecks.map(::transitionCheckJson)))
@@ -44,10 +47,42 @@ object ProgressExport {
             zip.entry("reading_progress.json", JsonArray(snapshot.readingProgress.map {
                 JsonObject(mapOf("sourceId" to primitive(it.sourceId), "textId" to primitive(it.textId), "unlockedTier" to primitive(it.unlockedTier)))
             }))
-            zip.entry("export_manifest.json", JsonObject(mapOf("formatVersion" to JsonPrimitive(8))))
+            val manifest = linkedMapOf<String, JsonElement>("formatVersion" to JsonPrimitive(FORMAT_VERSION))
+            truncatedBeforeId?.let { manifest["truncatedBeforeId"] = JsonPrimitive(it) }
+            zip.entry("export_manifest.json", JsonObject(manifest))
             zip.entry("settings.json", JsonObject(settings.snapshot().mapValues { primitive(it.value) }))
         }
-        return snapshot.log.size
+        snapshot.log.size
+    }
+
+    const val FORMAT_VERSION = 9
+
+    /**
+     * Streams the newest [SchedulingRetention.EXPORT_ROWS] telemetry rows in (atMs, id) order, read in pages inside the
+     * caller's snapshot transaction. Returns the id of the first exported row when older rows were omitted, else null.
+     */
+    private suspend fun writeSchedulingEvents(db: AppDatabase, zip: ZipOutputStream): Long? {
+        val dao = db.schedulingEvents()
+        val first = dao.atNewestOffset(SchedulingRetention.EXPORT_ROWS - 1)
+        val truncated = first != null && dao.atNewestOffset(SchedulingRetention.EXPORT_ROWS) != null
+        var afterAtMs = first?.atMs ?: Long.MIN_VALUE
+        var afterId = first?.id?.minus(1) ?: Long.MIN_VALUE
+        zip.putNextEntry(ZipEntry("scheduling_events.json"))
+        zip.write('['.code)
+        var written = 0
+        while (true) {
+            val page = dao.pageAfter(afterAtMs, afterId, SchedulingRetention.EXPORT_PAGE)
+            for (row in page) {
+                if (written++ > 0) zip.write(','.code)
+                zip.write(json.encodeToString(JsonElement.serializer(), row.toRow().toExportJson()).toByteArray())
+            }
+            if (page.size < SchedulingRetention.EXPORT_PAGE) break
+            afterAtMs = page.last().atMs
+            afterId = page.last().id
+        }
+        zip.write(']'.code)
+        zip.closeEntry()
+        return if (truncated) first?.id else null
     }
 
     private data class Snapshot(

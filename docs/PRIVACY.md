@@ -1,6 +1,6 @@
 # Privacy policy — Ensō Nihongo
 
-_Last updated: October 2026._
+_Last updated: November 2026._
 
 Ensō Nihongo is a personal study app. It has no accounts, no advertising, no analytics of its own and no server of its own. Google's ML Kit library, used for handwriting recognition, may send technical diagnostics and usage metrics to Google (see below).
 
@@ -22,6 +22,11 @@ Ensō Nihongo is a personal study app. It has no accounts, no advertising, no an
   replay/help use, exposure times, first-encounter status and any submitted aggregate result. Unscored study and discarded attempts retain
   exposure without creating a review. Audio and optional pictures are cached for offline use; open encounters retain their captured media.
   This data stays local and is not sent to Azure or another speech service.
+- **Scheduling telemetry** is stored automatically so scheduling decisions can be checked later: for each answered
+  question the item ID, mode, reading key, grade, time, queue position and why it was queued; at session start the source/branch,
+  content version, stack, mode, daily allowance and policy versions; and queue/allowance decisions with their counts and reasons.
+  It stores no typed answers or content bodies, and nothing from it is written to logcat. Concept-level metadata is planned for a later
+  phase and not collected. Rows older than 180 days, or beyond the newest 40,000, are deleted automatically. It is never uploaded.
 - If you turn on **"Save my drawings"** (off by default), your checked handwriting is stored in the app's private storage. It is never uploaded. You can export it as a zip file yourself.
 - The optional daily reminder is a local notification; nothing is sent anywhere.
 - If you turn on **voice input** (off by default; offered only when your device has an on-device English speech recognizer), the app uses the microphone while you press the button. Recognition runs on the device only; audio is never sent anywhere or saved, and there is no online fallback.
@@ -35,6 +40,8 @@ Ensō Nihongo is a personal study app. It has no accounts, no advertising, no an
 - **Settings → Export progress** saves a ZIP of your review states, answer history, session boundaries/totals, settings and Grammar response details to a location you
   choose. It includes typed answers and is not anonymized. A selected cloud-backed document provider may upload that file under its own
   settings. Keep exports private; do not post them in public issues or source repositories.
+- Progress exports also include up to the newest 40,000 scheduling telemetry rows. Exported or backed-up copies are not
+  covered by the automatic deletion.
 - Progress exports also include listening encounter/exposure history, captured text/questions and submitted responses, but not audio or image bytes.
 - The optional desktop Grammar-analysis script works locally without network access and omits response text/general settings from its
   report. The aggregate report still contains source/content IDs and study statistics, so it should also be kept private.

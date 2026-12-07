@@ -48,6 +48,28 @@ def session_fixture():
     return bundle
 
 
+def v9_fixture():
+    bundle = session_fixture()
+    bundle["export_manifest.json"]["formatVersion"] = 9
+    for name in ("listening_encounters.json", "listening_task_encounters.json", "listening_assessments.json",
+                 "listening_exposures.json", "jlpt_transition_checks.json", "reading_quizzes.json", "reading_progress.json"):
+        bundle[name] = []
+
+    def event(event_id, at, kind, payload, session="session-a", seq=0, log=None, version=1):
+        return dict(id=event_id, sessionId=session, decisionId=None, seq=seq, atMs=at, localDate="2026-11-20",
+                    zone="Asia/Tokyo", kind=kind, reviewLogId=log, payloadVersion=version, payload=payload)
+
+    bundle["scheduling_events.json"] = [
+        event(10, 50, "session_start", {"src": "owner/repo", "rt": "ordinary", "pol": {"q": "queue-v1"}}),
+        event(11, 60, "queue_decision", {"t": "s", "n": 0}, seq=1),
+        event(12, 100, "answered_attempt", {"it": "a", "g": 1, "og": "new"}, seq=2, log=1),
+        event(13, 200, "answered_attempt", {"it": "a", "g": 3, "og": "relearn"}, seq=3, log=2),
+        event(14, 250, "allowance_decision", {"pol": "pacing-v1"}, session=None, seq=0),
+        event(15, 300, "overflow", {"n": 2, "k": {"answered_attempt": 2}}, session=None, seq=0),
+    ]
+    return bundle
+
+
 class GrammarAnalysisTest(unittest.TestCase):
     def read(self, bundle, raw=None):
         with tempfile.TemporaryDirectory() as directory:
@@ -328,6 +350,92 @@ class GrammarAnalysisTest(unittest.TestCase):
             self.read(fixture())
         with patch("analyze_grammar_progress.MAX_TOTAL_BYTES", 10), self.assertRaises(ExportError):
             self.read(fixture())
+
+    def test_v9_scheduling_events_are_strictly_joined_and_reported_only_as_counts(self):
+        bundle = v9_fixture()
+        v8 = deepcopy(bundle)
+        v8["export_manifest.json"]["formatVersion"] = 8
+        v8.pop("scheduling_events.json")
+        expected = self.read(v8)
+        self.assertNotIn("scheduling_telemetry", expected)
+        report = self.read(bundle)
+        telemetry = report.pop("scheduling_telemetry")
+        expected["export_format_version"] = 9
+        self.assertEqual(expected, report)
+        self.assertEqual(6, telemetry["rows"])
+        self.assertEqual({"allowance_decision": 1, "answered_attempt": 2, "overflow": 1, "queue_decision": 1,
+                          "session_start": 1}, telemetry["by_kind"])
+        self.assertEqual(0, telemetry["partial_sessions_without_start"])
+        self.assertEqual(1, telemetry["overflow_days"])
+        self.assertFalse(telemetry["older_rows_omitted"])
+        self.assertNotIn("queue-v1", json.dumps(telemetry))
+
+    def test_v9_requires_the_member_and_earlier_versions_must_not_have_it(self):
+        bundle = v9_fixture()
+        bundle.pop("scheduling_events.json")
+        with self.assertRaises(ExportError):
+            self.read(bundle)
+        bundle = v9_fixture()
+        bundle["export_manifest.json"]["formatVersion"] = 8
+        with self.assertRaises(ExportError):
+            self.read(bundle)
+
+    def test_v9_tolerates_unknown_fields_and_skips_unknown_payload_versions(self):
+        bundle = v9_fixture()
+        bundle["scheduling_events.json"][2]["futureEnvelopeField"] = 1
+        bundle["scheduling_events.json"][2]["payload"]["futurePayloadKey"] = {"nested": True}
+        bundle["scheduling_events.json"][1]["payloadVersion"] = 2
+        bundle["scheduling_events.json"][1]["payload"] = "a future payload shape"
+        telemetry = self.read(bundle)["scheduling_telemetry"]
+        self.assertEqual(1, telemetry["skipped_unknown_payload_version_or_kind"])
+        self.assertNotIn("queue_decision", telemetry["by_kind"])
+
+    def test_v9_pruned_partial_session_is_accepted_and_counted(self):
+        bundle = v9_fixture()
+        bundle["scheduling_events.json"] = bundle["scheduling_events.json"][2:]
+        bundle["export_manifest.json"]["truncatedBeforeId"] = 12
+        telemetry = self.read(bundle)["scheduling_telemetry"]
+        self.assertEqual(1, telemetry["partial_sessions_without_start"])
+        self.assertTrue(telemetry["older_rows_omitted"])
+
+    def test_v9_corrupt_duplicate_and_mismatched_events_fail_loudly(self):
+        mutations = [
+            lambda e: e[3].update(seq=2),
+            lambda e: e.append(deepcopy(e[0]) | {"atMs": 400, "seq": 9}),
+            lambda e: e[2].update(reviewLogId=99),
+            lambda e: e[2].update(reviewLogId=4),
+            lambda e: e[2].update(sessionId="missing"),
+            lambda e: e[2].update(payload="{\"it\":\"a\"}"),
+            lambda e: e[2].update(atMs=10),
+            lambda e: e[2].update(seq=-1),
+            lambda e: e[2].update(seq=True),
+            lambda e: e[2].update(localDate="20.11.2026"),
+            lambda e: e[2].update(zone=""),
+            lambda e: e[2].pop("payload"),
+            lambda e: e[2].pop("reviewLogId"),
+            lambda e: e[2].update(payloadVersion=0),
+            lambda e: e.append(deepcopy(e[5]) | {"id": 16, "atMs": 400}),
+            lambda e: e[5].update(payload={"k": {}}),
+            lambda e: e.append(None),
+        ]
+        for index, mutate in enumerate(mutations):
+            with self.subTest(case=index):
+                bundle = v9_fixture()
+                mutate(bundle["scheduling_events.json"])
+                with self.assertRaises(ExportError):
+                    self.read(bundle)
+        bundle = v9_fixture()
+        bundle["export_manifest.json"]["truncatedBeforeId"] = 11
+        with self.assertRaises(ExportError):
+            self.read(bundle)
+        with self.assertRaises(ExportError):
+            self.read(v9_fixture(), {"scheduling_events.json": "[{"})
+
+    def test_scheduling_member_has_its_own_size_limit(self):
+        with patch("analyze_grammar_progress.MAX_JSON_BYTES", 2000):
+            self.read(v9_fixture())
+        with patch("analyze_grammar_progress.MAX_SCHEDULING_BYTES", 100), self.assertRaises(ExportError):
+            self.read(v9_fixture())
 
     def test_duplicate_archive_member_is_not_silently_collapsed(self):
         with tempfile.TemporaryDirectory() as directory:

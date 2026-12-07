@@ -10,7 +10,11 @@ import zipfile
 
 
 MAX_JSON_BYTES = 16 * 1024 * 1024
-MAX_TOTAL_BYTES = 32 * 1024 * 1024
+MAX_SCHEDULING_BYTES = 32 * 1024 * 1024
+MAX_TOTAL_BYTES = 64 * 1024 * 1024
+SCHEDULING_EVENTS = "scheduling_events.json"
+SCHEDULING_PAYLOAD_VERSIONS = {1}
+SCHEDULING_KINDS = {"session_start", "answered_attempt", "queue_decision", "allowance_decision", "overflow"}
 LEGACY_ENTRIES = {"review_state.json", "review_log.json", "settings.json"}
 V2_ENTRIES = LEGACY_ENTRIES | {"export_manifest.json", "grammar_responses.json"}
 V3_ENTRIES = V2_ENTRIES | {"study_sessions.json"}
@@ -18,6 +22,7 @@ V5_ENTRIES = V3_ENTRIES | {"listening_encounters.json"}
 V6_ENTRIES = V5_ENTRIES | {"listening_task_encounters.json", "listening_assessments.json", "listening_exposures.json"}
 V7_ENTRIES = V6_ENTRIES | {"jlpt_transition_checks.json"}
 V8_ENTRIES = V7_ENTRIES | {"reading_quizzes.json", "reading_progress.json"}
+V9_ENTRIES = V8_ENTRIES | {SCHEDULING_EVENTS}
 LIMITATIONS = [
     "These are recorded reviews, not all screen answers: successful practice confirmations are not logged.",
     "First-observed means first in this export for (source, stack, exercise), not first-ever learning.",
@@ -29,6 +34,7 @@ LIMITATIONS = [
     "Small, self-selected author/reviewer samples cannot establish learning effectiveness.",
     "Cached sync commits are export-time hints, not per-event content revisions; branches share source identity.",
     "The report omits response text and general settings, but still contains content/source IDs. Keep it private.",
+    "Scheduling telemetry is pruned after 180 days or 40,000 rows and capped per day; partial sessions and overflow days are incomplete.",
 ]
 
 
@@ -55,21 +61,23 @@ def _load(path):
         names = {entry.filename for entry in entries}
         if len(names) != len(entries):
             raise ExportError("Duplicate ZIP entry")
-        if names not in (LEGACY_ENTRIES, V2_ENTRIES, V3_ENTRIES, V5_ENTRIES, V6_ENTRIES, V7_ENTRIES, V8_ENTRIES):
-            raise ExportError("Expected a complete legacy or v2-v8 export")
+        if names not in (LEGACY_ENTRIES, V2_ENTRIES, V3_ENTRIES, V5_ENTRIES, V6_ENTRIES, V7_ENTRIES, V8_ENTRIES,
+                         V9_ENTRIES):
+            raise ExportError("Expected a complete legacy or v2-v9 export")
         if sum(entry.file_size for entry in entries) > MAX_TOTAL_BYTES:
-            raise ExportError("Export exceeds the 32 MiB total JSON limit")
+            raise ExportError("Export exceeds the 64 MiB total JSON limit")
         result = {}
         total = 0
         for entry in entries:
             if entry.flag_bits & 1 or entry.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):
                 raise ExportError("Encrypted or unsupported ZIP compression")
-            if entry.file_size > MAX_JSON_BYTES:
-                raise ExportError("Export exceeds the 16 MiB per-file JSON limit")
+            limit = MAX_SCHEDULING_BYTES if entry.filename == SCHEDULING_EVENTS else MAX_JSON_BYTES
+            if entry.file_size > limit:
+                raise ExportError("Export exceeds its per-file JSON limit")
             with archive.open(entry) as member:
-                raw = member.read(MAX_JSON_BYTES + 1)
+                raw = member.read(limit + 1)
             total += len(raw)
-            if len(raw) > MAX_JSON_BYTES or total > MAX_TOTAL_BYTES:
+            if len(raw) > limit or total > MAX_TOTAL_BYTES:
                 raise ExportError("Inflated JSON exceeds the export size limits")
             try:
                 result[entry.filename] = json.loads(
@@ -145,6 +153,88 @@ def _session_link(log, sessions):
     # Extra-practice padding may legitimately use a different owning stack.
 
 
+def _optional_text(row, key):
+    if key not in row:
+        raise ExportError(f"Missing field: {key}")
+    return None if row[key] is None else _text(row, key)
+
+
+def _scheduling(bundle, manifest, sessions, logs):
+    """Strictly validates v9 telemetry rows and returns aggregate counts only (no payload values)."""
+    rows = _rows(bundle, SCHEDULING_EVENTS)
+    ids = set()
+    sequences = set()
+    by_kind = defaultdict(int)
+    skipped = 0
+    started = set()
+    seen_sessions = set()
+    overflow_days = set()
+    previous = None
+    for row in rows:
+        event_id = _integer(row, "id", 1)
+        if event_id in ids:
+            raise ExportError("Duplicate scheduling event ID")
+        ids.add(event_id)
+        at = _integer(row, "atMs")
+        if previous is not None and (at, event_id) <= previous:
+            raise ExportError("Scheduling events are not in (atMs, id) order")
+        previous = (at, event_id)
+        session_id = _optional_text(row, "sessionId")
+        _optional_text(row, "decisionId")
+        seq = _integer(row, "seq", 0, 2**31 - 1)
+        for key in ("localDate", "zone", "kind"):
+            _text(row, key)
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", row["localDate"]):
+            raise ExportError("Invalid scheduling local date")
+        if "reviewLogId" not in row:
+            raise ExportError("Missing field: reviewLogId")
+        log_id = row["reviewLogId"]
+        if log_id is not None:
+            log = logs.get(_integer(row, "reviewLogId", 1))
+            if log is None:
+                raise ExportError("Scheduling event linked to a missing review")
+            if log.get("sessionId") != session_id:
+                raise ExportError("Scheduling event and linked review disagree on the session")
+        version = _integer(row, "payloadVersion", 1, 2**31 - 1)
+        if "payload" not in row:
+            raise ExportError("Missing field: payload")
+        if session_id is not None:
+            if session_id not in sessions:
+                raise ExportError("Scheduling event linked to a missing study session")
+            if (session_id, seq) in sequences:
+                raise ExportError("Duplicate scheduling event sequence in a session")
+            sequences.add((session_id, seq))
+            seen_sessions.add(session_id)
+        if version not in SCHEDULING_PAYLOAD_VERSIONS or row["kind"] not in SCHEDULING_KINDS:
+            skipped += 1
+            continue
+        if not isinstance(row["payload"], dict):
+            raise ExportError("Scheduling payload is not an object")
+        kind = row["kind"]
+        if kind == "overflow":
+            if session_id is not None or row["localDate"] in overflow_days:
+                raise ExportError("Invalid or duplicate daily overflow row")
+            overflow_days.add(row["localDate"])
+            _integer(row["payload"], "n")
+        if kind == "session_start" and session_id is not None:
+            started.add(session_id)
+        by_kind[kind] += 1
+    truncated = manifest.get("truncatedBeforeId")
+    if truncated is not None:
+        _integer(manifest, "truncatedBeforeId", 1)
+        if not rows or rows[0].get("id") != truncated:
+            raise ExportError("truncatedBeforeId does not name the first exported event")
+    return {
+        "rows": len(rows),
+        "by_kind": dict(sorted(by_kind.items())),
+        "skipped_unknown_payload_version_or_kind": skipped,
+        "sessions": len(seen_sessions),
+        "partial_sessions_without_start": len(seen_sessions - started),
+        "overflow_days": len(overflow_days),
+        "older_rows_omitted": truncated is not None,
+    }
+
+
 def _join(bundle, version):
     rows = _rows(bundle, "review_log.json")
     sessions = _sessions(bundle, version) if version >= 3 else {}
@@ -173,7 +263,7 @@ def _join(bundle, version):
         if answered is not None and count > answered:
             raise ExportError("Session has more recorded reviews than answered attempts")
     if version == 1:
-        return len(rows), []
+        return len(rows), [], sessions, logs
     grammar_ids = {key for key, row in logs.items() if row["mode"] == "Grammar"}
     details = {}
     for row in _rows(bundle, "grammar_responses.json"):
@@ -212,7 +302,7 @@ def _join(bundle, version):
             "exposure": "repeated" if identity in seen else "first_observed",
         })
         seen.add(identity)
-    return len(logs), events
+    return len(logs), events, sessions, logs
 
 
 def _metrics(events):
@@ -264,8 +354,8 @@ def analyze(path):
         manifest = bundle["export_manifest.json"]
         if not isinstance(manifest, dict):
             raise ExportError("Unsupported export manifest")
-        version = _integer(manifest, "formatVersion", 2, 8)
-        expected = (V8_ENTRIES if version == 8 else V7_ENTRIES if version == 7 else V6_ENTRIES if version == 6 else V5_ENTRIES if version == 5
+        version = _integer(manifest, "formatVersion", 2, 9)
+        expected = (V9_ENTRIES if version == 9 else V8_ENTRIES if version == 8 else V7_ENTRIES if version == 7 else V6_ENTRIES if version == 6 else V5_ENTRIES if version == 5
                     else V2_ENTRIES if version == 2 else V3_ENTRIES)
         if set(bundle) != expected:
             raise ExportError("Export members do not match the declared format version")
@@ -283,7 +373,8 @@ def analyze(path):
     settings = bundle["settings.json"]
     if not isinstance(settings, dict):
         raise ExportError("settings.json: expected an object")
-    total, events = _join(bundle, version)
+    total, events, sessions, logs = _join(bundle, version)
+    scheduling = _scheduling(bundle, bundle["export_manifest.json"], sessions, logs) if version >= 9 else None
     scopes = defaultdict(list)
     for event in events:
         scopes[(event["sourceId"], event["stack"])].append(event)
@@ -306,7 +397,7 @@ def analyze(path):
             for (source, stack), rows in sorted(scopes.items())
         ],
         "limitations": LIMITATIONS,
-    }
+    } | ({"scheduling_telemetry": scheduling} if scheduling is not None else {})
 
 
 def main():

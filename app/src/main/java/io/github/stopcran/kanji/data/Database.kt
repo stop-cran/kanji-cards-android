@@ -680,9 +680,9 @@ interface ReviewDao {
     suspend fun meaningIntroducedSince(sourceId: String, stack: String, sinceMs: Long): List<String>
 
     @Transaction
-    suspend fun record(state: ReviewStateEntity, log: ReviewLogEntity) {
+    suspend fun record(state: ReviewStateEntity, log: ReviewLogEntity): Long {
         putState(state)
-        putLog(log)
+        return insertLog(log)
     }
 
     @Transaction
@@ -707,8 +707,9 @@ interface ReviewDao {
         AcceptedSourceEntity::class,
         ReadingEntity::class, ReadingImageEntity::class, ReadingReaderEntity::class, ReadingReaderImageEntity::class, ReadingReaderWordEntity::class,
         ReadingWordIntentEntity::class, ReadingProgressEntity::class, ReadingQuizEntity::class,
+        SchedulingEventEntity::class,
     ],
-    version = 28,
+    version = 29,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -718,6 +719,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun listeningTasks(): ListeningTaskDao
     abstract fun sourceAcceptance(): SourceAcceptanceDao
     abstract fun reading(): ReadingDao
+    abstract fun schedulingEvents(): SchedulingEventDao
 }
 
 /** Typing-only spelling hints (#153); the epoch forces a reimport so hints reach caches of unchanged revisions. */
@@ -732,6 +734,23 @@ val MIGRATION_26_27 = object : androidx.room.migration.Migration(26, 27) {
 val MIGRATION_27_28 = object : androidx.room.migration.Migration(27, 28) {
     override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
         db.execSQL("ALTER TABLE words ADD COLUMN typingAlternatives TEXT NOT NULL DEFAULT ''")
+    }
+}
+
+/** Additive scheduling telemetry table (#165); no existing table or row changes. */
+val MIGRATION_28_29 = object : androidx.room.migration.Migration(28, 29) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `scheduling_events` (`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                "`sessionId` TEXT, `decisionId` TEXT, `seq` INTEGER NOT NULL, `atMs` INTEGER NOT NULL, `localDate` TEXT NOT NULL, " +
+                "`zone` TEXT NOT NULL, `kind` TEXT NOT NULL, `reviewLogId` INTEGER, `payloadVersion` INTEGER NOT NULL, " +
+                "`payloadJson` TEXT NOT NULL)",
+        )
+        db.execSQL(
+            "CREATE UNIQUE INDEX IF NOT EXISTS `index_scheduling_events_sessionId_seq` ON `scheduling_events` (`sessionId`, `seq`)",
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_scheduling_events_atMs` ON `scheduling_events` (`atMs`)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS `index_scheduling_events_reviewLogId` ON `scheduling_events` (`reviewLogId`)")
     }
 }
 

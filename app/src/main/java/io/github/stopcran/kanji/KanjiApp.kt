@@ -97,6 +97,7 @@ class KanjiApp : Application() {
                 MIGRATION_25_26,
                 io.github.stopcran.kanji.data.MIGRATION_26_27,
                 io.github.stopcran.kanji.data.MIGRATION_27_28,
+                io.github.stopcran.kanji.data.MIGRATION_28_29,
             )
             .build()
     }
@@ -139,6 +140,13 @@ class KanjiApp : Application() {
                 } catch (error: android.database.sqlite.SQLiteException) {
                     android.util.Log.e("GrammarReadiness", "Rebuild failed; retry on sync or source selection.", error)
                 }
+            }
+        }
+        maintenance.launch {
+            try {
+                io.github.stopcran.kanji.data.SchedulingEventPruner(db).prune()
+            } catch (error: android.database.sqlite.SQLiteException) {
+                android.util.Log.w("SchedulingTelemetry", "Pruning failed; retried on the next start.", error)
             }
         }
         SyncWorker.schedulePeriodic(this)

@@ -15,26 +15,26 @@ import io.github.stopcran.kanji.core.srs.StudyMode
 import java.time.Instant
 import kotlin.random.Random
 
-/** A review, its log, and any transition check commit together. */
-suspend fun AppDatabase.recordKanjiReview(state: ReviewStateEntity, log: ReviewLogEntity) {
+/** A review, its log, and any transition check commit together. Returns the generated `review_log.id`. */
+suspend fun AppDatabase.recordKanjiReview(state: ReviewStateEntity, log: ReviewLogEntity): Long {
     require(state.matches(log)) { "Review state and log identities differ" }
     val isReading = state.mode == StudyMode.KanjiOn.name || state.mode == StudyMode.KanjiKun.name
     if (state.stack != Stacks.JLPT_STATE && !isReading) {
-        reviews().record(state, log)
-        return
+        return reviews().record(state, log)
     }
-    withTransaction {
+    return withTransaction {
         val dao = reviews()
         val previous = dao.states(state.sourceId, state.stack, state.mode)
         val alreadyStarted = previous.any { it.kanji == state.kanji && it.phase != "New" }
         val current = previous.firstOrNull { it.kanji == state.kanji && it.reading == state.reading }?.toSrs() ?: SrsState()
         val recordedLog = if (isReading) log.copy(previousReadingStarted = current.phase != CardPhase.New) else log
         val updated = nextKanjiState(state, log, current)
-        dao.record(updated, recordedLog)
+        val logId = dao.record(updated, recordedLog)
         if (state.stack == Stacks.JLPT_STATE) {
             dao.completeTransitionCheck(state.sourceId, state.kanji, state.mode, state.reading, log.atMs)
             if (!alreadyStarted && updated.phase != "New") scheduleTransitionCheck(updated, log.atMs, previous)
         }
+        logId
     }
 }
 

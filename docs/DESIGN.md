@@ -1178,6 +1178,43 @@ Cached sync SHAs are only export-time snapshot hints, not historical answer revi
 differences and visible English prevent an efficacy claim. Existing evidence does not justify another question type or broader coverage
 within #46; scope those separately if a concrete need emerges. No real export, typed response or private readout belongs in the repository.
 
+### Scheduling telemetry (#165 Phase A)
+
+Room v29 adds the additive `scheduling_events` table so queue and allowance behaviour can be audited from exports, not guessed. Pure
+encoding, limits and policy versions live in `core/telemetry`; `data/SchedulingEvents.kt` owns the entity, DAO, writers and pruner.
+
+- **Transactions.** `SchedulingEventWriter.write` must run inside the subject's Room transaction: `session_start`, `queue_decision` and
+  `allowance_decision` with the `study_sessions` insert, and `answered_attempt` with the canonical `review_log` insert (whose id the
+  sink now returns). There is no catch: an insert failure rolls back the subject write. `NoOpSchedulingEventWriter` exists for
+  non-interference tests. The writer refuses to run outside a transaction.
+- **Envelope.** `sessionId?`, `decisionId?`, caller-supplied `seq` (per-session enqueue order; null-session rows use 0, which the
+  unique `(sessionId, seq)` index permits because SQLite treats nulls as distinct), `atMs`, `localDate`/`zone` from the injected clock,
+  `kind`, `reviewLogId?`, `payloadVersion` (1) and `payloadJson`.
+- **Policy versions.** `SchedulingPolicy` is the single place for version strings (`queue-v1`, `pacing-v1`); #164 and #163 add
+  `counter-xmode-v1` and `alloc-p2-v1` there. Concept-level shadow rows are Phase B, blocked on #162.
+- **Size contract.** Payloads are at most 384 UTF-8 bytes; strings at most 64 characters (narrower per field); lists capped
+  (sections 12, reservations 4, queue-decision candidate rows 50 per build with the rest counted in the summary). When over the
+  limit, optional fields are trimmed (keeping at least one element) and then dropped in ascending rank, and `"truncated":true` is
+  added; only then are the longest mandatory strings halved. Encoding never throws on size. An exported row stays within 700 bytes.
+- **Rate caps.** At most 1,500 rows per local day device-wide, of which at most 400 `queue_decision`/`allowance_decision`. Dropped
+  rows are counted in one upserted `overflow` row per day (exact totals by kind; per-session counts may be trimmed).
+- **Retention.** After startup, off the main thread, rows older than 180 days and then the oldest beyond 40,000 are deleted in
+  batches of 500, followed by `PRAGMA wal_checkpoint(PASSIVE)`. App start never waits for it.
+- **Export v9.** `scheduling_events.json` holds the newest 40,000 rows in `(atMs, id)` order, read in pages of 1,000 inside the
+  export's snapshot transaction and streamed into the ZIP. `truncatedBeforeId` names the first exported row when older rows exist.
+  The analyzer gives this member 32 MiB (others 16 MiB, total 64 MiB).
+
+Compact payload keys (version 1; mandatory unless ranked):
+
+| Kind | Keys |
+| --- | --- |
+| `session_start` | `src` source, `br` branch, `cv` content version, `rev` revision, `rt` route, `stk` stack, `md` mode, `pol` policy map (`q`, `p`, ...); optional rank 1 `rs` reservations `[{k,n}]`, rank 2 `al` allowance `{b, wl, bf, cap, due, it, tot, rem}` |
+| `answered_attempt` | `it` item, `md` mode, `rd` reading, `g` grade, `can` canonical, `og` origin (`due`/`new`/`relearn`/`padding`/`borrowed`/`extra-overdue`/`extra-fresh`/`extra-upcoming`), `pos` queue position, `own` owner stack, `chg` charged to allowance |
+| `queue_decision` candidate | `t:"c"`, `pol`, `rt`, `it`, `md`, `act` action, `nw` new, `du` original due, `urg` urgency, `od` days overdue, `h` horizon hours, `ovr` override, `mld` max late days, `om` other mode, `oa` other answered at |
+| `queue_decision` summary | `t:"s"`, `pol`, `rt`, `md`, `n` considered, `w` written, `ov` overflow, `q` queue size; optional rank 1 `ac` action counts |
+| `allowance_decision` | `pol`, `pl` pool, `src`, `sec` section, `d0`, `sh` share, `rh` release hour, `tot`, `rem`, `hld` held, `av` available, `rsn` reason, `ovr` override; optional rank 1 `w` sections `[[sec, active, it, ds, ef, prot, held]]`, rank 2 `rs` |
+| `overflow` | `n` total, `k` counts by kind; optional rank 1 `s` `[[sessionId, n]]` |
+
 ## 9. Known gaps and evolution
 
 - **Matcher tuning** from real drawings (more fixtures; the hook thresholds are initial guesses; 北 stroke 2 was flagged red and not yet

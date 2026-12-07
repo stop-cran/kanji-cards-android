@@ -378,13 +378,13 @@ Task parser epoch 2 refreshes an unchanged source revision/version after upgrade
 after acceptance. No Room migration or N5 identity/approval rewrite is needed. All four guided
 formats support either accepted level; N4 diagnostic orchestration remains installment C.
 
-## Progress export v8
+## Progress export v9
 
-**Settings → Export progress** writes thirteen UTF-8 JSON members. Database rows are read in one transaction:
+**Settings → Export progress** writes fourteen UTF-8 JSON members. Database rows are read in one transaction:
 
 | ZIP member | Meaning |
 | --- | --- |
-| `export_manifest.json` | `{"formatVersion":8}`; independent of content JSON/manifest schema versions. |
+| `export_manifest.json` | `{"formatVersion":9}`, plus `truncatedBeforeId` when older scheduling events were omitted; independent of content JSON/manifest schema versions. |
 | `review_state.json` | Current SRS rows: `sourceId`, `stack`, `kanji`, `mode`, `reading`, `phase`, `stability`, `difficulty`, `dueMs`, `lastReviewMs`, `reps`, `lapses`. JLPT kanji levels use the shared `kanji-jlpt` stack. |
 | `review_log.json` | Recorded events: `id`, `sourceId`, `stack`, `kanji`, `mode`, `reading`, `grade`, `atMs` (Unix milliseconds), nullable `sessionId` and `previousReadingStarted`. The latter records the prior per-reading state for new reading events; null means historical or not a reading. Legacy JLPT level-stack events are preserved; new events use `kanji-jlpt`. Grades: Again=1, Hard=2, Good=3, Easy=4. |
 | `jlpt_transition_checks.json` | Spaced confusion-check reservations: `id`, `sourceId`, `triggerKanji`, target `kanji`, `mode`, `reading`, `dueMs`, `originalDueMs`, and nullable `completedAtMs` and `cancelledAtMs`. Completed reservations retain their original slot; cancelled reservations no longer occupy one. |
@@ -397,6 +397,18 @@ formats support either accepted level; N4 diagnostic orchestration remains insta
 | `reading_quizzes.json` | Attempt/source/text/capture identity, branch/revision, captured package/hash and word bodies, mode/question/option-order plan, durable answers, immutable nullable result, review/session link, reservation and closure. No picture bytes. |
 | `reading_progress.json` | Shared source/text unlocked tier; both book modes contribute. Independent mode schedules remain in `review_state.json`. |
 | `settings.json` | Stored preferences, including source configuration and cached sync metadata. |
+| `scheduling_events.json` | Newest 40,000 scheduling telemetry rows in `(atMs, id)` order: `id`, nullable `sessionId`/`decisionId`, `seq`, `atMs`, `localDate`, `zone`, `kind`, nullable `reviewLogId`, `payloadVersion` and a parsed `payload` object (see below). |
+
+Scheduling telemetry (#165, Room v29) records why queues and allowances behaved as they did. `kind` is `session_start`,
+`answered_attempt`, `queue_decision`, `allowance_decision` or `overflow`. A non-null `sessionId` joins `study_sessions.id`; within a
+session `seq` is the unique enqueue order. Rows without a session use `seq` 0. `answered_attempt.reviewLogId` joins the canonical
+`review_log.id` written in the same transaction, with the same session. Payload version 1 uses compact keys (documented in
+`DESIGN.md`); reals are integers in thousandths. A payload is at most 384 UTF-8 bytes: optional fields are trimmed in a fixed order and
+`"truncated":true` is added. At most 1,500 rows are kept per local day (400 for decision kinds); the rest are counted in one
+`overflow` row per day (`sessionId` null; `n` total, `k` by kind, optional `s` `[[sessionId,n]]`). Rows are deleted after 180 days
+or beyond 40,000 rows, so an exported session can lack its `session_start`. When rows older than the exported 40,000 exist,
+`truncatedBeforeId` is the first exported row's `id`. Readers must ignore unknown keys and skip unknown `payloadVersion` rows.
+Format 8 and earlier never contain this member.
 
 Diagnostic `listening_assessments.content` is an `AssessmentForm` (version 1): blueprint, seed,
 familiar/visual consent, projected milliseconds and ordered example/scored encounter references with
@@ -451,7 +463,9 @@ which snapshot a historical answer used (a session can retain questions loaded b
 
 `tools/analyze_grammar_progress.py` validates the canonical/detail join and emits local aggregates without response text or general settings.
 It rejects duplicate JSON keys/ZIP members, incomplete v2 data, invalid types and mismatched/duplicate/orphan links rather than counting them
-as evidence. It also validates v3-v6 session links and final counts without treating confirmations as extra SRS reviews.
+as evidence. It accepts v1-v9 (v9 requires `scheduling_events.json`, which earlier versions must not have; 32 MiB for that member, 16 MiB
+for others, 64 MiB total). It strictly checks telemetry types, order, duplicate `(sessionId, seq)` and session/review joins, skips unknown
+payload versions with a count and reports only per-kind counts. It also validates v3-v6 session links and final counts without treating confirmations as extra SRS reviews.
 V4 choice snapshots do not change these aggregates: the tool does not infer per-option mastery or independently regrade their text.
 First-observed/repeated attempts use `(sourceId, stack, exerciseId)` in `(atMs, id)` order, still across sessions. Both recorded-ID views use the same
 events; reused set-local IDs cannot be disambiguated from this export alone. This is an observability tool, not an import/restore feature or

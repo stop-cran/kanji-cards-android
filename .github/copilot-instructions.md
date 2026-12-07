@@ -412,6 +412,9 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
 - The real content-import test must independently project additive `foundationRequirements` into expected cached groups and check
   the declared curriculum/leaf-edge provenance. Plain `GrammarSet` deserialization intentionally ignores that transport field;
   comparing it unchanged with imported groups worked only while the real corpus had no new gates.
+- **Scheduling telemetry (#165):** write `scheduling_events` only via `SchedulingEventWriter` inside the subject's Room transaction
+  (session insert or canonical `review_log` insert); never catch its failure. Non-null `sessionId` must exist in `study_sessions`
+  and `(sessionId, seq)` is unique: the analyzer rejects orphans and duplicates. Export v9 adds the member; update the analyzer with it.
 - **Room:** list columns are joined with `SEP` (`\u001F`); use `joinSep()`/`splitSep()`. `review_log.id` is auto-generated, so pass `0`.
   Chained Room migrations retain the original `user_version` and identity until the entire chain succeeds. Validate
   historical identities against the original version, not an intermediate migration target; preserve queued-v22 extras
