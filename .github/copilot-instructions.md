@@ -94,6 +94,11 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
 
 ## Gotchas
 
+- **C2 shadow policy:** `docs/C2-POLICIES.md` records owner-approved `c7d0`, including the full
+  #165 amendment. Mapping and fingerprint registries start empty: never invent approvals or imply
+  semantic review is complete. `ar` requires a genuine approval revision; an empty registry omits
+  the capture and uses the unverified path. Preserve retained-history/clock limitations and
+  unchanged live schedules and gates.
 - Crash reports are written before delegation and mirrored best-effort to app-owned MediaStore Downloads on Android 10+.
   Repeated native startup probes need `am start -S`: otherwise an existing top activity can receive the intent without
   recreating the provider, so repeated starts do not prove repeated crashes.
