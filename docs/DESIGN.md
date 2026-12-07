@@ -306,7 +306,15 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   [mapping](CONCEPT-MAPS.md) and [approval](CONCEPT-FP.md) registries; no mapping review or
   fingerprint is established by this decision. The approved telemetry amendment requires durable
   coverage accounting and commit-or-fail semantics, including disclosed replay limitations.
-  This documentation does not implement Phase B or establish a qualifying observation window.
+  **Implemented shadow (Phase B):** `core.concept.C2Evaluator` decides §3–§7; `ShadowConceptEvaluator` writes one
+  `shadow_concept` per canonical Grammar/Counter answer with grade ≥ 2 inside the answer transaction, and
+  `shadowCapture` (`data/SchedulingWiring.kt`) adds one `shadow_capture` per Grammar/Counter session start only when the bundled registry has a genuine approval
+  revision. Both encode strictly (§9.3) and roll back the answer on failure. Sync metadata stores the effective-content
+  fingerprint (`fv`/`fpg`/`fpc`, Room v30); `scheduling_ledger` (Room v31) holds per-date coverage, overflow, lateness,
+  idle/gap rows and the prune watermark, all updated in the writer's/pruner's transaction. The shadow never changes FSRS
+  state, due dates, queues or grading (`SchedulingTelemetryWiringTest` compares intervals with and without it). Both
+  production registries are empty, so no capture is written and **every shadow row is `v` until an owner approval exists**;
+  test-only registries are confined to harnesses. No qualifying observation window is established yet.
 - Every recorded review goes through `Fsrs.review`; there is one `SrsState` per **(sourceId, stack, item, mode, reading)**. The key is never a title or
   position. `sourceId` is the lower-case `owner/repo`, so switching to a fork keeps separate progress.
 - **Cumulative JLPT kanji (#135):** N5 through the selected level form the review and answer-option range; only cards of the selected
@@ -1235,7 +1243,7 @@ encoding, limits and policy versions live in `core/telemetry`; `data/SchedulingE
   `kind`, `reviewLogId?`, `payloadVersion` (1) and `payloadJson`.
 - **Policy versions.** `SchedulingPolicy` is the single place for version strings (`queue-v1`, `pacing-v1`); #164 and #163 add
   `counter-xmode-v1` and `alloc-p2-v1` there. Counter `session_start` rows add `cx: counter-xmode-v1` to `pol`, and every started
-  Counter build writes its candidate rows (overrides, deferrals, served-last and work-conserving actions) plus one summary. Concept-level shadow rows are Phase B, blocked on #162.
+  Counter build writes its candidate rows (overrides, deferrals, served-last and work-conserving actions) plus one summary. Concept-level shadow rows are Phase B (§3 above).
 - **Size contract.** Payloads are at most 384 UTF-8 bytes; strings at most 64 characters (narrower per field); lists capped
   (sections 12, reservations 4, queue-decision candidate rows 50 per build with the rest counted in the summary). When over the
   limit, optional fields are trimmed (keeping at least one element) and then dropped in ascending rank, and `"truncated":true` is
@@ -1244,9 +1252,10 @@ encoding, limits and policy versions live in `core/telemetry`; `data/SchedulingE
   rows are counted in one upserted `overflow` row per day (exact totals by kind; per-session counts may be trimmed).
 - **Retention.** After startup, off the main thread, rows older than 180 days and then the oldest beyond 40,000 are deleted in
   batches of 500, followed by `PRAGMA wal_checkpoint(PASSIVE)`. App start never waits for it.
-- **Export v9.** `scheduling_events.json` holds the newest 40,000 rows in `(atMs, id)` order, read in pages of 1,000 inside the
-  export's snapshot transaction and streamed into the ZIP. `truncatedBeforeId` names the first exported row when older rows exist.
-  The analyzer gives this member 32 MiB (others 16 MiB, total 64 MiB).
+- **Export v10.** `scheduling_events.json` holds the newest 40,000 rows in `(atMs, id)` order, read in pages of 1,000 inside the
+  export's snapshot transaction and streamed into the ZIP. The manifest always carries a boolean `eventsTruncated`;
+  `truncatedBeforeId` names the first exported row iff it is true. `scheduling_ledger.json` exports the whole ledger
+  (outside the row cutoff) from the same snapshot. The analyzer gives the events member 32 MiB (others 16 MiB, total 64 MiB).
 - **Wiring.** `Services.schedulingEvents` is `RoomSchedulingEventWriter(db)` in production and is passed to `RoomStudySessionStore`,
   `RoomReviewStore`, `recordKanjiReview`, `recordGrammarAnswer`, Kana, Reading and Listening; helpers live in `data/SchedulingWiring.kt`.
   Queued sessions (Kanji quiz/reading/drawing, Words, Kana, Grammar, Counters) pass a `SessionTelemetry` in `StudyStart`: provenance
