@@ -20,9 +20,14 @@ from typing import Any
 DAY_MS = 86_400_000
 NEVER = -10_000          # "never" day sentinel: a section that never introduced anything has an effectively infinite gap
 WORLD_FORMAT = "learning-timeline-world/1"
-POLICY_VERSION = "ltsim-1"
+POLICY_VERSION = "ltsim-2"     # ltsim-2: half-up interval rounding (Kotlin roundToLong), optional f1 fuzz, c7d0 arms
 
-# ---------- FSRS-5 (mirrors core/srs/Fsrs.kt defaults; fuzz omitted) ----------
+try:
+    import c2_shadow
+except ImportError:              # imported as a package module
+    from . import c2_shadow      # type: ignore
+
+# ---------- FSRS-5 (mirrors core/srs/Fsrs.kt defaults; fuzz only with policy "fuzz") ----------
 W = [0.40255, 1.18385, 3.173, 15.69105, 7.1949, 0.5345, 1.4604, 0.0046, 1.54575, 0.1192,
      1.01925, 1.9395, 0.11, 0.29605, 2.2698, 0.2315, 2.9898, 0.51655, 0.6621]
 FACTOR = 19 / 81
@@ -39,11 +44,12 @@ def _init_d(g: int) -> float:
 
 
 def interval_days(s: float) -> int:
-    return max(1, round(s / FACTOR * (0.9 ** (1 / DECAY) - 1)))
+    return c2_shadow.interval_days(s)
 
 
-def review(x: dict | None, g: int, t: float, cap: float | None) -> dict:
-    """One FSRS-5 update with grade 1 (Again) or 3 (Good); [cap] limits a new card's first success."""
+def review(x: dict | None, g: int, t: float, cap: float | None, fuzz_seed: int | None = None) -> dict:
+    """One FSRS-5 update with grade 1 (Again) or 3 (Good); [cap] limits a new card's first success; [fuzz_seed] applies
+    the app's f1 fuzz to the Review interval (None = unfuzzed)."""
     if x is None or x["phase"] == "New":
         s = max(W[g - 1], 0.1)
         if g > 1 and cap:
@@ -68,7 +74,7 @@ def review(x: dict | None, g: int, t: float, cap: float | None) -> dict:
     if g == 1:
         n.update(phase="Learning", due=t + 600_000)
     else:
-        n.update(phase="Review", due=t + interval_days(n["s"]) * DAY_MS)
+        n.update(phase="Review", due=t + c2_shadow.fuzzed(interval_days(n["s"]), fuzz_seed) * DAY_MS)
     return n
 
 
@@ -123,7 +129,9 @@ DEFAULT_POLICY: dict[str, Any] = {
     "deferral": None,                        # {"section": "counters", "hours": 48, "override": 0.5, "max_late_days": 2}
     "advance": False,                        # model Kanji level advancement once a planned level has no new item
     "concept": None,                         # None | "C1" (concept-ordered intake)
-    "c2_shadow": None,                       # {"E": 3, "D": 2, "m": 1.3, "addcap": 30}: record, never apply
+    "c2_shadow": None,                       # {"E": 3, "D": 2, "m": 1.3, "addcap": 30}: record, never apply (#160)
+    "fuzz": False,                           # app f1 interval fuzz, seed "item|mode|reps" (mode = the key's mode)
+    "c7d0": None,                            # {"arm": "shadow"|"applied", "legacy_verified": false} (#162, c2_shadow.py)
     "evidence": {"E": 3, "D": 2},
     "answers": "M2",                         # M1 raw FSRS R; M2 calibrated; M3 M2 + concept shift
     "ctau": 0.4,
@@ -237,6 +245,20 @@ class Sim:
         self.last_session_day: dict[str, int] = {k: int(v) for k, v in world.get("last_session_day", {}).items()}
         self.used_decks = {s["deck"] for s in world["sessions"]}
         self.advanced: dict[str, str] = {}
+        # c7d0 evidence store (MODELLED ids/verification): concept -> asOf rows; (section, item) -> target history.
+        self.c7 = self.p.get("c7d0")
+        self.c7_rows: dict[tuple, list] = defaultdict(list)
+        self.c7_hist: dict[tuple, list] = defaultdict(list)
+        self.c7_ver: Counter = Counter()
+        self.c7_id = 0
+        self.c7_nk: dict[tuple, set] = defaultdict(set)
+        for ck, c in world.get("concepts", {}).items():
+            key, item = ck.split("\u001f", 1)
+            self.c7_nk[(self.section_of_key.get(key), c)].add(item)
+        if self.c7 is not None:
+            for h in sorted(world.get("history", []), key=lambda h: h["t"]):
+                self._c7_add(h["key"], h["item"], h["t"], 3 if h["ok"] else 1, h.get("prompt"),
+                             bool(self.c7.get("legacy_verified", False)))
 
     # ----- time -----
     def day(self, t: float) -> int:
@@ -261,6 +283,45 @@ class Sim:
     def _concept(self, key: str, item: str) -> tuple | None:
         c = self.w.get("concepts", {}).get(key + "\u001f" + item)
         return (self.section_of_key.get(key), c) if c else None
+
+    # ----- c7d0 (#162) -----
+    C7_SECTIONS = ("grammar", "counters")
+    C7_PRODUCTION = ("CounterType", "CounterExpression", "CounterReading")
+
+    def _c7_production(self, mode: str, prompt: str | None) -> bool:
+        return mode in self.C7_PRODUCTION or (mode == "Grammar" and prompt == "type")
+
+    def _c7_add(self, key: str, item: str, t: float, grade: int, prompt: str | None, verified: bool) -> None:
+        sec = self.section_of_key.get(key)
+        if sec not in self.C7_SECTIONS:
+            return
+        mode = key.split("|")[-1]
+        self.c7_id += 1
+        concept = self._concept(key, item)
+        if concept:
+            self.c7_rows[concept].append([item, item, t, self.c7_id, grade, mode,
+                                          self._c7_production(mode, prompt), verified])
+        self.c7_hist[(sec, item)].append([mode, t, grade, prompt if mode == "Grammar" else None, True])
+        if verified and grade >= 3:
+            self.c7_ver[(key, item)] += 1
+
+    def _c7_decide(self, deck: dict, it: dict, x: dict, n: dict, now: float, prompt: str | None) -> dict:
+        """The c7d0 decision for a recorded successful answer. Contexts (cx) are item IDs: Grammar exercise IDs, and
+        Counter card IDs shared across that card's modes (ASSUMPTION, pending the reviewed mapping artifact)."""
+        key, item = it["key"], it["id"]
+        concept = self._concept(key, item)
+        lo = now - 24 * DAY_MS
+        rows = [r for r in self.c7_rows.get(concept, ()) if r[2] >= lo] if concept else []
+        row = dict(T=int(now), hw=self.c7_id, target=dict(stack=key.split("|")[0], item=item, mode=deck["mode"]),
+                   targetCx=item, cid=concept[1] if concept else None, mapping="ok" if concept else "unmapped",
+                   contexts=sorted(self.c7_nk.get(concept, set()) | {item}) if concept else [],
+                   production=self._c7_production(deck["mode"], prompt), prompt=prompt,
+                   pm=1 if started(x) else 0, ph=x["phase"] if x else None, pl=int(x["last"]) if x and x.get("last") is not None else None,
+                   vr=x["reps"] if x else 0, grade=3, postPhase=n["phase"],
+                   b=interval_days(n["s"]) if n["phase"] == "Review" else None, bd=int(n["due"]),
+                   priorSameKeyVerifiedSuccesses=self.c7_ver[(key, item)],
+                   targetHistory=self.c7_hist.get((deck["section"], item), []), asOf=rows)
+        return c2_shadow.decide(row, self.day)
 
     def _learned_update(self, key: str, item: str, ok: bool, t: float) -> None:
         lk = self.w.get("learned_key")
@@ -564,7 +625,15 @@ class Sim:
                     now += 20_000
                     continue
                 cap = GUESS_CAP_DAYS if (deck.get("cap_first") or prompt == "choose") else None
-                n = review(x, 3 if ok else 1, now, cap)
+                fz = c2_shadow.seed(it["id"], it["key"].split("|")[-1], x["reps"] if x else 0) if self.p.get("fuzz") else None
+                n = review(x, 3 if ok else 1, now, cap, fz)
+                c7 = None
+                if self.c7 is not None and sec in self.C7_SECTIONS:
+                    if ok:
+                        c7 = self._c7_decide(deck, it, x, n, now, prompt)
+                        if self.c7.get("arm") == "applied" and c7["rs"] == "el":   # TEST-ONLY arm: the app stays shadow
+                            n = dict(n, due=now + (c7["fa"] if fz is not None else c7["a"]) * DAY_MS)
+                    self._c7_add(it["key"], it["id"], now, 3 if ok else 1, prompt, True)
                 shadow = None
                 c2 = self.p["c2_shadow"]
                 if c2 and deck.get("concepts") and ok and not is_new and x["phase"] == "Review":
@@ -601,7 +670,8 @@ class Sim:
                 r = dict(si=si, t=now, day=today, sec=sec, deck=deck["id"], mode=deck["mode"], key=it["key"], item=it["id"],
                          label=it.get("label", it["id"]), concept=concept[1] if concept else None, status=status, new=is_new,
                          charged=charged, ok=ok, p=p, late=late, el=el, iv=(n["due"] - now) / DAY_MS, extra=s["extra"],
-                         within=within, shadow=shadow, gate=gate_at_answer)
+                         within=within, shadow=shadow, gate=gate_at_answer,
+                         c7=None if c7 is None else dict(st=c7["st"], rs=c7["rs"], dc=c7["dc"], ef=c7["ef"], b=c7["b"], nx=c7["nx"]))
                 self.records.append(r)
                 srec.append(r)
                 now += 20_000
@@ -649,6 +719,8 @@ def metrics(sim: Sim) -> dict:
         if sim.p["c2_shadow"]:
             M[sec + ".c2_shadow_n"] = sum(1 for r in rs if r["shadow"])
             M[sec + ".c2_shadow_days"] = sum(r["shadow"] or 0 for r in rs)
+        if sim.c7 is not None and sec in Sim.C7_SECTIONS:
+            M.update(_c7_metrics(sim, sec, rs, sessions))
     by_day: dict[int, Counter] = defaultdict(Counter)
     for r in recs:
         if r["charged"]:
@@ -672,7 +744,85 @@ def metrics(sim: Sim) -> dict:
     M[dsec + ".deferred_unresolved"] = len(sim.deferred_open)
     M[dsec + ".deferred_unresolved_overdue"] = statistics.mean(
         [(sim.end - sim.state[k]["due"]) / DAY_MS for k in sim.deferred_open]) if sim.deferred_open else 0.0
+    if sim.c7 is not None:
+        M.update(_c7_telemetry(sim))
     return M
+
+
+# c2s-7 §9 byte bounds of exported rows (MODELLED telemetry size; answered_attempt rows are not counted here).
+C7_BYTES = dict(shadow_concept=682, shadow_capture=683, session_start=352)
+C7_RETENTION_EVENTS, C7_RETENTION_DAYS = 40_000, 180
+
+
+def _c7_metrics(sim: Sim, sec: str, rs: list, sessions: list) -> dict:
+    """c7d0 decision distribution and MODELLED §10 qualification for one section. A date qualifies when it has an
+    evaluable row (rs not pm/ck, st not v/u/a, nx = 0) and the modelled ledger covers [D-23, D+1]: coverage starts on
+    the first simulated day (no prospective ledger gaps or admission losses are modelled). O6-a needs 28 qualifying
+    dates with >= 200 evaluable and >= 30 el rows; `o6_day` is the first simulated day index where it holds (-1 never)."""
+    M: dict[str, float] = {}
+    dec = [r for r in rs if r["c7"] is not None]
+    p = sec + ".c7."
+    M[p + "n"] = len(dec)
+    for st in ("e", "p", "w", "n", "s", "u"):
+        M[p + "st_" + st] = sum(r["c7"]["st"] == st for r in dec) / max(1, len(dec))
+    for rs_ in ("nr", "fr", "sd", "if", "tu", "tw", "sm", "um", "ne", "si", "cg", "fc", "el"):
+        M[p + "rs_" + rs_] = sum(r["c7"]["rs"] == rs_ for r in dec) / max(1, len(dec))
+    el = [r for r in dec if r["c7"]["rs"] == "el"]
+    M[p + "el_n"] = len(el)
+    M[p + "dc_mean"] = statistics.mean([r["c7"]["dc"] for r in el]) if el else 0.0
+    M[p + "ef_mean"] = statistics.mean([r["c7"]["ef"] for r in el]) if el else 0.0
+    day0 = sessions[0]["day"] if sessions else 0
+    by_day: dict[int, list] = defaultdict(list)
+    for r in dec:
+        if r["c7"]["rs"] not in ("pm", "ck") and r["c7"]["st"] not in ("v", "u", "a") and r["c7"]["nx"] == 0:
+            by_day[r["day"]].append(r)
+    qdates = sorted(d for d in by_day if d - 23 >= day0)
+    M[p + "qual_dates"] = len(qdates)
+    M[p + "eval_rows"] = sum(len(by_day[d]) for d in qdates)
+    M[p + "eval_el"] = sum(r["c7"]["rs"] == "el" for d in qdates for r in by_day[d])
+    o6, nd, ne, nel = -1, 0, 0, 0
+    for d in qdates:
+        nd += 1
+        ne += len(by_day[d])
+        nel += sum(r["c7"]["rs"] == "el" for r in by_day[d])
+        if nd >= 28 and ne >= 200 and nel >= 30:
+            o6 = d - day0
+            break
+    M[p + "o6_day"] = o6
+    # Concept concentration: answers whose concept was already answered earlier in the same session.
+    rep = tot = 0
+    for s in sessions:
+        if s["sec"] != sec:
+            continue
+        seen = set()
+        for r in s["recs"]:
+            if r["concept"]:
+                tot += 1
+                rep += r["concept"] in seen
+                seen.add(r["concept"])
+    M[p + "concept_repeat"] = rep / max(1, tot)
+    return M
+
+
+def _c7_telemetry(sim: Sim) -> dict:
+    """MODELLED telemetry volume: every recorded answer is one answered_attempt event; Grammar/Counters successes add a
+    shadow_concept row; every session adds session_start; Grammar/Counters sessions add shadow_capture."""
+    ev: Counter = Counter()
+    by: Counter = Counter()
+    per_session = []
+    for s in sim.sessions:
+        n_sc = sum(1 for r in s["recs"] if r["c7"] is not None)
+        cap = 1 if s["sec"] in Sim.C7_SECTIONS else 0
+        e = 1 + len(s["recs"]) + n_sc + cap
+        ev[s["day"]] += e
+        b = C7_BYTES["session_start"] + n_sc * C7_BYTES["shadow_concept"] + cap * C7_BYTES["shadow_capture"]
+        by[s["day"]] += b
+        per_session.append(e)
+    days = max(1, len(ev))
+    return {"tele.events_day_mean": sum(ev.values()) / days, "tele.events_day_max": max(ev.values()) if ev else 0,
+            "tele.shadow_bytes_day_mean": sum(by.values()) / days, "tele.shadow_bytes_day_max": max(by.values()) if by else 0,
+            "tele.events_session_max": max(per_session) if per_session else 0,
+            "tele.retained_days": min(C7_RETENTION_DAYS, C7_RETENTION_EVENTS * days / max(1, sum(ev.values())))}
 
 
 def observed(world: dict, section: str = "counters") -> dict:
@@ -747,7 +897,8 @@ def timeline(sim: Sim, title: str) -> str:
         out.append(hdr)
         items = []
         for r in s["recs"]:
-            mark = ("+" if r["new"] else "") + ("✓" if r["ok"] else "✗") + ("↔" if r["within"][48] else "") + ("~" if r["shadow"] else "")
+            mark = ("+" if r["new"] else "") + ("✓" if r["ok"] else "✗") + ("↔" if r["within"][48] else "") + \
+                   ("~" if r["shadow"] or (r.get("c7") and r["c7"]["rs"] == "el") else "")
             items.append(mark + str(r["label"]))
         if items:
             out.append("  " + " · ".join(items))

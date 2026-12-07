@@ -264,6 +264,34 @@ class LearningTimelineTest(unittest.TestCase):
         for k, v in plain.items():
             self.assertEqual(v, shadow[k], k)
 
+    def test_c7d0_shadow_is_noninterfering_and_applied_moves_only_el_dues(self):
+        base = {"fuzz": True, "cycles": 4}
+        plain = self.run_sim(base)
+        shadow = self.run_sim(dict(base, c7d0={"arm": "shadow", "legacy_verified": True}))
+        self.assertEqual([(r["t"], r["key"], r["item"], r["ok"], r["iv"]) for r in plain.records],
+                         [(r["t"], r["key"], r["item"], r["ok"], r["iv"]) for r in shadow.records])
+        dec = [r for r in shadow.records if r["c7"]]
+        self.assertTrue(dec and {r["sec"] for r in dec} <= {"grammar", "counters"})
+        self.assertTrue(all(r["ok"] for r in dec))
+        M = metrics(shadow)
+        self.assertIn("grammar.c7.qual_dates", M)
+        self.assertGreater(M["tele.events_day_mean"], 0)
+        applied = self.run_sim(dict(base, c7d0={"arm": "applied", "legacy_verified": True}))
+        el = [r for r in applied.records if r["c7"] and r["c7"]["rs"] == "el"]
+        if not el:
+            self.skipTest("fixture produced no established decision")
+        first = el[0]
+        self.assertGreater(first["iv"], first["c7"]["b"] * 0.9)
+        same = [r for r in shadow.records if (r["t"], r["key"], r["item"]) == (first["t"], first["key"], first["item"])]
+        self.assertEqual(len(same), 1)
+        self.assertGreater(first["iv"], same[0]["iv"])
+        self.assertAlmostEqual(first["iv"] - same[0]["iv"], first["c7"]["dc"], delta=0.01)
+
+    def test_fuzz_rounds_half_up_like_kotlin(self):
+        from learning_timeline_sim import interval_days, FACTOR, DECAY
+        s = 2.5 / (0.9 ** (1 / DECAY) - 1) * FACTOR     # raw interval exactly 2.5 days
+        self.assertEqual(interval_days(s), 3)
+
     def test_timeline_is_labelled_as_modelled(self):
         self.assertIn("MODELLED timeline", timeline(self.run_sim(), "fixture"))
 

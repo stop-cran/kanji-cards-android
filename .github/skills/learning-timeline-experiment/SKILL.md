@@ -113,8 +113,40 @@ merged policy, not the input.
 - `concept: "C1"`: concept-ordered intake (established/progressing concepts first, at most two new items per
   concept before others). `c2_shadow`: record what an interval extension would have done, never apply it; the
   applied schedule must be identical to the same policy without it (tested).
+- `c7d0: {"arm": "shadow"|"applied", "legacy_verified": false}` (ltsim-2): the approved #162 C2 interval decision
+  (`tools/c2_shadow.py`). `shadow` records the decision on every Grammar/Counters Good review and must leave the
+  schedule byte-identical to the baseline (the driver must check this per seed). `applied` moves the due date by `dc`
+  on `el` decisions; it is a TEST-ONLY counterfactual, never an app policy, because the app stays shadow-only.
+  `legacy_verified: true` treats pre-telemetry history as verified (G2/O7 forbid this in the app): use it only as
+  a sensitivity bound. `fuzz: true` uses the app's FSRS interval fuzz (`fuzzed`, needed for `bd`/`dc` parity).
+  Metrics: status/reason distributions, mean `dc`/`ef`, `concept_repeat`, modelled qualification (`qual_dates`,
+  `eval_rows`, `eval_el`, `o6_day`; the model has no ledger gaps, overflow or zone changes, so it is an upper
+  bound), and telemetry events/bytes per day against the 40 000-event retention.
 - `advance`, `answers`, `ctau`, `attendance`, `cycles`: model assumptions; vary them as sensitivities, not as
   candidate app policies.
+
+## c7d0 reference evaluator and export checker
+
+- `tools/c2_shadow.py --in rows.jsonl --out decisions.jsonl` is a Python reference port of the c2s-7 decision. It
+  reproduces the specification vectors (`test_c2_shadow`), but it is not implementation proof. Cross-check it
+  against the production `:core` evaluator (`.\gradlew.bat -PcoreOnly :core:c2Eval -Pin=... -Pout=...`) on the
+  same input rows; report every mismatch, and treat a simulation as evidence only for decisions both agree on.
+  The two formats differ: the JVM driver takes integer phases (0 New, 1 Learning, 2 Review), `asOf` objects
+  `{key:{stack,item,mode}, cx, atMs, id, grade, mode, production, verified}`, `targetHistory` objects
+  `{mode, atMs, grade, promptType, detailOk}`, a non-null `mv` for mapped rows and a zone string (`+01:00` for the
+  simulator's fixed offset). Capture the simulator's rows by wrapping `c2_shadow.decide` in a private driver,
+  convert them, run the Gradle task with `JAVA_HOME` set to JDK 17, and compare all output fields.
+- `tools/c2_export_check.py EXPORT_DIR [--json]` checks a format-10 export: the manifest (`eventsTruncated`,
+  `truncatedBeforeId`), `shadow_capture`/`shadow_concept` payload ranges and byte bounds, one concept row per
+  covered Grammar/Counters review, pair and session sequencing, and per-stratum qualification from
+  `scheduling_ledger.json`. It prints aggregates and error codes only, never payload values, so its output is safe
+  to quote. Qualification is an upper bound (`replay_unchecked`): it does not replay decisions. A missing ledger,
+  manifest failure or truncated window makes the verdict inconclusive. Run it on synthetic emulator exports first;
+  on a learner export, keep the export private and quote only the aggregates. The ledger layout it reads
+  (`{state: {coverageStart, prunedThrough}, rows: [...]}`) is documented in its docstring and must match the app's
+  `scheduling_ledger.json`; `tools/test_c2_export_check.py` covers it with synthetic exports.
+- Learner exports older than format 10 have no shadow telemetry: real-history qualification and G2 are then
+  impossible, and only modelled qualification can be reported.
 
 ## Stable ties and seeds
 

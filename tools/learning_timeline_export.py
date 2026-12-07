@@ -363,7 +363,10 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
             continue
         if key not in known_keys:
             continue
-        history.append(dict(t=r["atMs"], key=key, item=iid, ok=r["grade"] > 1))
+        h = dict(t=r["atMs"], key=key, item=iid, ok=r["grade"] > 1)
+        if prompt_type.get(r["id"]):
+            h["prompt"] = prompt_type[r["id"]]
+        history.append(h)
         ch = charge_of.get((key, iid))
         if first and ch and ch not in paid and not r.get("previousReadingStarted"):
             last_intro[section_of[key]] = day(r["atMs"])
