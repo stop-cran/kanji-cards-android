@@ -186,7 +186,7 @@ suspend fun AppDatabase.shadowCapture(
     val provenance = provenance(sourceId)
     val meta = content().meta(sourceId)
     val fp = if (domain == "g") meta?.fpg else meta?.fpc
-    return ShadowCaptures.build(registry, sourceId, domain, provenance.branch, provenance.contentRevision, fp, zone.id)
+    return ShadowCaptures.build(registry, sourceId, domain, provenance.branch, provenance.contentRevision, fp, zone.id, ShadowCaptures.NOT_PROVEN)
 }
 
 /**

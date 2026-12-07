@@ -3,7 +3,6 @@ package io.github.stopcran.kanji.core.concept
 import io.github.stopcran.kanji.core.srs.CardPhase
 import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.telemetry.ShadowCapturePayload
-import java.time.zone.ZoneRulesProvider
 
 /** The snapshot capture of one session (docs/C2-POLICIES.md §2.3) and the tzdb label it records (§8.3). */
 object ShadowCaptures {
@@ -14,6 +13,7 @@ object ShadowCaptures {
     @Suppress("LongParameterList")
     fun build(
         registry: ConceptRegistry, sourceId: String?, domain: String, branch: String?, revision: String?, fp: String?, zone: String,
+        tzdb: (String) -> String? = ::tzdb,
     ): ShadowCapturePayload? {
         val ar = registry.ar ?: return null
         val src = sourceId?.takeIf { ConceptIds.SOURCE.matches(it) }
@@ -24,9 +24,19 @@ object ShadowCaptures {
         return ShadowCapturePayload(src, rev, domain, validFp, mv, tzdb(zone), ar, br)
     }
 
-    /** The java.time rules version used for [zone], or null when it is not provable (offsets, empty maps, errors). */
-    fun tzdb(zone: String): String? = runCatching { ZoneRulesProvider.getVersions(zone).lastKey() }.getOrNull()
+    /**
+     * The java.time rules version used for [zone] (ZoneRulesProvider.getVersions(zone).lastKey()), or null when it is not
+     * provable (offsets, empty maps, errors, or a runtime without the provider API). Looked up reflectively because Android's
+     * SDK does not expose ZoneRulesProvider; the app passes [NOT_PROVEN] instead (§8.3: no proven label → 	z null).
+     */
+    fun tzdb(zone: String): String? = runCatching {
+        val versions = Class.forName("java.time.zone.ZoneRulesProvider").getMethod("getVersions", String::class.java).invoke(null, zone)
+        (versions as java.util.NavigableMap<*, *>).lastKey() as String
+    }.getOrNull()
         ?.lowercase()?.takeIf { TZ.matches(it) }
+
+    /** A tzdb lookup for runtimes where the label has not been shown to identify the rules in use. */
+    val NOT_PROVEN: (String) -> String? = { null }
 
     private val TZ = Regex("^[0-9a-z]{1,8}$")
     private val BRANCH = Regex("^[A-Za-z0-9._][A-Za-z0-9._/-]{0,16}$")

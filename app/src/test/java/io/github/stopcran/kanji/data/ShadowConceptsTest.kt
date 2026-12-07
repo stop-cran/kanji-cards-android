@@ -100,7 +100,7 @@ class ShadowConceptsTest {
 
     @Test
     fun emptyRegistryRecordsEveryCoveredAnswerUnverified() = runBlocking<Unit> {
-        val capture = ShadowCaptures.build(ConceptRegistry.bundled, source, "g", "main", revision, fp, zone)
+        val capture = ShadowCaptures.build(ConceptRegistry.bundled, source, "g", "main", revision, fp, zone, ShadowCaptures.NOT_PROVEN)
         assertNull("an empty registry has no approval revision, so no capture", capture)
         val (log, attempt) = start("s", capture, 3)
         val outcome = answer(ShadowConceptEvaluator(db), log, attempt)!!
@@ -115,7 +115,7 @@ class ShadowConceptsTest {
     @Test
     fun approvedCaptureBindsTheMappingVersion() = runBlocking<Unit> {
         val registry = testRegistry()
-        val capture = ShadowCaptures.build(registry, source, "g", "main", revision, fp, zone)!!
+        val capture = ShadowCaptures.build(registry, source, "g", "main", revision, fp, zone, ShadowCaptures.NOT_PROVEN)!!
         assertEquals("m1", capture.mv)
         val (log, attempt) = start("s", capture, 3)
         val outcome = answer(ShadowConceptEvaluator(db, registry), log, attempt)!!
@@ -130,7 +130,7 @@ class ShadowConceptsTest {
     @Test
     fun tamperedStoredCaptureIsNotTrusted() = runBlocking<Unit> {
         val registry = testRegistry()
-        val capture = ShadowCaptures.build(registry, source, "g", "main", revision, fp, zone)!!
+        val capture = ShadowCaptures.build(registry, source, "g", "main", revision, fp, zone, ShadowCaptures.NOT_PROVEN)!!
         val (log, attempt) = start("s", capture.copy(fp = "c".repeat(64), mv = null), 3)
         val trusted = attempt.copy(shadow = QueuedShadow("g", capture, now.toEpochMilli(), zone, null, attempt.shadow!!.post, 0, false))
         val outcome = answer(ShadowConceptEvaluator(db, registry), log, trusted)!!

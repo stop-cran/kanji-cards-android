@@ -114,4 +114,11 @@ class ConceptRegistryTest {
         assertTrue("approval 2 names an unregistered artifact" in problems)
         assertTrue("two active mv for $source/g" in problems)
     }
+
+    @Test
+    fun tzdbReadsTheJvmRulesVersionForRegionsAndNullForOffsetsOrUnprovenRuntimes() {
+        assertTrue(Regex("^[0-9a-z]{1,8}$").matches(ShadowCaptures.tzdb("Europe/Budapest")!!))
+        assertNull(ShadowCaptures.tzdb("+01:00"))
+        assertNull(ShadowCaptures.NOT_PROVEN("Europe/Budapest"))
+    }
 }

@@ -315,6 +315,8 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   state, due dates, queues or grading (`SchedulingTelemetryWiringTest` compares intervals with and without it). Both
   production registries are empty, so no capture is written and **every shadow row is `v` until an owner approval exists**;
   test-only registries are confined to harnesses. No qualifying observation window is established yet.
+  The app records `tz = null` (`ShadowCaptures.NOT_PROVEN`, §8.3): no API 29/35 proof that a tzdb label identifies the
+  rules in use exists, and Android's SDK lacks `ZoneRulesProvider` (R8 rejects a direct reference), so core reads it reflectively.
 - Every recorded review goes through `Fsrs.review`; there is one `SrsState` per **(sourceId, stack, item, mode, reading)**. The key is never a title or
   position. `sourceId` is the lower-case `owner/repo`, so switching to a fork keeps separate progress.
 - **Cumulative JLPT kanji (#135):** N5 through the selected level form the review and answer-option range; only cards of the selected

@@ -125,7 +125,7 @@ class ShadowConceptEvaluator(
         val capture = shadow.capture ?: return false
         val session = log.sessionId ?: return false
         return dao.captures(listOf(session)).map { it.payloadJson } == listOf(capture.encode()) &&
-            ShadowCaptures.tzdb(shadow.zone) == capture.tz && capture.src == log.sourceId && capture.dm == shadow.domain
+            ShadowCaptures.NOT_PROVEN(shadow.zone) == capture.tz && capture.src == log.sourceId && capture.dm == shadow.domain
     }
 
     private fun evidence(
