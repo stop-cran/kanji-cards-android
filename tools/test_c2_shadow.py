@@ -124,6 +124,15 @@ class Status(unittest.TestCase):
         self.assertEqual((out["st"], out["rs"]), ("e", "el"))
         self.assertEqual((out["a"], out["dc"], out["ef"]), (13, out["fa"] - out["fb"], (2000 * 13 + 10) // 20))
 
+    def test_dates_are_utc_and_zone_is_ignored(self):
+        # 23:30 UTC on the day before T: evidence day D-1 in UTC, but day D at UTC+01:00 (excluded under local dates).
+        late = 1000 * DAY - 1_800_000
+        rows = [("a", "A", at(3), 3, False), ("b", "B", late, 3, False)]
+        utc = c.decide(ev_row(rows, nk=5, zone=None))
+        self.assertEqual(utc, c.decide(ev_row(rows, nk=5, zone="UTC+01:00")))
+        self.assertEqual(utc["ne"], 2)
+        self.assertEqual(c.decide(ev_row(rows, nk=5), c.Zone("UTC+01:00").day)["ne"], 1)
+
     def test_target_context_and_today_excluded(self):
         rows = self.established() + [("t2", "T", at(2), 1, False), ("d", "D", at(0), 1, False)]
         self.assertEqual(c.decide(ev_row(rows))["rs"], "el")

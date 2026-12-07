@@ -27,6 +27,10 @@ EXTERNAL_STACKS = {"listening", "reading-texts"}
 KANA_STACKS = {"hiragana", "katakana"}
 IDEOGRAPH = re.compile("[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003134f々]")
 KANA_ONLY = re.compile("[\u3040-\u30ffー\\s]*")
+# Concept mapping (owner decision, #165 comment 7489844620): one Counter concept per counter file; a Grammar concept
+# per introduction group, except groups listed here, which split into `<group>#<facetId>`; exercises outside every
+# group are unmapped. This is the simulator's approximation of the reviewed `:core:conceptReview` artifact.
+FACET_SPLIT_GROUPS = {"ofm-scenes"}
 
 
 def read_json(path: str):
@@ -101,11 +105,13 @@ def load_content(root: str) -> dict:
         d = read_json(f)
         if "exercises" not in d:
             continue
-        member = {m["exerciseId"]: g["id"] for g in d.get("introductionGroups", []) for m in g["members"]}
+        member = {m["exerciseId"]: (g["id"] + "#" + m["facetId"]) if g["id"] in FACET_SPLIT_GROUPS and m.get("facetId") else g["id"]
+                  for g in d.get("introductionGroups", []) for m in g["members"]}
         for e in d["exercises"]:
             j = e.get("jlpt")
             grammar[e["id"]] = dict(jlpt=int(j) if j not in (None, "") else None)
-            gconcept[e["id"]] = member.get(e["id"], "legacy:%s:%s" % (d["id"], e.get("relationship", "")))
+            if e["id"] in member:          # exercises outside every introduction group stay unmapped (c7d0 `u`)
+                gconcept[e["id"]] = member[e["id"]]
     counters = []
     for f in sorted(glob.glob(os.path.join(root, "counters", "*.json"))):
         counters.append(read_json(f))
@@ -181,7 +187,8 @@ def build_decks(c: dict, settings: dict, word_stacks: set | None = None) -> tupl
     gitems = []
     for e, v in c["grammar"].items():
         gitems.append(dict(key="grammar|Grammar", id=e, label=e, charge="G|" + e, new_ok=gnew(v["jlpt"])))
-        concepts["grammar|Grammar\u001f" + e] = c["gconcept"][e]
+        if e in c["gconcept"]:
+            concepts["grammar|Grammar\u001f" + e] = c["gconcept"][e]
     decks.append(dict(id="grammar:Grammar", section="grammar", agroup="grammar", mode="Grammar", prompts="alternate",
                       concepts=True, items=gitems))
     # Counters: cumulative CounterScope (`counterScope:<repo>`; n5/n4/n3, "all" = every level, unknown = n5 as in Settings).

@@ -122,6 +122,24 @@ merged policy, not the input.
   Metrics: status/reason distributions, mean `dc`/`ef`, `concept_repeat`, modelled qualification (`qual_dates`,
   `eval_rows`, `eval_el`, `o6_day`; the model has no ledger gaps, overflow or zone changes, so it is an upper
   bound), and telemetry events/bytes per day against the 40 000-event retention.
+  C2 dates are UTC dates and spacing is elapsed time (>= 24 h), never the learner's local day (owner decision,
+  #165 comment 7489844620); learner-facing daily limits keep the local day. Concept mapping in the world: one
+  Counter concept per counter file; one Grammar concept per introduction group, with `FACET_SPLIT_GROUPS`
+  (`ofm-scenes`) split into `<group>#<facetId>`; exercises outside every group are unmapped (`u`). This approximates
+  the reviewed `:core:conceptReview` artifact; disclose any difference.
+- Sanity metrics (all MODELLED):
+  - `backlog_mean`: mean over simulated days of overdue started items at the day's first session (per section and
+    total). Use it, not `backlog_end`, as the backlog guardrail: a policy that pushes dues past the horizon lowers
+    `backlog_end` without lowering the work carried during the run (tested). `due_next28` counts started items due
+    in the 28 days after the horizon, the workload a postponement defers.
+  - `probeN` (per section) and `gc.probeN` (Grammar+Counters, item-weighted): fixed-time retention probes at cutoff
+    + 28, 56, ... days. The cohort (items started at the cutoff) and the probe times are policy-independent; each
+    value is 100 × the mean modelled P(correct) from the item's state at that time, without an answer or a state
+    change. It is a model output, not a measured retention.
+  - `repetitive` (Grammar+Counters; per section `rep24`, `rep_est`): `rep24` counts recorded review answers of an
+    item already answered in the previous 24 h (same-session re-asks) plus unrecorded same-session confirmations;
+    `rep_est` counts the other recorded review answers whose concept is already established (`est`) under the
+    policy-independent #160 evidence (E 3, D 2) at answer time. Lower is better.
 - `advance`, `answers`, `ctau`, `attendance`, `cycles`: model assumptions; vary them as sensitivities, not as
   candidate app policies.
 
@@ -133,8 +151,9 @@ merged policy, not the input.
   same input rows; report every mismatch, and treat a simulation as evidence only for decisions both agree on.
   The two formats differ: the JVM driver takes integer phases (0 New, 1 Learning, 2 Review), `asOf` objects
   `{key:{stack,item,mode}, cx, atMs, id, grade, mode, production, verified}`, `targetHistory` objects
-  `{mode, atMs, grade, promptType, detailOk}`, a non-null `mv` for mapped rows and a zone string (`+01:00` for the
-  simulator's fixed offset). Capture the simulator's rows by wrapping `c2_shadow.decide` in a private driver,
+  `{mode, atMs, grade, promptType, detailOk}` and a non-null `mv` for mapped rows. Since the UTC switch the Python
+  reference ignores `zone`; until the JVM evaluator also uses UTC dates, pass `UTC` as the JVM zone for parity.
+  Capture the simulator's rows by wrapping `c2_shadow.decide` in a private driver,
   convert them, run the Gradle task with `JAVA_HOME` set to JDK 17, and compare all output fields.
 - `tools/c2_export_check.py EXPORT_DIR [--json]` checks a format-10 export: the manifest (`eventsTruncated`,
   `truncatedBeforeId`), `shadow_capture`/`shadow_concept` payload ranges and byte bounds, one concept row per
@@ -176,7 +195,8 @@ unseeded randomness, set iteration or dictionary order into choices.
 5. Verdict, with the primary metric and guardrails fixed before running (state when they were not):
    - Pass: the primary metric improves in at least 16 of 20 paired seeds and keeps its sign in every
      sensitivity, and the guardrails hold: total intake drops by at most 2 %, each section's modelled lapses rise by
-     at most 5 %, `backlog_end` rises by at most 10 %, single-section days remain possible, and no session is emptied
+     at most 5 %, `backlog_mean` rises by at most 10 % (`backlog_end` alone can hide postponed work), single-section
+     days remain possible, and no session is emptied
      by the policy.
    - Revise: the primary metric passes but a guardrail fails, or its sign flips in one sensitivity.
    - Inconclusive: fewer than 16 of 20 seeds improve, the sign flips in two or more sensitivities, or an affected

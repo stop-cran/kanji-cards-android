@@ -44,6 +44,12 @@ def write_fixture(root: str) -> tuple[str, str]:
         dict(id="grp-x", members=[{"exerciseId": "g0"}, {"exerciseId": "g1"}, {"exerciseId": "g2"}]),
         dict(id="grp-y", members=[{"exerciseId": "g3"}, {"exerciseId": "g4"}, {"exerciseId": "g5"}])]),
         os.path.join(content, "grammar", "set-a.json"))
+    # Facet-split group (as `ofm-scenes`) plus one exercise outside every group (unmapped).
+    exb = [dict(id="o%d" % i, jlpt=5, relationship="core") for i in range(4)]
+    dump(dict(id="set-b", exercises=exb, introductionGroups=[
+        dict(id="ofm-scenes", members=[{"exerciseId": "o0", "facetId": "adverb"}, {"exerciseId": "o1", "facetId": "adverb"},
+                                       {"exerciseId": "o2", "facetId": "suru"}])]),
+        os.path.join(content, "grammar", "set-b.json"))
     cards = [dict(id="hon-%d" % i, text="{}", en="pens", phrase="%d本" % (i + 1), reading="ほん") for i in range(4)]
     dump(dict(id="hon", level=5, counter="本", cards=cards, reverse=[dict(id="hon-r")],
                    expressions=[dict(id="hon-e", written="三本", cue="three pens")]),
@@ -294,6 +300,50 @@ class LearningTimelineTest(unittest.TestCase):
 
     def test_timeline_is_labelled_as_modelled(self):
         self.assertIn("MODELLED timeline", timeline(self.run_sim(), "fixture"))
+
+    def test_concept_mapping_splits_facets_and_leaves_ungrouped_exercises_unmapped(self):
+        c = self.world["concepts"]
+        g = "grammar|Grammar\u001f"
+        self.assertEqual((c[g + "g0"], c[g + "g3"]), ("grp-x", "grp-y"))
+        self.assertEqual((c[g + "o0"], c[g + "o1"], c[g + "o2"]), ("ofm-scenes#adverb", "ofm-scenes#adverb", "ofm-scenes#suru"))
+        self.assertNotIn(g + "o3", c)
+        self.assertFalse(any(v.startswith("legacy:") for v in c.values()))
+
+    def test_sessions_carry_their_simulated_start_time(self):
+        sim = self.run_sim()
+        for s in sim.sessions:
+            self.assertGreaterEqual(s["t"], self.world["start_ms"])
+            if s["recs"]:
+                self.assertEqual(s["t"], s["recs"][0]["t"])
+
+    def test_postponing_dues_past_the_horizon_hides_backlog_end_but_not_backlog_mean(self):
+        sim = self.run_sim()
+        before = metrics(sim)
+        self.assertEqual(len(sim.backlog_days), len({s["day"] for s in sim.sessions}))
+        for k, x in list(sim.state.items()):
+            if x and x["phase"] != "New" and x["due"] <= sim.end:
+                sim.state[k] = dict(x, due=sim.end + DAY_MS)
+        after = metrics(sim)
+        for sec in ("kanji", "grammar", "counters"):
+            self.assertEqual(after[sec + ".backlog_end"], 0)
+            self.assertEqual(after[sec + ".backlog_mean"], before[sec + ".backlog_mean"])
+        self.assertGreater(before["backlog_mean"], 0)
+        self.assertGreater(after["kanji.due_next28"] + after["grammar.due_next28"], 0)
+
+    def test_probe_and_repetitive_metrics(self):
+        sim = self.run_sim()
+        M = metrics(sim)
+        self.assertEqual([round((t - self.world["start_ms"]) / DAY_MS) for t, _ in sim.probes], [28])
+        for sec in ("kanji", "grammar", "counters"):
+            self.assertTrue(0 <= M[sec + ".probe28"] <= 100)
+        self.assertIn("gc.probe28", M)
+        self.assertEqual(M["repetitive"], M["grammar.repetitive"] + M["counters.repetitive"])
+        self.assertGreaterEqual(M["grammar.rep24"], sim.confirm_n["grammar"])
+        rec24 = sum(1 for r in sim.records if r["sec"] == "grammar" and not r["new"] and r["rep24"])
+        self.assertEqual(M["grammar.rep24"], rec24 + sim.confirm_n["grammar"])
+        # The probe answers nothing: an unprobed rerun has the same schedule.
+        again = self.run_sim()
+        self.assertEqual([(r["t"], r["item"], r["ok"]) for r in again.records], [(r["t"], r["item"], r["ok"]) for r in sim.records])
 
     def test_observed_metrics_come_from_logged_history(self):
         obs = observed(self.world)

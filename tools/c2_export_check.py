@@ -14,8 +14,9 @@ item IDs or dates, so its output may be quoted for a private learner export. It 
   `answered_attempt.seq + 1` with the same `reviewLogId`;
 - the MODELLED-from-export qualification of §10.4/O6 per stratum (source, domain, pv, mv, fz, fc).
 
-Conditions that need content/link replay (§3.4 links, the G2 gate, `tz` provability beyond non-null) are NOT checked
-here; the qualification it prints is therefore an upper bound labelled `replay_unchecked`.
+Conditions that need content/link replay (§3.4 links, the G2 gate) are NOT checked here; the qualification it prints
+is therefore an upper bound labelled `replay_unchecked`. Since the UTC switch (#165 comment 7489844620) a null
+capture `tz` no longer blocks qualification; the dates grouped here are still the exported `localDate`/ledger dates.
 
 ASSUMED LEDGER LAYOUT (confirm against the Phase B exporter): `scheduling_ledger.json` is an object
 `{"state": {"coverageStart": "YYYY-MM-DD"|null, "prunedThrough": ...|null}, "rows": [...]}` where each row is either a
@@ -313,7 +314,7 @@ def check(d: str) -> dict:
             if p.get("rs") == "ck":
                 ck_days[S].add(day)
             ev = (p.get("bd") is not None and p.get("rs") not in ("tr", "pm", "ck") and p.get("st") not in ("v", "u", "a")
-                  and p.get("nx") == 0 and cap.get("tz") is not None)
+                  and p.get("nx") == 0)
             if ev:
                 strata[S][day].append(p)
     covered_days: dict = defaultdict(lambda: defaultdict(lambda: [0, 0]))

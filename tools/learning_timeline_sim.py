@@ -33,6 +33,8 @@ W = [0.40255, 1.18385, 3.173, 15.69105, 7.1949, 0.5345, 1.4604, 0.0046, 1.54575,
 FACTOR = 19 / 81
 DECAY = -0.5
 GUESS_CAP_DAYS = 1.0
+PROBE_DAYS = 28                      # fixed retention probes at cutoff + 28, 56, ... days within the horizon
+REPETITIVE_SECTIONS = ("grammar", "counters")
 
 
 def retrievability(s: float, elapsed_days: float) -> float:
@@ -230,9 +232,11 @@ class Sim:
         self.learn = {"dates": defaultdict(set), "since": defaultdict(list), "index": 0}
         self.learned: set = set()
         self.section_of_key = {}
+        self.deck_of_key = {}
         for d in world["decks"]:
             for it in d["items"]:
                 self.section_of_key[it["key"]] = d["section"]
+                self.deck_of_key.setdefault(it["key"], d["id"])
         for h in sorted(world.get("history", []), key=lambda h: h["t"]):
             self._observe_history(h)
         self.ordinal: Counter = Counter()
@@ -321,7 +325,7 @@ class Sim:
                    b=interval_days(n["s"]) if n["phase"] == "Review" else None, bd=int(n["due"]),
                    priorSameKeyVerifiedSuccesses=self.c7_ver[(key, item)],
                    targetHistory=self.c7_hist.get((deck["section"], item), []), asOf=rows)
-        return c2_shadow.decide(row, self.day)
+        return c2_shadow.decide(row)   # UTC dates / elapsed time (owner decision, #165 comment 7489844620)
 
     def _learned_update(self, key: str, item: str, ok: bool, t: float) -> None:
         lk = self.w.get("learned_key")
@@ -562,12 +566,25 @@ class Sim:
 
     def run(self) -> "Sim":
         e = self.p["evidence"]
-        for si, (now, kind, s) in enumerate(self.plan()):
+        plan = self.plan()
+        origin = self.w["start_ms"]
+        horizon = origin + self.p["cycles"] * self.w["cycle_days"] * DAY_MS
+        probes = [origin + k * PROBE_DAYS * DAY_MS for k in range(1, 1 + int((horizon - origin) // (PROBE_DAYS * DAY_MS)))]
+        self.probe_cohort = {k for k, x in self.state.items() if started(x) and k[0] in self.deck_of_key}
+        self.backlog_days: list = []     # (local day, {section: started items due at the day's first session})
+        self.probes: list = []           # (probe time, {section: mean modelled P(correct) of the cutoff cohort})
+        self.confirm_n: Counter = Counter()   # unrecorded same-session confirmations per section
+        for si, (now, kind, s) in enumerate(plan):
             self.session_index = si
             today = self.day(now)
+            while probes and probes[0] <= now:
+                self.probes.append((probes[0], self.probe(probes.pop(0))))
             if kind == 0:
                 self.charge_day[today] += s["count"]
                 continue
+            if not self.backlog_days or self.backlog_days[-1][0] != today:
+                self.backlog_days.append((today, self.backlog(now)))
+            start = now
             deck = self.deck_for(s["deck"])
             sec = deck["section"]
             self.last_session_day[sec] = today
@@ -622,6 +639,7 @@ class Sim:
                     record = False
                 answered += 1
                 if not record:
+                    self.confirm_n[sec] += 1
                     now += 20_000
                     continue
                 cap = GUESS_CAP_DAYS if (deck.get("cap_first") or prompt == "choose") else None
@@ -660,6 +678,7 @@ class Sim:
                     self.deferred_open.pop(k)
                     self.deferred_events.append((sec, late))   # overdue days at answer of a once-deferred review
                 el = None if is_new else (now - x["last"]) / DAY_MS
+                rep24 = (not is_new) and any(now - t < DAY_MS for t, _ in self.own[k])
                 gate_at_answer = self.gate_ok(it) if is_new else None
                 self._set_state(k, n)
                 self.own[k].append((now, ok))
@@ -670,16 +689,36 @@ class Sim:
                 r = dict(si=si, t=now, day=today, sec=sec, deck=deck["id"], mode=deck["mode"], key=it["key"], item=it["id"],
                          label=it.get("label", it["id"]), concept=concept[1] if concept else None, status=status, new=is_new,
                          charged=charged, ok=ok, p=p, late=late, el=el, iv=(n["due"] - now) / DAY_MS, extra=s["extra"],
-                         within=within, shadow=shadow, gate=gate_at_answer,
+                         within=within, shadow=shadow, gate=gate_at_answer, rep24=rep24,
                          c7=None if c7 is None else dict(st=c7["st"], rs=c7["rs"], dc=c7["dc"], ef=c7["ef"], b=c7["b"], nx=c7["nx"]))
                 self.records.append(r)
                 srec.append(r)
                 now += 20_000
-            self.sessions.append(dict(si=si, t=s["t"], day=today, sec=sec, deck=deck["id"], extra=s["extra"], total=total,
+            self.sessions.append(dict(si=si, t=start, day=today, sec=sec, deck=deck["id"], extra=s["extra"], total=total,
                                       remaining=remaining, hold=hold, budget=budget, fresh_eligible=info["fresh_eligible"],
                                       deferred=info["deferred"], deferred_due=info["deferred_due"], charged=self.charge_day[today] - charged0, n=len(srec), recs=srec))
-        self.end = self.plan()[-1][0] if self.plan() else 0
+        self.end = plan[-1][0] if plan else 0
+        for t in probes:   # later probes see the state left by the last session
+            self.probes.append((t, self.probe(t)))
         return self
+
+    def backlog(self, now: float) -> dict:
+        """Started items per section whose due time has passed at `now` (the time-averaged backlog's daily sample)."""
+        out: Counter = Counter()
+        for (key, _), x in self.state.items():
+            if started(x) and x["due"] <= now:
+                out[self.section_of_key.get(key)] += 1
+        return dict(out)
+
+    def probe(self, t: float) -> dict:
+        """Fixed-time retention probe (MODELLED): the mean modelled P(correct) at `t` of the cutoff cohort (items started
+        before the simulation) per section, from their current state, without answering or changing anything. The
+        cohort and the probe times are policy-independent; the answer model is the run's (M1/M2), without concept shifts."""
+        acc: dict = defaultdict(list)
+        for k in sorted(self.probe_cohort):
+            deck = self.decks[self.deck_of_key[k[0]]]
+            acc[deck["section"]].append(self.p_correct(deck, k[0], self.state[k], t, "none"))
+        return {sec: statistics.mean(v) for sec, v in acc.items()}
 
 
 def metrics(sim: Sim) -> dict:
@@ -705,6 +744,21 @@ def metrics(sim: Sim) -> dict:
         M[sec + ".held_empty"] = sum(1 for s in ordin if s["hold"] > 0 and s["n"] == 0 and s["remaining"] > s["budget"])
         M[sec + ".backlog_end"] = sum(1 for (key, _), x in sim.state.items()
                                       if sim.section_of_key.get(key) == sec and started(x) and x["due"] <= sim.end)
+        # Time-averaged backlog: mean over simulated days of the section's overdue started items at the day's first
+        # session. Unlike backlog_end, postponing dues past the horizon cannot hide a backlog carried during the run.
+        M[sec + ".backlog_mean"] = statistics.mean([b.get(sec, 0) for _, b in sim.backlog_days]) if sim.backlog_days else 0.0
+        M[sec + ".due_next28"] = sum(1 for (key, _), x in sim.state.items() if sim.section_of_key.get(key) == sec
+                                     and started(x) and sim.end < x["due"] <= sim.end + 28 * DAY_MS)
+        for t, pr in sim.probes:
+            if sec in pr:
+                M["%s.probe%d" % (sec, round((t - sim.w["start_ms"]) / DAY_MS))] = 100 * pr[sec]
+        # Repetitive reviews (primary sanity metric for c7d0): recorded review answers of an item already answered in
+        # the previous 24 h (same-session re-asks included), plus unrecorded same-session confirmations, plus other
+        # recorded review answers whose concept is already established under the policy-independent #160 evidence.
+        r24 = sum(1 for r in old if r["rep24"])
+        M[sec + ".rep24"] = r24 + sim.confirm_n[sec]
+        M[sec + ".rep_est"] = sum(1 for r in old if not r["rep24"] and r["status"] == "est")
+        M[sec + ".repetitive"] = M[sec + ".rep24"] + M[sec + ".rep_est"]
         intro_days = sorted({r["day"] for r in rs if r["charged"]})
         start = sim.w.get("last_intro_day", {}).get(sec)
         gaps = []
@@ -732,6 +786,15 @@ def metrics(sim: Sim) -> dict:
         last_total[s["day"]] = (s["total"], sim.charge_day[s["day"]])
     M["unused_per_day"] = statistics.mean([max(0, t - c) for t, c in last_total.values()]) if last_total else 0.0
     M["intro_total"] = sum(r["charged"] for r in recs)
+    M["repetitive"] = sum(M.get(s + ".repetitive", 0) for s in REPETITIVE_SECTIONS)
+    M["backlog_mean"] = statistics.mean([sum(b.values()) for _, b in sim.backlog_days]) if sim.backlog_days else 0.0
+    for t, _ in sim.probes:
+        d = round((t - sim.w["start_ms"]) / DAY_MS)
+        vals = [(len([k for k in sim.probe_cohort if sim.section_of_key.get(k[0]) == s]), M.get("%s.probe%d" % (s, d)))
+                for s in REPETITIVE_SECTIONS]
+        n = sum(c for c, v in vals if v is not None)
+        if n:
+            M["gc.probe%d" % d] = sum(c * v for c, v in vals if v is not None) / n
     dpol = sim.p["deferral"]
     dsec = dpol["section"] if dpol else "counters"
     cr = [r for r in recs if r["sec"] == dsec]

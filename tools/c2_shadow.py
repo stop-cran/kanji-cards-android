@@ -5,7 +5,7 @@ This is a REFERENCE APPROXIMATION, not implementation proof: the production eval
 -Pin=<in.jsonl> -Pout=<out.jsonl>`. Feed both the same JSON-lines input and diff the outputs (`--in`/`--out` here).
 
 Input row (one JSON object per line; times in epoch ms):
-  T, zone ("UTC", "UTC+01:00" or an IANA name), target {stack, item, mode}, targetCx, cid, mv, production, prompt
+  T, zone (ignored since the UTC switch; kept for row compatibility), target {stack, item, mode}, targetCx, cid, mv, production, prompt
   (choose|type|null), pm (0/1/2), ph (persisted pre-phase or null), pl (persisted lastReview or null), vr (reps before
   the answer), grade (1-4), postPhase, b (intervalDays of the new stability, null off the day path), bd (queued due),
   priorSameKeyVerifiedSuccesses, targetHistory [[mode, atMs, grade, promptType|null, detailOk]],
@@ -203,11 +203,18 @@ def concept_status(row: dict, day_of) -> tuple[str, dict]:
     return "p", counts
 
 
+def utc_day(t: int) -> int:
+    """UTC date number of an epoch-ms instant: the c7d0 evidence/qualification/replay day basis (owner decision,
+    #165 comment 7489844620). Learner-facing daily limits keep the local day; C2 never uses it."""
+    return t // DAY_MS
+
+
 def decide(row: dict, day_of=None) -> dict:
-    """c7d0 decision (§6 precedence, §7 arithmetic). `da` is always 0: shadow only. [day_of] maps epoch ms to a local
-    day number (the simulator passes its own zone table); by default it comes from the row's `zone`."""
+    """c7d0 decision (§6 precedence, §7 arithmetic). `da` is always 0: shadow only. Dates are UTC dates and spacing
+    is elapsed time (>= 24 h); the row's `zone` is ignored, so a null zone is fine. [day_of] overrides the day basis
+    for tests of the historical local-date variant only."""
     if day_of is None:
-        day_of = Zone(row.get("zone")).day
+        day_of = utc_day
     T, hw, pl, bd, b = row["T"], row["hw"], row.get("pl"), row.get("bd"), row.get("b")
     out = dict(st="v", rs="tr", cid=None, b=None, fb=None, a=None, fa=None, dc=None, ef=1000, da=None, **_zero(row))
     if not (0 <= T <= T_MAX) or hw < 0 or (pl is not None and not 0 <= pl <= MS_MAX) or (bd is not None and not 0 <= bd <= MS_MAX):
