@@ -84,7 +84,8 @@ No private learner history is contained in this policy.
   unverified. Older starts, a dropped row, and restoration without the in-memory capture also
   use this path. Its answers get `st = v` under the normal reason precedence (§6). When a genuine
   `ar` exists but the current mapping or fingerprint is unapproved, record that valid `ar` with
-  `mv = null` instead; it is likewise unverified.
+  `mv = null` instead; it is likewise unverified. Consequently no row qualifies until the first
+  genuine approval revision.
 ### 2.4 Domain fingerprint and approval registry (new cache prerequisite)
 - **Why new metadata is needed.** At `09e6d04`, `CounterEntity`/`GrammarEntity` store reserialized model JSON with no per-file hashes, and `SyncMetaEntity` has no fingerprint (Database.kt:90–94, 199; ContentSync.kt:99–132, 577).
   - A partial import can skip a missing or corrupt file under the same head SHA.
@@ -266,7 +267,7 @@ Target rows:
         has `atMs < s₀`, the row is inconclusive. Session starts can precede reviews by days,
         and attempts use a wall clock that can move backwards. For correctly ordered links the
         pruning proof uses the ±2-date bound; truncation is compared by instant, not date.
-      - Otherwise the row is **inconclusive** (non-evaluable, §10.3), never a mismatch.
+      - If either condition fails, the row is **inconclusive** (non-evaluable, §10.3), never a mismatch.
     - **O6/O7 disclosure:** G2 uses retained verified telemetry, not a permanent achievement.
       A long-interval revisit after pruning can return to `fr`; lost proof makes replay
       inconclusive. Backward-dated links lost to pruning or truncation are not detectable
@@ -440,7 +441,7 @@ Error handling:
 | `fz` | fuzz algorithm | `"f1"` | never |
 | `fc` | FSRS config | `"c1"` | never |
 | `tz` | java.time tzdb version | `[0-9a-z]{1,8}` | not provable or unavailable |
-| `ar` | approval-registry revision (§2.4) | 1 … 999 999 | never |
+| `ar` | approval-registry revision (§2.4) | 1 … 999 999 | never (empty registry → no capture row, §2.3) |
 | `br` | selected branch (`c2s-5r1`) | ≤ 17 ASCII chars, RepoSource branch rule | longer than 17 → explicit `null`, counted in `lb`; never `""` or a prefix |
 
 - `br` is informational. Verification uses `fp`, and the branch is an input of `fp`. When `mv` is bound, the approval entry (§2.4) records the full branch, so replay recovers it losslessly. When `br` and `mv` are both null, the branch is unknown and the row is already `v`.
