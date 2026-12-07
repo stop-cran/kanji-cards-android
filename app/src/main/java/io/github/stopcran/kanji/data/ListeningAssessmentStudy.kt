@@ -12,9 +12,10 @@ import java.time.Instant
 class ListeningAssessmentStudy(
     private val db: AppDatabase, settings: Settings, private val tasks: ListeningTaskStudy,
     private val clock: () -> Instant = Instant::now, private val elapsed: () -> Long = SystemClock::elapsedRealtime,
+    events: SchedulingEventWriter = RoomSchedulingEventWriter(db),
 ) {
     private val lock = Mutex()
-    private val captures = ListeningAssessmentCapture(db, settings, clock)
+    private val captures = ListeningAssessmentCapture(db, settings, clock, events)
     private val store = ListeningAssessmentStore(db, tasks)
     private val freshCaptures = mutableSetOf<String>()
 

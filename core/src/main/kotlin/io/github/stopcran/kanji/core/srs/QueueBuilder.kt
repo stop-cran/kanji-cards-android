@@ -1,5 +1,6 @@
 package io.github.stopcran.kanji.core.srs
 
+import io.github.stopcran.kanji.core.telemetry.QueueOrigin
 import java.time.Duration
 import java.time.Instant
 import kotlin.random.Random
@@ -9,7 +10,13 @@ enum class StudyMode {
     WordPicture, Grammar, WordToPicture, Listening, CounterExpression, CounterReading, ReadingOpenBook, ReadingClosedBook,
 }
 
-data class QueueItem(val kanji: String, val state: SrsState, val isNew: Boolean)
+/** [origin] says which queue group selected the item (#165 telemetry); it never affects order or grading. */
+data class QueueItem(
+    val kanji: String,
+    val state: SrsState,
+    val isNew: Boolean,
+    val origin: QueueOrigin = if (isNew) QueueOrigin.New else QueueOrigin.Due,
+)
 
 /**
  * Due cards first, then new cards. Order inside each group is "mostly by urgency" with noise, so sessions do not
@@ -32,7 +39,7 @@ object QueueBuilder {
     ): List<QueueItem> {
         val due = allKanji.mapNotNull { k ->
             val s = states[k] ?: return@mapNotNull null
-            if (s.phase != CardPhase.New && !s.due.isAfter(now)) QueueItem(k, s, false) else null
+            if (s.phase != CardPhase.New && !s.due.isAfter(now)) QueueItem(k, s, false, dueOrigin(s)) else null
         }.let { byUrgency(it, now, noise, rnd, urgencyFactor) }
         val fresh = allKanji.filter { (newEligible == null || it in newEligible) && states[it]?.phase.let { p -> p == null || p == CardPhase.New } }
             .let { if (noise > 0) it.shuffled(rnd) else it }
@@ -55,16 +62,22 @@ object QueueBuilder {
     ): List<QueueItem> {
         val seen = allKanji.mapNotNull { k -> states[k]?.takeIf { it.phase != CardPhase.New }?.let { k to it } }
         val seenIds = seen.mapTo(HashSet()) { it.first }
-        val overdue = byUrgency(seen.filter { !it.second.due.isAfter(now) }.map { QueueItem(it.first, it.second, false) }, now, noise, rnd)
+        val overdue = byUrgency(
+            seen.filter { !it.second.due.isAfter(now) }.map { QueueItem(it.first, it.second, false, QueueOrigin.ExtraOverdue) }, now, noise, rnd,
+        )
         val fresh = allKanji.filter { k -> (newEligible == null || k in newEligible) && k !in seenIds }
             .let { if (noise > 0) it.shuffled(rnd) else it }
             .take(maxOf(0, newCardsLimit))
-            .map { QueueItem(it, states[it] ?: SrsState(), true) }
-        val upcoming = byUrgency(seen.filter { it.second.due.isAfter(now) }.map { QueueItem(it.first, it.second, false) }, now, noise, rnd)
+            .map { QueueItem(it, states[it] ?: SrsState(), true, QueueOrigin.ExtraFresh) }
+        val upcoming = byUrgency(
+            seen.filter { it.second.due.isAfter(now) }.map { QueueItem(it.first, it.second, false, QueueOrigin.ExtraUpcoming) }, now, noise, rnd,
+        )
         return (overdue + fresh + upcoming).take(limit)
     }
 
     const val DEFAULT_NOISE = 0.3
+
+    private fun dueOrigin(s: SrsState) = if (s.phase == CardPhase.Learning) QueueOrigin.Relearn else QueueOrigin.Due
 
     private fun byUrgency(items: List<QueueItem>, now: Instant, noise: Double, rnd: Random, factor: (String) -> Double = { 1.0 }): List<QueueItem> =
         items.map { it to urgency(it.state, now).let { u -> if (u > 0) u * factor(it.kanji) else u } + noise * (rnd.nextDouble() * 2 - 1) }

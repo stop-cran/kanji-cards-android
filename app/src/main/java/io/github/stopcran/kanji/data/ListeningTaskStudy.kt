@@ -6,6 +6,7 @@ import io.github.stopcran.kanji.core.srs.CardPhase
 import io.github.stopcran.kanji.core.srs.Fsrs
 import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.srs.StudyMode
+import io.github.stopcran.kanji.core.telemetry.Provenance
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -18,11 +19,13 @@ import java.util.UUID
 
 data class ListeningTaskStart(val study: Boolean = false, val extra: Boolean = false, val described: Boolean = false)
 
+@Suppress("LongParameterList")
 class ListeningTaskStudy(
     private val db: AppDatabase, private val settings: Settings,
     private val clock: () -> Instant = Instant::now, private val zone: () -> ZoneId = ZoneId::systemDefault,
     private val supportedTypes: Set<ListeningTaskType> = ListeningTaskPolicy.supportedTypes,
     private val allowUnapprovedStudyCapture: Boolean = false,
+    private val events: SchedulingEventWriter = RoomSchedulingEventWriter(db),
 ) {
     private val lock = Mutex()
     private val json = Json
@@ -96,7 +99,11 @@ class ListeningTaskStudy(
             newReservation = !study && prior.phase == CardPhase.New,
         ))
         dao.pin(captured.assetHashes.map { ListeningAssetPinEntity(sourceId, "encounter", id, it) })
-        db.reviews().insertSession(StudySessionEntity(id, sourceId, LISTENING_STACK, LISTENING_MODE, study || extra, now.toEpochMilli()))
+        db.startSingleItemSession(
+            events, StudySessionEntity(id, sourceId, LISTENING_STACK, LISTENING_MODE, study || extra, now.toEpochMilli()),
+            sessionRoute(extra),
+            Provenance(sourceId, sync.acceptedBranch, sync.acceptedContentVersion, sync.acceptedRevision),
+        )
         id
     }
 
@@ -215,8 +222,10 @@ class ListeningTaskStudy(
         val next = ListeningPolicy.scheduler.review(previous, grade, now, firstSuccessCapDays = Fsrs.GUESSABLE_FIRST_SUCCESS_DAYS,
             fuzzSeed = Fsrs.seed(row.taskId, LISTENING_MODE, previous.reps))
         db.reviews().putState(next.toEntity(row.sourceId, LISTENING_STACK, row.taskId, StudyMode.Listening))
-        val log = db.reviews().insertLog(ReviewLogEntity(sourceId = row.sourceId, stack = LISTENING_STACK, kanji = row.taskId,
-            mode = LISTENING_MODE, grade = grade.value, atMs = now.toEpochMilli(), sessionId = row.id))
+        val entry = ReviewLogEntity(sourceId = row.sourceId, stack = LISTENING_STACK, kanji = row.taskId,
+            mode = LISTENING_MODE, grade = grade.value, atMs = now.toEpochMilli(), sessionId = row.id)
+        val log = db.reviews().insertLog(entry)
+        db.answeredSingleItem(events, entry, log, previous)
         val frozen = encode(response.copy(phase = "answered", correct = !giveUp && response.answer == task.answer, grade = grade.value, giveUp = giveUp))
         expose(row).copy(stateJson = frozen, responseJson = frozen, reviewLogId = log, submittedAtMs = now.toEpochMilli(),
             newReservation = false, introduced = previous.phase == CardPhase.New)

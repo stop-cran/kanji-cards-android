@@ -25,7 +25,10 @@ import io.github.stopcran.kanji.data.ReviewLogEntity
 import io.github.stopcran.kanji.data.inStack
 import io.github.stopcran.kanji.data.recordKanjiReview
 import io.github.stopcran.kanji.data.stacks
-import io.github.stopcran.kanji.data.newAllowance
+import io.github.stopcran.kanji.data.allowanceCapture
+import io.github.stopcran.kanji.data.sessionTelemetry
+import io.github.stopcran.kanji.core.telemetry.QueueMeta
+import io.github.stopcran.kanji.core.telemetry.QueueOrigin
 import io.github.stopcran.kanji.data.ReadingRequest
 import io.github.stopcran.kanji.data.readingData
 import io.github.stopcran.kanji.data.padCandidates
@@ -88,7 +91,8 @@ class KanjiReadingViewModel(private val app: Services) : StudyViewModel(app.sess
             return
         }
         cards = all.associateBy { it.kanji }
-        val remaining = app.db.newAllowance(app.settings, sourceId, Instant.now()).remaining
+        val allowance = app.db.allowanceCapture(app.settings, sourceId, Instant.now())
+        val remaining = allowance.allowance.remaining
         val minimum = app.settings.practiceMinimum()
         val request = ReadingRequest(sourceId, stack, remaining, Instant.now(), extra, maxOf(minimum, KanjiReadingQueue.EXTRA_LIMIT))
         val data = app.db.readingData(app.settings, all, request)
@@ -99,11 +103,29 @@ class KanjiReadingViewModel(private val app: Services) : StudyViewModel(app.sess
         } else {
             data.items
         }
-        session = trackSession(QuizSession(items, { it.id }), sourceId, stack, "KanjiReadings", extra)
+        val telemetry = app.db.sessionTelemetry(sourceId, extra, queueMeta(items, extra, request.now), allowance)
+        session = trackSession(QuizSession(items, { it.id }), sourceId, stack, "KanjiReadings", extra, telemetry)
         showNext()
     }
 
     private fun padKey(kind: ReadingKind, id: String) = "${kind.name}|$id"
+
+    /** Origin per (kind, reading) key: borrowed padding, else classified from the item's state when the queue was built. */
+    private fun queueMeta(items: List<ReadingItem>, extra: Boolean, now: Instant): Map<String, QueueMeta> {
+        val out = LinkedHashMap<String, QueueMeta>()
+        items.forEachIndexed { i, item ->
+            val key = padKey(item.kind, item.id)
+            val owner = owners[key]
+            val meta = if (owner != null) {
+                QueueMeta(QueueOrigin.Padding, i, owner, false)
+            } else {
+                val state = states.getValue(item.kind)[item.id]?.takeUnless { item.isNew } ?: SrsState()
+                QueueMeta.single(state, extra, now).copy(position = i)
+            }
+            out.putIfAbsent(key, meta)
+        }
+        return out
+    }
 
     /** Tops a short extra session up with weak, already-learned readings of other stacks; they keep being scheduled in their own stack. */
     private suspend fun pad(base: List<ReadingItem>, need: Int, inStack: List<KanjiEntity>): List<ReadingItem> {
@@ -175,6 +197,7 @@ class KanjiReadingViewModel(private val app: Services) : StudyViewModel(app.sess
         val grade = result.grade
         if (result.record) {
             val now = Instant.now()
+            val attempt = attempt(padKey(kind, id), states.getValue(kind)[id]?.phase.let { it == null || it == CardPhase.New })
             val updated = fsrs.review(
                 states.getValue(kind)[id] ?: SrsState(), grade, now,
                 firstSuccessCapDays = Fsrs.GUESSABLE_FIRST_SUCCESS_DAYS, fuzzSeed = Fsrs.seed(id, kind.mode.name, states.getValue(kind)[id]?.reps ?: 0),
@@ -183,8 +206,13 @@ class KanjiReadingViewModel(private val app: Services) : StudyViewModel(app.sess
             val owner = owners[padKey(kind, id)] ?: Stacks.stateId(stack)
             recordSession {
                 val log = ReviewLogEntity(0, sourceId, owner, kanji, kind.mode.name, grade.value, now.toEpochMilli(), a.question.correctKey, reviewSessionId)
-                app.db.recordKanjiReview(updated.toEntity(sourceId, owner, kanji, kind.mode, a.question.correctKey), log)
+                app.db.recordKanjiReview(
+                    updated.toEntity(sourceId, owner, kanji, kind.mode, a.question.correctKey), log, app.schedulingEvents, attempt,
+                )
             }
+        } else {
+            val owner = owners[padKey(kind, id)] ?: Stacks.stateId(stack)
+            recordConfirmation(sourceId, owner, kanji, kind.mode.name, grade.value, padKey(kind, id), a.question.correctKey)
         }
         showNext()
     }

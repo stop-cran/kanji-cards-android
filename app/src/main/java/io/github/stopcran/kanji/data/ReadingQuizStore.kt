@@ -51,6 +51,7 @@ class ReadingQuizStore(
     private val db: AppDatabase,
     private val readers: TextReadingRepository,
     private val settings: Settings,
+    private val events: SchedulingEventWriter = RoomSchedulingEventWriter(db),
     private val clock: () -> Instant = Instant::now,
 ) {
     private val answerSerializer = ListSerializer(ReadingQuizAnswer.serializer())
@@ -63,7 +64,8 @@ class ReadingQuizStore(
         require(db.reading().openQuiz(saved.sourceId, saved.textId) == null) { "Resume or discard the unfinished Reading quiz first" }
         val now = clock()
         val reserve = !db.reading().introduced(saved.sourceId, saved.textId)
-        require(!reserve || canIntroduce(saved.sourceId, now)) { "No shared new-item allowance remains for this text" }
+        val allowance = if (reserve) db.allowanceCapture(settings, saved.sourceId, now) else null
+        require(allowance == null || allowance.allowance.remaining > 0) { "No shared new-item allowance remains for this text" }
         val tier = db.reading().progress(saved.sourceId, saved.textId)?.unlockedTier ?: 1
         val plan = ReadingQuiz.capture(current.content, saved.contentHash, tier, mode)
         val row = ReadingQuizEntity(
@@ -72,8 +74,11 @@ class ReadingQuizStore(
         )
         db.reading().insertQuiz(row)
         val prior = db.reviews().states(saved.sourceId, READING_TEXT_STACK, mode.studyMode().name).singleOrNull { it.kanji == saved.textId }
-        db.reviews().insertSession(StudySessionEntity(row.id, saved.sourceId, READING_TEXT_STACK, mode.studyMode().name,
-            prior?.let { it.phase != "New" && it.dueMs > now.toEpochMilli() } == true, now.toEpochMilli()))
+        val extra = prior?.let { it.phase != "New" && it.dueMs > now.toEpochMilli() } == true
+        db.startSingleItemSession(
+            events, StudySessionEntity(row.id, saved.sourceId, READING_TEXT_STACK, mode.studyMode().name, extra, now.toEpochMilli()),
+            sessionRoute(extra), allowance = allowance,
+        )
         CapturedReadingQuiz(row, current, plan, emptyList(), null)
     }
 
@@ -138,10 +143,12 @@ class ReadingQuizStore(
         val next = Fsrs().review(previous, grade, now, firstSuccessCapDays = Fsrs.GUESSABLE_FIRST_SUCCESS_DAYS,
             fuzzSeed = Fsrs.seed(row.textId, mode.name, previous.reps))
         db.reviews().putState(next.toEntity(row.sourceId, READING_TEXT_STACK, row.textId, mode))
-        val logId = db.reviews().insertLog(ReviewLogEntity(
+        val entry = ReviewLogEntity(
             sourceId = row.sourceId, stack = READING_TEXT_STACK, kanji = row.textId, mode = mode.name,
             grade = grade.value, atMs = now.toEpochMilli(), sessionId = row.id,
-        ))
+        )
+        val logId = db.reviews().insertLog(entry)
+        db.answeredSingleItem(events, entry, logId, previous)
         val priorTier = db.reading().progress(row.sourceId, row.textId)?.unlockedTier ?: 1
         db.reading().putProgress(ReadingProgressEntity(row.sourceId, row.textId, maxOf(priorTier, result.unlockedTier)))
         val encoded = Json.encodeToString(ReadingQuizResult.serializer(), result)

@@ -87,8 +87,10 @@ class SchedulingEventsTest {
             runBlocking {
                 db.withTransaction {
                     db.reviews().insertSession(StudySessionEntity("s2", "owner/repo", "kanji-jlpt", "Quiz", false, now.toEpochMilli()))
-                    writer.write(start("s2"))
-                    writer.write(start("s2"))
+                    val id = writer.write(start("s2"))
+                    // The writer resolves its own seq collisions; a raw duplicate still violates (sessionId, seq).
+                    val row = db.schedulingEvents().pageAfter(Long.MIN_VALUE, Long.MIN_VALUE, 10).single { it.id == id }
+                    db.schedulingEvents().insert(row.copy(id = 0))
                 }
             }
         }

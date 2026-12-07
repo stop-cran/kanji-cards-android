@@ -28,6 +28,7 @@ import io.github.stopcran.kanji.core.srs.StudyMode
 import io.github.stopcran.kanji.data.KanjiEntity
 import io.github.stopcran.kanji.core.srs.ReviewIdentity
 import io.github.stopcran.kanji.core.srs.ReviewRecording
+import io.github.stopcran.kanji.core.telemetry.QueueMeta
 import io.github.stopcran.kanji.data.ReviewStore
 import io.github.stopcran.kanji.data.ReviewStateEntity
 import io.github.stopcran.kanji.data.inStack
@@ -35,7 +36,8 @@ import io.github.stopcran.kanji.data.newKanjiInStack
 import io.github.stopcran.kanji.data.stacks
 import io.github.stopcran.kanji.data.toQuizCard
 import io.github.stopcran.kanji.data.toEntity
-import io.github.stopcran.kanji.data.newAllowance
+import io.github.stopcran.kanji.data.allowanceCapture
+import io.github.stopcran.kanji.data.sessionTelemetry
 import io.github.stopcran.kanji.data.focusStatus
 import io.github.stopcran.kanji.data.toSrs
 import kotlinx.coroutines.launch
@@ -105,21 +107,25 @@ class QuizViewModel(
         quizCards = all.map { it.toQuizCard() }
         app.db.reviews().states(sourceId, Stacks.stateId(stack), StudyMode.Quiz.name).forEach { states[it.kanji] = it.toSrs() }
 
-        val budget = app.db.newAllowance(app.settings, sourceId, Instant.now()).remaining
+        val allowance = app.db.allowanceCapture(app.settings, sourceId, Instant.now())
+        val budget = allowance.allowance.remaining
         val capacity = app.db.focusStatus(app.settings, sourceId, stack, all, System.currentTimeMillis())?.capacity
         val newEligible = all.newKanjiInStack(stack)
         val items = if (extra) {
             val minimum = app.settings.practiceMinimum()
-            val base = QueueBuilder.extra(
+            val queued = QueueBuilder.extra(
                 all.map { it.kanji }, states, Instant.now(), minimum,
                 newEligible = newEligible, newCardsLimit = capacity ?: Int.MAX_VALUE,
-            ).map { it.kanji }
-            base + pad(base, minimum - base.size, all)
+            )
+            val base = queued.map { it.kanji }
+            val padding = pad(base, minimum - base.size, all)
+            QueueMeta.of(queued) + QueueMeta.padding(padding, owners, base.size) to base + padding
         } else {
-            QueueBuilder.build(all.map { it.kanji }, states, Instant.now(), minOf(budget, capacity ?: budget), newEligible = newEligible)
-                .map { it.kanji }
+            val queued = QueueBuilder.build(all.map { it.kanji }, states, Instant.now(), minOf(budget, capacity ?: budget), newEligible = newEligible)
+            QueueMeta.of(queued) to queued.map { it.kanji }
         }
-        session = trackSession(QuizSession(items, { it }), sourceId, stack, StudyMode.Quiz.name, extra)
+        val telemetry = app.db.sessionTelemetry(sourceId, extra, items.first, allowance)
+        session = trackSession(QuizSession(items.second, { it }), sourceId, stack, StudyMode.Quiz.name, extra, telemetry)
         showNext()
     }
 
@@ -193,11 +199,15 @@ class QuizViewModel(
         val grade = result.grade
         if (result.record) {
             val owner = owners[a.card.kanji] ?: Stacks.stateId(stack)
+            val isNew = states[a.card.kanji]?.phase.let { it == null || it == CardPhase.New }
             val record = recording.confirm(
                 ReviewIdentity(sourceId, owner, a.card.kanji, StudyMode.Quiz, reviewSessionId),
                 states, grade, Fsrs.GUESSABLE_FIRST_SUCCESS_DAYS,
-            )
+            ).copy(attempt = attempt(a.card.kanji, isNew))
             recordSession { reviews.record(record) }
+        } else {
+            val owner = owners[a.card.kanji] ?: Stacks.stateId(stack)
+            recordConfirmation(sourceId, owner, a.card.kanji, StudyMode.Quiz.name, grade.value)
         }
         if (!a.correct && a.picked != NO_ANSWER && !extra) nudge(a.picked)
         showNext()

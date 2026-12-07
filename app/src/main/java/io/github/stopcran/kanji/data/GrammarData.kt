@@ -23,6 +23,7 @@ import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.srs.StudyMode
 import kotlinx.serialization.json.Json
 import java.time.Instant
+import io.github.stopcran.kanji.core.telemetry.AttemptTelemetry
 
 const val GRAMMAR_STACK = "grammar"
 const val GRAMMAR_LEVEL_EPOCH = 1
@@ -74,6 +75,8 @@ data class GrammarStudy(
     val readiness: GrammarReadinessSnapshot = GrammarReadinessSnapshot(emptySet(), emptySet(), true, null),
     val availability: Map<String, GrammarGroupAvailability> = emptyMap(),
     val learnerMessages: List<GrammarMessage> = emptyList(),
+    /** The allowance [budget] came from, kept for the session's telemetry. */
+    val allowance: AllowanceCapture? = null,
 ) {
     val mode: ModeState get() {
         val queue = QueueBuilder.build(ordinaryIds, states, now, budget, noise = 0.0)
@@ -154,7 +157,8 @@ private suspend fun AppDatabase.prepareGrammarStudy(
     val preferences = settings.grammarFor(sourceId)
     val sets = grammarSets(sourceId)
     val states = grammarStates(sourceId)
-    val budget = newAllowance(settings, sourceId, now).remaining
+    val allowance = allowanceCapture(settings, sourceId, now)
+    val budget = allowance.allowance.remaining
     val pool = GrammarEligibility.pool(sets.flatMap { it.exercises }, states, preferences.newScope, preferences.levelsReady)
     val readiness = grammarReadiness(sourceId, sets)
     val metadataError = when {
@@ -170,7 +174,7 @@ private suspend fun AppDatabase.prepareGrammarStudy(
     val base = GrammarStudy(
         sets, states, preferences, pool.ids, pool.ids, budget, now,
         listOfNotNull(pool.newItemMessage, readinessNotice).takeIf { it.isNotEmpty() }?.joinToString("\n"),
-        readiness = readiness, availability = availability, learnerMessages = baseMessages,
+        readiness = readiness, availability = availability, learnerMessages = baseMessages, allowance = allowance,
     )
     return GrammarStudyPreparation(base, metadataError)
 }
@@ -308,9 +312,12 @@ suspend fun AppDatabase.recordGrammarAnswer(
     response: GrammarResponseEntity,
     ticket: GrammarFocusTicket?,
     now: Instant = Instant.now(),
+    events: SchedulingEventWriter = NoOpSchedulingEventWriter,
+    attempt: AttemptTelemetry? = null,
 ): String? = withTransaction {
     val first = !reviews().grammarStarted(state.sourceId, state.kanji)
-    reviews().recordGrammar(state, log, response)
+    val logId = reviews().recordGrammar(state, log, response)
+    events.answered(log, logId, attempt)
     attainGrammarReadiness(state.sourceId, now, log.atMs)
     if (!first || ticket == null) return@withTransaction null
     val preferences = settings.grammarFor(state.sourceId)

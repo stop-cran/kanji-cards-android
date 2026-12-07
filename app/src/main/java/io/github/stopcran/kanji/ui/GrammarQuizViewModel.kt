@@ -20,6 +20,7 @@ import io.github.stopcran.kanji.core.quiz.QuizSession
 import io.github.stopcran.kanji.core.srs.Fsrs
 import io.github.stopcran.kanji.core.srs.Grade
 import io.github.stopcran.kanji.core.srs.QueueBuilder
+import io.github.stopcran.kanji.core.srs.CardPhase
 import io.github.stopcran.kanji.core.srs.QueueItem
 import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.srs.StudyMode
@@ -37,6 +38,9 @@ import io.github.stopcran.kanji.data.GrammarRoadmapSnapshot
 import io.github.stopcran.kanji.data.grammarPractice
 import io.github.stopcran.kanji.data.grammarStudy
 import io.github.stopcran.kanji.data.recordGrammarAnswer
+import io.github.stopcran.kanji.data.sessionTelemetry
+import io.github.stopcran.kanji.core.telemetry.QueueMeta
+import io.github.stopcran.kanji.core.telemetry.SessionRoute
 import io.github.stopcran.kanji.data.practiceMinimum
 import io.github.stopcran.kanji.data.toEntity
 import io.github.stopcran.kanji.data.toSrs
@@ -164,7 +168,7 @@ class GrammarQuizViewModel(
                         sourceId = target.sourceId
                         approvedPractice = snapshot.preview
                         practiceOverride = override
-                        activate(snapshot.study, queue, extra = true)
+                        activate(snapshot.study, queue, extra = true, targeted = true)
                     }
                 }
             }
@@ -236,7 +240,7 @@ class GrammarQuizViewModel(
         }
     }
 
-    private suspend fun activate(study: GrammarStudy, queue: List<QueueItem>, extra: Boolean) {
+    private suspend fun activate(study: GrammarStudy, queue: List<QueueItem>, extra: Boolean, targeted: Boolean = false) {
         val sets = study.sets
         exercises = sets.flatMap { it.exercises }.associateBy { it.id }
         articleReferences = sets.flatMap { set ->
@@ -264,7 +268,14 @@ class GrammarQuizViewModel(
             )
         } ?: GrammarMessage(GrammarMessageId.NoDue)
         emptyDiagnostic = study.notice
-        session = trackSession(QuizSession(queue.map { it.kanji }, { it }), sourceId, GRAMMAR_STACK, StudyMode.Grammar.name, extra)
+        val route = when {
+            targeted -> SessionRoute.Targeted
+            extra -> SessionRoute.Extra
+            study.preferences.guided -> SessionRoute.Guided
+            else -> SessionRoute.Ordinary
+        }
+        val telemetry = app.db.sessionTelemetry(sourceId, extra, QueueMeta.of(queue), study.allowance, route)
+        session = trackSession(QuizSession(queue.map { it.kanji }, { it }), sourceId, GRAMMAR_STACK, StudyMode.Grammar.name, extra, telemetry)
         showNext()
     }
 
@@ -348,12 +359,17 @@ class GrammarQuizViewModel(
             return
         }
         val result = session.answer(answer.exercise.id, answer.correct, guessed)
-        if (result.record) record(answer, result.grade)
+        if (result.record) {
+            record(answer, result.grade)
+        } else {
+            recordConfirmation(sourceId, GRAMMAR_STACK, answer.exercise.id, StudyMode.Grammar.name, result.grade.value)
+        }
         showNext()
     }
 
     private fun record(answer: GrammarUi.Answer, grade: Grade) {
         val now = Instant.now()
+        val attempt = attempt(answer.exercise.id, states[answer.exercise.id]?.phase.let { it == null || it == CardPhase.New })
         val updated = fsrs.review(
             states[answer.exercise.id] ?: SrsState(),
             grade,
@@ -380,6 +396,7 @@ class GrammarQuizViewModel(
             )
             val error = app.db.recordGrammarAnswer(
                 app.settings, updated.toEntity(sourceId, GRAMMAR_STACK, answer.exercise.id, StudyMode.Grammar), log, detail, focusTicket,
+                events = app.schedulingEvents, attempt = attempt,
             )
             if (error != null) {
                 Log.e("GrammarFocus", "Could not record focus progress: $error")

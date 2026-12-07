@@ -5,6 +5,7 @@ import io.github.stopcran.kanji.core.srs.DayLevel
 import io.github.stopcran.kanji.core.srs.NewAllowance
 import io.github.stopcran.kanji.core.srs.Pacing
 import io.github.stopcran.kanji.core.srs.WeekProgress
+import io.github.stopcran.kanji.core.telemetry.Reservation
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -44,7 +45,14 @@ suspend fun AppDatabase.weekProgress(sourceId: String, now: Instant, zone: ZoneI
 suspend fun AppDatabase.newAllowance(settings: Settings, sourceId: String, now: Instant, zone: ZoneId = ZoneId.systemDefault()): NewAllowance =
     newAllowance(sourceId, now, zone, settings.dailyNewCards.value, settings.weekPlan.value)
 
-internal suspend fun AppDatabase.newAllowance(sourceId: String, now: Instant, zone: ZoneId, dailyNew: Int, weekPlan: String): NewAllowance {
+internal suspend fun AppDatabase.newAllowance(sourceId: String, now: Instant, zone: ZoneId, dailyNew: Int, weekPlan: String): NewAllowance =
+    allowanceCapture(sourceId, now, zone, dailyNew, weekPlan).allowance
+
+/** [newAllowance] with the inputs it was derived from, for the `session_start` telemetry row (#165). */
+suspend fun AppDatabase.allowanceCapture(settings: Settings, sourceId: String, now: Instant, zone: ZoneId = ZoneId.systemDefault()): AllowanceCapture =
+    allowanceCapture(sourceId, now, zone, settings.dailyNewCards.value, settings.weekPlan.value)
+
+internal suspend fun AppDatabase.allowanceCapture(sourceId: String, now: Instant, zone: ZoneId, dailyNew: Int, weekPlan: String): AllowanceCapture {
     val today = now.atZone(zone).toLocalDate()
     val startOfDay = today.atStartOfDay(zone).toInstant().toEpochMilli()
     val r = reviews()
@@ -53,12 +61,17 @@ internal suspend fun AppDatabase.newAllowance(sourceId: String, now: Instant, zo
         .groupingBy { Instant.ofEpochMilli(it).atZone(zone).toLocalDate() }.eachCount()
         .filterKeys { it != today }.values.toList()
     val level = DayLevel.parseWeek(weekPlan)[today.dayOfWeek.value - 1]
+    val introduced = r.itemsIntroducedSince(sourceId, startOfDay)
     val allowance = Pacing.allowance(
         base = dailyNew, level = level,
-        introducedToday = r.itemsIntroducedSince(sourceId, startOfDay),
+        introducedToday = introduced,
         due = r.dueCount(sourceId, now.toEpochMilli(), excludedMode = io.github.stopcran.kanji.core.listening.LISTENING_MODE),
         capacity = Pacing.capacity(perDay),
     )
-    return allowance.copy(remaining = (allowance.remaining - listening().reservedNew(sourceId) -
-        listeningTasks().reservedNew(sourceId) - reading().reservedNew(sourceId)).coerceAtLeast(0))
+    val reservations = listOf(
+        Reservation("listening", listening().reservedNew(sourceId)),
+        Reservation("listening-task", listeningTasks().reservedNew(sourceId)),
+        Reservation("reading", reading().reservedNew(sourceId)),
+    )
+    return allowanceCapture(dailyNew, level, introduced, allowance, reservations)
 }

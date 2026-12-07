@@ -34,6 +34,7 @@ import io.github.stopcran.kanji.core.words.WordStacks
 import io.github.stopcran.kanji.core.words.canInferWordMeaning
 import io.github.stopcran.kanji.core.srs.ReviewIdentity
 import io.github.stopcran.kanji.core.srs.ReviewRecording
+import io.github.stopcran.kanji.core.telemetry.QueueMeta
 import io.github.stopcran.kanji.data.ReviewStore
 import io.github.stopcran.kanji.data.SceneImageResult
 import io.github.stopcran.kanji.data.sceneImage
@@ -51,7 +52,8 @@ import io.github.stopcran.kanji.data.practiceMinimum
 import io.github.stopcran.kanji.data.wordSimilarityIndex
 import io.github.stopcran.kanji.data.toCard
 import io.github.stopcran.kanji.data.toEntity
-import io.github.stopcran.kanji.data.newAllowance
+import io.github.stopcran.kanji.data.allowanceCapture
+import io.github.stopcran.kanji.data.sessionTelemetry
 import io.github.stopcran.kanji.data.toSrs
 import io.github.stopcran.kanji.data.wordMeaningUnlocked
 import kotlinx.coroutines.launch
@@ -190,20 +192,25 @@ class WordQuizViewModel(
         app.db.reviews().states(sourceId, stackId, direction.mode.name).forEach { states[it.kanji] = it.toSrs() }
         val other = app.db.reviews().states(sourceId, stackId, direction.gate.mode.name).associate { it.kanji to it.toSrs() }
 
-        val budget = app.db.newAllowance(app.settings, sourceId, Instant.now()).remaining
+        val allowance = app.db.allowanceCapture(app.settings, sourceId, Instant.now())
+        val budget = allowance.allowance.remaining
         val ids = all.forDirection(direction).map { it.word }
         val minimum = app.settings.practiceMinimum()
         val now = Instant.now()
         val preferred = selected.map { it.word }
-        val base = WordQueues.build(direction, ids, states, other, now, budget, extra,
-            limit = if (extra) minimum else Int.MAX_VALUE, preferred = preferred).map { it.kanji }
+        val queued = WordQueues.build(direction, ids, states, other, now, budget, extra,
+            limit = if (extra) minimum else Int.MAX_VALUE, preferred = preferred)
+        val base = queued.map { it.kanji }
         selectedWordTokens = selected.filter { it.word in base }.associate { it.word to it.token }
         val eligible = WordQueues.eligible(direction, ids, states, other).toSet()
         selectedWordDeferrals = selectedDeferrals(selected, allWords, ids, eligible, now)
         prepareSelectionReplacements(selected, base, eligible, budget, now)
-        val items = if (extra) base + pad(base, minimum - base.size, ids, all) else base
+        val padding = if (extra) pad(base, minimum - base.size, ids, all) else emptyList()
+        val items = base + padding
         selectionReplacements.removeAll(items.toSet())
-        session = trackSession(QuizSession(items, { it }), sourceId, stackId, direction.mode.name, extra)
+        val queue = QueueMeta.of(queued) + QueueMeta.padding(padding, owners, base.size)
+        val telemetry = app.db.sessionTelemetry(sourceId, extra, queue, allowance)
+        session = trackSession(QuizSession(items, { it }), sourceId, stackId, direction.mode.name, extra, telemetry)
         showNext()
     }
 
@@ -423,15 +430,16 @@ class WordQuizViewModel(
             weak = verdict == TypedVerdict.KanaOnly,
             countsAsCorrect = verdict == TypedVerdict.Exact || verdict == TypedVerdict.Alternative,
         )
-        if (result.record) record(a.word.word, result.grade, null)
+        if (result.record) record(a.word.word, result.grade, null) else confirmOnly(a.word.word, result.grade)
         showNext()
     }
 
     private fun record(word: String, grade: Grade, firstSuccessCapDays: Double?) {
         val stack = owners[word] ?: stackId
+        val fresh = isNew(word)
         val record = recording.confirm(
             ReviewIdentity(sourceId, stack, word, direction.mode, reviewSessionId), states, grade, firstSuccessCapDays,
-        )
+        ).copy(attempt = attempt(word, fresh))
         val token = selectedWordTokens[word].takeIf { stack == stackId }
         budgetedNewWords.remove(word)
         if (token != null) recordedSelections += word
@@ -442,6 +450,9 @@ class WordQuizViewModel(
             }
         }
     }
+
+    private fun confirmOnly(word: String, grade: Grade) =
+        recordConfirmation(sourceId, owners[word] ?: stackId, word, direction.mode.name, grade.value)
 
     fun openReadingTip(origin: WordQuizUi.Question) {
         if (ui !== origin || origin.direction !in setOf(WordDirection.JpToEn, WordDirection.WordToPicture)) return
@@ -504,7 +515,7 @@ class WordQuizViewModel(
         (ui as? WordQuizUi.TypeAnswer)?.let { return nextTyped(it) }
         val a = ui as? WordQuizUi.Answer ?: return
         val result = session.answer(a.word.word, a.correct, guessed)
-        if (result.record) record(a.word.word, result.grade, Fsrs.GUESSABLE_FIRST_SUCCESS_DAYS)
+        if (result.record) record(a.word.word, result.grade, Fsrs.GUESSABLE_FIRST_SUCCESS_DAYS) else confirmOnly(a.word.word, result.grade)
         if (!a.correct && !extra) a.pickedWord?.let { nudge(it.word) }
         showNext()
     }

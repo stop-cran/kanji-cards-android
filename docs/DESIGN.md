@@ -1203,6 +1203,25 @@ encoding, limits and policy versions live in `core/telemetry`; `data/SchedulingE
 - **Export v9.** `scheduling_events.json` holds the newest 40,000 rows in `(atMs, id)` order, read in pages of 1,000 inside the
   export's snapshot transaction and streamed into the ZIP. `truncatedBeforeId` names the first exported row when older rows exist.
   The analyzer gives this member 32 MiB (others 16 MiB, total 64 MiB).
+- **Wiring.** `Services.schedulingEvents` is `RoomSchedulingEventWriter(db)` in production and is passed to `RoomStudySessionStore`,
+  `RoomReviewStore`, `recordKanjiReview`, `recordGrammarAnswer`, Kana, Reading and Listening; helpers live in `data/SchedulingWiring.kt`.
+  Queued sessions (Kanji quiz/reading/drawing, Words, Kana, Grammar, Counters) pass a `SessionTelemetry` in `StudyStart`: provenance
+  from `sync_meta` (nulls when unknown), route (Targeted, Extra, Guided or Ordinary), the `AllowanceCapture` the queue budget came
+  from, and per-item `QueueMeta`. Reading and Listening admissions write their session row and `session_start` through
+  `startSingleItemSession` in their existing transactions; Listening assessments write no `answered_attempt`.
+- **Origins.** `QueueItem.origin` comes from `QueueBuilder` (due, relearn for Learning-phase due items, new, extra-overdue/fresh/
+  upcoming) without changing its RNG draws or order (`QueueOriginTest` pins fixed-seed sequences). `PracticePadding` and Kanji
+  reading's borrowed items are `padding` with their owner stack (`borrowed` is reserved); replacements outside
+  the plan get position -1 and `new`/`due` from their state. New and extra-fresh items are charged to the allowance. Grammar and Counters keep their `QueueItem`s instead of stripping them to IDs.
+- **Answers.** Every answer that advances a session writes `answered_attempt` in the review-log transaction, with the returned
+  `reviewLogId`. Recorded non-canonical confirmations go through `StudySessionStore.attempt` with `can:false` and a null log id.
+  The ViewModel numbers attempts from `1 + decisions`; the writer raises a seq to `max(seq) + 1` for the session, so a resumed or
+  single-item session cannot collide.
+- **Counter snapshot.** `CounterRepository.snapshot` reads the index, mode states, choices, allowance and provenance in one Room read
+  transaction, so the recorded allowance is the one the queue was built from; the queued items are unchanged.
+- **Hooks for #164/#163.** Session-start decisions go in `SessionTelemetry.decisions` (`SessionDecision(decisionId, payload)`) and are
+  written as seq 1..n in the `session_start` transaction. A blocked or empty user-tapped Start writes
+  `SchedulingEventDraft(null, decisionId, 0, payload)` inside its own `db.withTransaction`.
 
 Compact payload keys (version 1; mandatory unless ranked):
 

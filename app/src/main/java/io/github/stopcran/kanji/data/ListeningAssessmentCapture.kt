@@ -1,6 +1,8 @@
 package io.github.stopcran.kanji.data
 
 import io.github.stopcran.kanji.core.listening.*
+import io.github.stopcran.kanji.core.telemetry.Provenance
+import io.github.stopcran.kanji.core.telemetry.SessionRoute
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.time.Instant
@@ -15,6 +17,7 @@ data class ListeningAssessmentPreview(
 
 internal class ListeningAssessmentCapture(
     private val db: AppDatabase, private val settings: Settings, private val clock: () -> Instant,
+    private val events: SchedulingEventWriter = RoomSchedulingEventWriter(db),
 ) {
     private val assets = ListeningTaskAssets(db)
 
@@ -69,7 +72,8 @@ internal class ListeningAssessmentCapture(
         db.listeningTasks().putAssessment(ListeningAssessmentEntity(id, current.sourceId, requireNotNull(current.branch),
             current.revision, requireNotNull(current.contentVersion), form.blueprint, ListeningTaskContent.POLICY_VERSION,
             Json.encodeToString(form), Json.encodeToString(AssessmentState()), now))
-        db.reviews().insertSession(StudySessionEntity(id, current.sourceId, LISTENING_STACK, LISTENING_MODE, true, now))
+        db.startSingleItemSession(events, StudySessionEntity(id, current.sourceId, LISTENING_STACK, LISTENING_MODE, true, now),
+            SessionRoute.Ordinary, Provenance(current.sourceId, current.branch, current.contentVersion, current.revision))
         require(expected.sourceId == settings.source.value.id && expected.requestedBranch == settings.source.value.branch) {
             "Selected source/branch changed; confirm a fresh assessment preview"
         }

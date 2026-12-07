@@ -23,7 +23,12 @@ import io.github.stopcran.kanji.core.srs.QueueBuilder
 import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.data.ReviewLogEntity
 import io.github.stopcran.kanji.data.ReviewStateEntity
-import io.github.stopcran.kanji.data.newAllowance
+import io.github.stopcran.kanji.data.allowanceCapture
+import io.github.stopcran.kanji.data.answered
+import io.github.stopcran.kanji.data.sessionTelemetry
+import io.github.stopcran.kanji.core.telemetry.QueueMeta
+import io.github.stopcran.kanji.core.srs.CardPhase
+import androidx.room.withTransaction
 import io.github.stopcran.kanji.data.practiceMinimum
 import io.github.stopcran.kanji.data.toSrs
 import kotlinx.coroutines.Dispatchers
@@ -99,19 +104,22 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
         val now = Instant.now()
         app.db.reviews().states(KANA_SOURCE_ID, script.id, mode.name).forEach { states[it.kanji] = it.toSrs() }
         if (mode == KanaMode.Draw) loadReferences(cards)
-        val allowance = app.db.newAllowance(app.settings, KANA_SOURCE_ID, now).remaining
+        val capture = app.db.allowanceCapture(app.settings, KANA_SOURCE_ID, now)
+        val allowance = capture.allowance.remaining
         open = KanaCatalog.unlocked(script, states).mapTo(HashSet()) { it.kana }
         val candidates = cards.map { it.kana }.filter { it in open }
-        val ids = if (extra) {
-            QueueBuilder.extra(candidates, states, now, app.settings.practiceMinimum()).map { it.kanji }
+        val queued = if (extra) {
+            QueueBuilder.extra(candidates, states, now, app.settings.practiceMinimum())
         } else {
-            QueueBuilder.build(candidates, states, now, allowance).map { it.kanji }
+            QueueBuilder.build(candidates, states, now, allowance)
         }
+        val ids = queued.map { it.kanji }
         if (ids.isEmpty()) {
             ui = KanaStudyUi.Empty(if (extra) KanaEmptyReason.NoPractice else KanaEmptyReason.PracticeMore)
             return
         }
-        session = trackSession(QuizSession(ids, { it }, confirm = false), KANA_SOURCE_ID, script.id, mode.name, extra)
+        val telemetry = app.db.sessionTelemetry(KANA_SOURCE_ID, extra, QueueMeta.of(queued), capture)
+        session = trackSession(QuizSession(ids, { it }, confirm = false), KANA_SOURCE_ID, script.id, mode.name, extra, telemetry)
         showNext(cards.associateBy { it.kana })
     }
 
@@ -280,6 +288,7 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
         val result = session.answer(id, correct, weak = weak, countsAsCorrect = countsAsCorrect)
         if (!result.record) return
         val now = Instant.now()
+        val attempt = attempt(id, states[id]?.phase.let { it == null || it == CardPhase.New })
         val state = fsrs.review(
             states[id] ?: SrsState(),
             result.grade,
@@ -301,10 +310,11 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
             state.lapses,
         )
         recordSession {
-            app.db.reviews().record(
-                entry,
-                ReviewLogEntity(0, KANA_SOURCE_ID, script.id, id, mode.name, result.grade.value, now.toEpochMilli(), sessionId = reviewSessionId),
-            )
+            val log = ReviewLogEntity(0, KANA_SOURCE_ID, script.id, id, mode.name, result.grade.value, now.toEpochMilli(), sessionId = reviewSessionId)
+            app.db.withTransaction {
+                val logId = app.db.reviews().record(entry, log)
+                app.schedulingEvents.answered(log, logId, attempt)
+            }
         }
     }
 

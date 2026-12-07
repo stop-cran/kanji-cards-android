@@ -477,6 +477,9 @@ interface ReviewDao {
     @Query("SELECT * FROM study_sessions ORDER BY startedAtMs, id")
     suspend fun allSessions(): List<StudySessionEntity>
 
+    @Query("SELECT * FROM study_sessions WHERE id = :id")
+    suspend fun session(id: String): StudySessionEntity?
+
     @Query(
         "UPDATE study_sessions SET endedAtMs = :atMs, endReason = :reason, answered = :answered, correct = :correct " +
             "WHERE id = :id AND endedAtMs IS NULL",
@@ -686,10 +689,11 @@ interface ReviewDao {
     }
 
     @Transaction
-    suspend fun recordGrammar(state: ReviewStateEntity, log: ReviewLogEntity, response: GrammarResponseEntity) {
+    suspend fun recordGrammar(state: ReviewStateEntity, log: ReviewLogEntity, response: GrammarResponseEntity): Long {
         putState(state)
         val logId = insertLog(log)
         putGrammarResponse(response.copy(reviewLogId = logId))
+        return logId
     }
 }
 

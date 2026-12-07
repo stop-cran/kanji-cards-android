@@ -42,6 +42,7 @@ class ListeningStudy(
     private val settings: Settings,
     private val clock: () -> Instant = Instant::now,
     private val zone: () -> ZoneId = ZoneId::systemDefault,
+    private val events: SchedulingEventWriter = RoomSchedulingEventWriter(db),
 ) {
     private val lock = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
@@ -126,7 +127,10 @@ class ListeningStudy(
             ListeningPolicy.estimatedMs(audio.durationMs), newReservation = !study && !reviewed,
         )
         dao.putEncounter(encounter)
-        db.reviews().insertSession(StudySessionEntity(id, sourceId, LISTENING_STACK, LISTENING_MODE, study || extra, now.toEpochMilli()))
+        db.startSingleItemSession(
+            events, StudySessionEntity(id, sourceId, LISTENING_STACK, LISTENING_MODE, study || extra, now.toEpochMilli()),
+            sessionRoute(extra),
+        )
         return id
     }
 
@@ -241,10 +245,12 @@ class ListeningStudy(
             fuzzSeed = Fsrs.seed(row.passageId, LISTENING_MODE, previous.reps),
         )
         db.reviews().putState(next.toEntity(row.sourceId, LISTENING_STACK, row.passageId, StudyMode.Listening))
-        val log = db.reviews().insertLog(ReviewLogEntity(
+        val entry = ReviewLogEntity(
             sourceId = row.sourceId, stack = LISTENING_STACK, kanji = row.passageId, mode = LISTENING_MODE,
             grade = result.grade.value, atMs = now, sessionId = row.id,
-        ))
+        )
+        val log = db.reviews().insertLog(entry)
+        db.answeredSingleItem(events, entry, log, previous)
         val response = encode(state.copy(phase = "answered", correct = result.correct, grade = result.grade.value, assistance = assistance))
         row.copy(
             stateJson = response, responseJson = response, reviewLogId = log, submittedAtMs = now,

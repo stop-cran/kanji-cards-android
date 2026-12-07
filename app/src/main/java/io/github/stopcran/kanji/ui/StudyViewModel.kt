@@ -3,6 +3,11 @@ package io.github.stopcran.kanji.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.stopcran.kanji.core.quiz.QuizSession
+import io.github.stopcran.kanji.core.telemetry.AttemptTelemetry
+import io.github.stopcran.kanji.core.telemetry.QueueMeta
+import io.github.stopcran.kanji.core.telemetry.SessionTelemetry
+import io.github.stopcran.kanji.data.ReviewLogEntity
+import io.github.stopcran.kanji.data.StudyAttempt
 import io.github.stopcran.kanji.data.StudySessionStore
 import io.github.stopcran.kanji.data.StudyStart
 import io.github.stopcran.kanji.data.StudyEnd
@@ -74,6 +79,8 @@ abstract class StudyViewModel(
     private var counts: () -> Pair<Int, Int> = { 0 to 0 }
     private var ended = false
     private var writeJob: Job? = null
+    private var queueMeta: Map<String, QueueMeta> = emptyMap()
+    private var nextSeq = 1
     protected val reviewSessionId: String get() = checkNotNull(id) { "Study session has not started" }
     protected fun registeredCapturedSourceId(): String? =
         registeredRoute?.let { route -> registry?.capturedSourceId(route) }
@@ -84,17 +91,21 @@ abstract class StudyViewModel(
         registry = sessionRegistry
     }
 
+    @Suppress("LongParameterList")
     protected suspend fun <T : Any> trackSession(
         session: QuizSession<T>,
         sourceId: String,
         stack: String,
         mode: String,
         extra: Boolean,
+        telemetry: SessionTelemetry? = null,
     ): QuizSession<T> {
         currentCoroutineContext().ensureActive()
         check(id == null && !ended) { "Study session cannot be restarted" }
-        val row = StudyStart(UUID.randomUUID().toString(), sourceId, stack, mode, extra, System.currentTimeMillis())
+        val row = StudyStart(UUID.randomUUID().toString(), sourceId, stack, mode, extra, System.currentTimeMillis(), telemetry)
         id = row.id
+        queueMeta = telemetry?.queue.orEmpty()
+        nextSeq = 1 + telemetry?.decisions.orEmpty().size
         counts = { session.answered to session.correct }
         val start = persist { store.start(row) }
         start.join()
@@ -106,6 +117,23 @@ abstract class StudyViewModel(
     protected fun recordSession(block: suspend () -> Unit) {
         check(id != null && !ended) { "Cannot record outside a study session" }
         persist(block)
+    }
+
+    /**
+     * Telemetry for the next answer that advances this session (#165): sequence numbers follow answer order, and
+     * [key] finds the item's queue meta; an item that joined after the start is [QueueMeta.unplanned].
+     */
+    protected fun attempt(key: String, isNew: Boolean, canonical: Boolean = true): AttemptTelemetry =
+        AttemptTelemetry(nextSeq++, queueMeta[key] ?: QueueMeta.unplanned(isNew), canonical)
+
+    /** A practice-only confirmation that advanced the session without a review log (`canonical = false`). */
+    @Suppress("LongParameterList")
+    protected fun recordConfirmation(
+        sourceId: String, stack: String, itemId: String, mode: String, grade: Int, key: String = itemId, reading: String = "",
+    ) {
+        val log = ReviewLogEntity(0, sourceId, stack, itemId, mode, grade, System.currentTimeMillis(), reading, reviewSessionId)
+        val value = StudyAttempt(log, attempt(key, isNew = false, canonical = false))
+        recordSession { store.attempt(value) }
     }
 
     protected fun finishSession() = endSession("completed")

@@ -66,6 +66,9 @@ interface SchedulingEventDao {
     @Query("SELECT * FROM scheduling_events WHERE kind = 'overflow' AND localDate = :localDate ORDER BY id LIMIT 1")
     suspend fun overflowOn(localDate: String): SchedulingEventEntity?
 
+    @Query("SELECT MAX(seq) FROM scheduling_events WHERE sessionId = :sessionId")
+    suspend fun maxSeq(sessionId: String): Int?
+
     @Query("SELECT COUNT(*) FROM scheduling_events")
     suspend fun count(): Int
 
@@ -141,11 +144,21 @@ class RoomSchedulingEventWriter(
         }
         return dao.insert(
             SchedulingEventEntity(
-                sessionId = event.sessionId, decisionId = event.decisionId, seq = event.seq, atMs = atMs, localDate = localDate,
+                sessionId = event.sessionId, decisionId = event.decisionId, seq = seq(event), atMs = atMs, localDate = localDate,
                 zone = zoneId, kind = payload.kind, reviewLogId = event.reviewLogId, payloadVersion = SchedulingPayload.VERSION,
                 payloadJson = payload.encode(),
             ),
         )
+    }
+
+    /**
+     * Callers number rows in their own order; a session resumed after process death restarts its counter, so a row never
+     * takes a sequence number at or below one already stored for its session.
+     */
+    private suspend fun seq(event: SchedulingEventDraft): Int {
+        val session = event.sessionId ?: return event.seq
+        val stored = db.schedulingEvents().maxSeq(session) ?: return event.seq
+        return maxOf(event.seq, stored + 1)
     }
 
     private companion object {

@@ -12,15 +12,24 @@ import io.github.stopcran.kanji.core.srs.KanjiTransitionChecks
 import io.github.stopcran.kanji.core.srs.SrsState
 import io.github.stopcran.kanji.core.srs.Stacks
 import io.github.stopcran.kanji.core.srs.StudyMode
+import io.github.stopcran.kanji.core.telemetry.AttemptTelemetry
 import java.time.Instant
 import kotlin.random.Random
 
-/** A review, its log, and any transition check commit together. Returns the generated `review_log.id`. */
-suspend fun AppDatabase.recordKanjiReview(state: ReviewStateEntity, log: ReviewLogEntity): Long {
+/**
+ * A review, its log, any transition check and its `answered_attempt` telemetry row ([attempt], #165) commit together.
+ * Returns the generated `review_log.id`.
+ */
+suspend fun AppDatabase.recordKanjiReview(
+    state: ReviewStateEntity,
+    log: ReviewLogEntity,
+    events: SchedulingEventWriter = NoOpSchedulingEventWriter,
+    attempt: AttemptTelemetry? = null,
+): Long {
     require(state.matches(log)) { "Review state and log identities differ" }
     val isReading = state.mode == StudyMode.KanjiOn.name || state.mode == StudyMode.KanjiKun.name
     if (state.stack != Stacks.JLPT_STATE && !isReading) {
-        return reviews().record(state, log)
+        return withTransaction { reviews().record(state, log).also { events.answered(log, it, attempt) } }
     }
     return withTransaction {
         val dao = reviews()
@@ -34,6 +43,7 @@ suspend fun AppDatabase.recordKanjiReview(state: ReviewStateEntity, log: ReviewL
             dao.completeTransitionCheck(state.sourceId, state.kanji, state.mode, state.reading, log.atMs)
             if (!alreadyStarted && updated.phase != "New") scheduleTransitionCheck(updated, log.atMs, previous)
         }
+        events.answered(recordedLog, logId, attempt)
         logId
     }
 }

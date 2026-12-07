@@ -47,19 +47,25 @@ import io.github.stopcran.kanji.ui.StudyWriteCoordinator
 import io.github.stopcran.kanji.data.AppLocale
 
 /** What a ViewModel may use; passed in by a factory so ViewModels never reach for the Application. */
-class Services(val db: AppDatabase, val settings: Settings, val context: Context) {
+class Services(
+    val db: AppDatabase,
+    val settings: Settings,
+    val context: Context,
+    /** Scheduling telemetry (#165); tests may pass [io.github.stopcran.kanji.data.NoOpSchedulingEventWriter]. */
+    val schedulingEvents: io.github.stopcran.kanji.data.SchedulingEventWriter = io.github.stopcran.kanji.data.RoomSchedulingEventWriter(db),
+) {
     val studySessions = StudySessionRegistry()
     internal val kanjiWrites = StudyWriteCoordinator()
-    val sessionStore: io.github.stopcran.kanji.data.StudySessionStore = io.github.stopcran.kanji.data.RoomStudySessionStore(db)
-    val reviewStore: io.github.stopcran.kanji.data.ReviewStore = io.github.stopcran.kanji.data.RoomReviewStore(db)
+    val sessionStore: io.github.stopcran.kanji.data.StudySessionStore = io.github.stopcran.kanji.data.RoomStudySessionStore(db, schedulingEvents)
+    val reviewStore: io.github.stopcran.kanji.data.ReviewStore = io.github.stopcran.kanji.data.RoomReviewStore(db, schedulingEvents)
     val counters: io.github.stopcran.kanji.data.CounterRepository = io.github.stopcran.kanji.data.RoomCounterRepository(db, settings, reviewStore)
     val documents: io.github.stopcran.kanji.data.DocumentRepository = io.github.stopcran.kanji.data.RoomDocumentRepository(db)
     val textReading: io.github.stopcran.kanji.data.TextReadingRepository = io.github.stopcran.kanji.data.RoomTextReadingRepository(db, settings)
-    val readingQuizzes = io.github.stopcran.kanji.data.ReadingQuizStore(db, textReading, settings)
+    val readingQuizzes = io.github.stopcran.kanji.data.ReadingQuizStore(db, textReading, settings, schedulingEvents)
     internal val home: io.github.stopcran.kanji.data.HomeRepository = io.github.stopcran.kanji.data.RoomHomeRepository(db, settings)
-    val listening = io.github.stopcran.kanji.data.ListeningStudy(db, settings)
-    val listeningTasks = io.github.stopcran.kanji.data.ListeningTaskStudy(db, settings)
-    val listeningAssessments = io.github.stopcran.kanji.data.ListeningAssessmentStudy(db, settings, listeningTasks)
+    val listening = io.github.stopcran.kanji.data.ListeningStudy(db, settings, events = schedulingEvents)
+    val listeningTasks = io.github.stopcran.kanji.data.ListeningTaskStudy(db, settings, events = schedulingEvents)
+    val listeningAssessments = io.github.stopcran.kanji.data.ListeningAssessmentStudy(db, settings, listeningTasks, events = schedulingEvents)
 }
 
 class KanjiApp : Application() {

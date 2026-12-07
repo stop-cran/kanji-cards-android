@@ -1,5 +1,6 @@
 package io.github.stopcran.kanji.core.srs
 
+import io.github.stopcran.kanji.core.telemetry.AttemptTelemetry
 import java.time.Clock
 import java.time.Instant
 
@@ -9,6 +10,8 @@ data class ReviewIdentity(val sourceId: String, val stack: String, val itemId: S
 data class ReviewRecord(
     val state: SrsState, val sourceId: String, val stack: String, val itemId: String,
     val mode: StudyMode, val grade: Grade, val at: Instant, val sessionId: String,
+    /** The `answered_attempt` row written in the review's transaction (#165); null writes none. */
+    val attempt: AttemptTelemetry? = null,
 )
 
 class ReviewRecording(private val clock: Clock = Clock.systemUTC()) {

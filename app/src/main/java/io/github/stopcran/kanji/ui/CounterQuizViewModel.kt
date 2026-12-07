@@ -28,6 +28,10 @@ import io.github.stopcran.kanji.core.srs.ReviewRecord
 import io.github.stopcran.kanji.data.StudySessionStore
 import kotlinx.coroutines.launch
 import java.time.Instant
+import io.github.stopcran.kanji.core.telemetry.QueueMeta
+import io.github.stopcran.kanji.core.telemetry.SessionRoute
+import io.github.stopcran.kanji.core.telemetry.SessionTelemetry
+import io.github.stopcran.kanji.core.srs.CardPhase
 
 /** A noun choice of the reverse question: [id] is the forward card it comes from. */
 data class NounOption(val id: String, val label: String)
@@ -93,17 +97,21 @@ class CounterQuizViewModel(private val data: CounterRepository, sessions: StudyS
 
     private suspend fun start(extra: Boolean, group: CounterGroup, scope: CounterScope) {
         sourceId = data.sourceId
-        index = data.index(sourceId).inScope(group, scope)
+        val snapshot = data.snapshot(sourceId, mode, Instant.now())
+        index = snapshot.index.inScope(group, scope)
         if (index.ids(mode).isEmpty()) {
             ui = CounterUi.Empty(CounterEmptyReason.Selection)
             return
         }
-        states += data.states(sourceId, mode)
-        val choose = if (mode == CounterMode.Choose) states else data.states(sourceId, CounterMode.Choose)
-        val budget = data.newBudget(sourceId, Instant.now())
+        states += snapshot.states
+        val choose = if (mode == CounterMode.Choose) states else snapshot.choose
         val limit = if (extra) data.practiceMinimum() else null
-        val queue = CounterQueues.build(index, CounterQueueRequest(mode, states, choose, Instant.now(), budget, limit))
-        session = trackSession(QuizSession(queue.map { it.kanji }, { it }), sourceId, COUNTER_STACK, mode.mode.name, extra)
+        val queue = CounterQueues.build(index, CounterQueueRequest(mode, states, choose, Instant.now(), snapshot.budget, limit))
+        val telemetry = SessionTelemetry(
+            snapshot.provenance, if (extra) SessionRoute.Extra else SessionRoute.Ordinary, QueueMeta.of(queue),
+            snapshot.allowance?.snapshot, snapshot.allowance?.reservations.orEmpty(),
+        )
+        session = trackSession(QuizSession(queue.map { it.kanji }, { it }), sourceId, COUNTER_STACK, mode.mode.name, extra, telemetry)
         showNext()
     }
 
@@ -192,11 +200,16 @@ class CounterQuizViewModel(private val data: CounterRepository, sessions: StudyS
 
     private fun finish(id: String, ok: Boolean, guessed: Boolean, countsAsCorrect: Boolean = ok) {
         val result = session.answer(id, ok, guessed, countsAsCorrect = countsAsCorrect)
-        if (result.record) record(id, result.grade)
+        if (result.record) {
+            record(id, result.grade)
+        } else {
+            recordConfirmation(sourceId, COUNTER_STACK, id, mode.mode.name, result.grade.value)
+        }
     }
 
     private fun record(id: String, grade: Grade) {
         val now = Instant.now()
+        val attempt = attempt(id, states[id]?.phase.let { it == null || it == CardPhase.New })
         val cap = if (mode in listOf(CounterMode.Type, CounterMode.Expression, CounterMode.Reading)) null
             else Fsrs.GUESSABLE_FIRST_SUCCESS_DAYS
         val updated = fsrs.review(
@@ -204,7 +217,7 @@ class CounterQuizViewModel(private val data: CounterRepository, sessions: StudyS
             firstSuccessCapDays = cap, fuzzSeed = Fsrs.seed(id, mode.mode.name, states[id]?.reps ?: 0),
         )
         states[id] = updated
-        val record = ReviewRecord(updated, sourceId, COUNTER_STACK, id, mode.mode, grade, now, reviewSessionId)
+        val record = ReviewRecord(updated, sourceId, COUNTER_STACK, id, mode.mode, grade, now, reviewSessionId, attempt = attempt)
         recordSession { data.record(record) }
     }
 }

@@ -18,7 +18,9 @@ import io.github.stopcran.kanji.core.draw.Stroke
 import io.github.stopcran.kanji.core.draw.StrokeMatcher
 import io.github.stopcran.kanji.core.srs.Fsrs
 import io.github.stopcran.kanji.core.srs.Grade
+import io.github.stopcran.kanji.core.srs.CardPhase
 import io.github.stopcran.kanji.core.srs.QueueBuilder
+import io.github.stopcran.kanji.core.telemetry.QueueMeta
 import io.github.stopcran.kanji.core.srs.PadContext
 import io.github.stopcran.kanji.core.srs.PracticePadding
 import io.github.stopcran.kanji.data.padCandidates
@@ -36,7 +38,8 @@ import io.github.stopcran.kanji.data.newKanjiInStack
 import io.github.stopcran.kanji.data.recordKanjiReview
 import io.github.stopcran.kanji.data.stacks
 import io.github.stopcran.kanji.data.toEntity
-import io.github.stopcran.kanji.data.newAllowance
+import io.github.stopcran.kanji.data.allowanceCapture
+import io.github.stopcran.kanji.data.sessionTelemetry
 import io.github.stopcran.kanji.data.meaningLearned
 import io.github.stopcran.kanji.data.toSrs
 import io.github.stopcran.kanji.data.AppLocale
@@ -156,19 +159,24 @@ class DrawViewModel(private val app: Services, private val recognizer: InkRecogn
             ui = DrawUi.Empty(DrawEmptyReason.UnlockBlocked)
             return
         }
-        val budget = app.db.newAllowance(app.settings, sourceId, Instant.now()).remaining
+        val allowance = app.db.allowanceCapture(app.settings, sourceId, Instant.now())
+        val budget = allowance.allowance.remaining
         val newEligible = drawable.newKanjiInStack(stack)
-        val items = if (extra) {
+        val (queue, items) = if (extra) {
             val minimum = app.settings.practiceMinimum()
-            val base = QueueBuilder.extra(ids, states, Instant.now(), minimum, newEligible = newEligible).map { it.kanji }
-            base + pad(base, minimum - base.size, all)
+            val queued = QueueBuilder.extra(ids, states, Instant.now(), minimum, newEligible = newEligible)
+            val base = queued.map { it.kanji }
+            val padding = pad(base, minimum - base.size, all)
+            QueueMeta.of(queued) + QueueMeta.padding(padding, owners, base.size) to base + padding
         } else {
-            QueueBuilder.build(ids, states, Instant.now(), budget, newEligible = newEligible).map { it.kanji }
+            val queued = QueueBuilder.build(ids, states, Instant.now(), budget, newEligible = newEligible)
+            QueueMeta.of(queued) to queued.map { it.kanji }
         }
         if (rejectFreshDrawingIfChanged(source, capturedSourceId)) return
         modelState = ModelState.Downloading
         viewModelScope.launch { modelState = recognizer.prepare() }
-        session = trackSession(QuizSession(items, { it }, confirm = false), sourceId, stack, StudyMode.Draw.name, extra)
+        val telemetry = app.db.sessionTelemetry(sourceId, extra, queue, allowance)
+        session = trackSession(QuizSession(items, { it }, confirm = false), sourceId, stack, StudyMode.Draw.name, extra, telemetry)
         showNext()
     }
 
@@ -293,6 +301,7 @@ class DrawViewModel(private val app: Services, private val recognizer: InkRecogn
         val ok = a.outcome != DrawOutcome.NotRecognized
         val grade = session.answer(a.card.kanji, ok, weak = a.outcome == DrawOutcome.Mistakes, countsAsCorrect = a.outcome == DrawOutcome.Clean).grade
         val now = Instant.now()
+        val attempt = attempt(a.card.kanji, states[a.card.kanji]?.phase.let { it == null || it == CardPhase.New })
         val updated = fsrs.review(states[a.card.kanji] ?: SrsState(), grade, now, fuzzSeed = Fsrs.seed(a.card.kanji, StudyMode.Draw.name, states[a.card.kanji]?.reps ?: 0))
         states[a.card.kanji] = updated
         val owner = owners[a.card.kanji] ?: Stacks.stateId(stack)
@@ -300,6 +309,7 @@ class DrawViewModel(private val app: Services, private val recognizer: InkRecogn
             app.db.recordKanjiReview(
                 updated.toEntity(sourceId, owner, a.card.kanji, StudyMode.Draw),
                 ReviewLogEntity(0, sourceId, owner, a.card.kanji, StudyMode.Draw.name, grade.value, now.toEpochMilli(), sessionId = reviewSessionId),
+                app.schedulingEvents, attempt,
             )
         }
         showNext()

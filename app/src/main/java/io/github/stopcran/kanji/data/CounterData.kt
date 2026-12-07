@@ -10,6 +10,8 @@ import io.github.stopcran.kanji.core.counters.CounterQueueRequest
 import io.github.stopcran.kanji.core.counters.CounterQueues
 import io.github.stopcran.kanji.core.home.ModeState
 import io.github.stopcran.kanji.core.srs.SrsState
+import io.github.stopcran.kanji.core.telemetry.Provenance
+import androidx.room.withTransaction
 import java.time.Instant
 
 /** Counter cards share one stack, so their review state is never mixed with kanji or word stacks. */
@@ -22,7 +24,27 @@ interface CounterRepository {
     suspend fun states(sourceId: String, mode: CounterMode): Map<String, SrsState>
     suspend fun newBudget(sourceId: String, now: Instant): Int
     suspend fun record(value: ReviewRecord)
+
+    /**
+     * Everything a session start reads: the [index], [mode]'s states, the Choose states that gate it, the new-item budget and
+     * the source's provenance. Implementations backed by a database read them in one transaction (#165).
+     */
+    suspend fun snapshot(sourceId: String, mode: CounterMode, now: Instant): CounterSnapshot {
+        val states = states(sourceId, mode)
+        val choose = if (mode == CounterMode.Choose) states else states(sourceId, CounterMode.Choose)
+        return CounterSnapshot(index(sourceId), states, choose, newBudget(sourceId, now))
+    }
 }
+
+/** One consistent read for a counter session; [allowance] and [provenance] feed its session_start row. */
+data class CounterSnapshot(
+    val index: CounterIndex,
+    val states: Map<String, SrsState>,
+    val choose: Map<String, SrsState>,
+    val budget: Int,
+    val provenance: Provenance? = null,
+    val allowance: AllowanceCapture? = null,
+)
 
 class RoomCounterRepository(
     private val db: AppDatabase,
@@ -35,6 +57,13 @@ class RoomCounterRepository(
     override suspend fun states(sourceId: String, mode: CounterMode): Map<String, SrsState> = db.counterStates(sourceId, mode)
     override suspend fun newBudget(sourceId: String, now: Instant): Int = db.newAllowance(settings, sourceId, now).remaining
     override suspend fun record(value: ReviewRecord) = reviews.record(value)
+
+    override suspend fun snapshot(sourceId: String, mode: CounterMode, now: Instant): CounterSnapshot = db.withTransaction {
+        val states = db.counterStates(sourceId, mode)
+        val choose = if (mode == CounterMode.Choose) states else db.counterStates(sourceId, CounterMode.Choose)
+        val allowance = db.allowanceCapture(settings, sourceId, now)
+        CounterSnapshot(db.counterIndex(sourceId), states, choose, allowance.allowance.remaining, db.provenance(sourceId), allowance)
+    }
 }
 
 /** Decodes the stored counter files; a file that fails to decode is skipped rather than breaking the others. */
