@@ -99,9 +99,11 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
 ## Gotchas
 
 - **C2 shadow policy:** `docs/C2-POLICIES.md` records owner-approved `c7d0`, including the full
-  #165 amendment. Mapping and fingerprint registries start empty: never invent approvals or imply
-  semantic review is complete. `ar` requires a genuine approval revision; an empty registry omits
-  the capture and uses the unverified path. Preserve retained-history/clock limitations and
+  #165 amendment. The registry holds owner approvals n=1 (Grammar) and n=2 (Counters) for
+  `main` at content `568514ee` (`ar` = 2, #165 comment 7489844620): never invent approvals, and add one
+  only with a reviewed `:core:conceptReview` artifact plus its listing/review in `docs/concept-reviews/`
+  (`ConceptRegistryTest` checks coverage). C2 dates are UTC (local day only for learner limits).
+  The applied mode failed its sanity bar and is not implemented; keep `da` = 0. Preserve retained-history/clock limitations and
   unchanged live schedules and gates.
 - Crash reports are written before delegation and mirrored best-effort to app-owned MediaStore Downloads on Android 10+.
   Repeated native startup probes need `am start -S`: otherwise an existing top activity can receive the intent without
@@ -424,7 +426,7 @@ ambiguous wording, reword the user-facing text instead of flipping the logic.
 - **Scheduling telemetry (#165):** write `scheduling_events` only via `SchedulingEventWriter` inside the subject's Room transaction
   (session insert or canonical `review_log` insert); never catch its failure. Non-null `sessionId` must exist in `study_sessions`
   and `(sessionId, seq)` is unique: the analyzer rejects orphans and duplicates. Export v9 adds the member and v10 `scheduling_ledger.json` plus mandatory `eventsTruncated`; update the analyzer
-  with every payload/export change. Production concept registries are empty, so every `shadow_concept` is `v` and no `shadow_capture` exists.
+  with every payload/export change. Only approved source/branch/fingerprint starts write `shadow_capture`; other `shadow_concept` rows are `v`.
 - **Room:** list columns are joined with `SEP` (`\u001F`); use `joinSep()`/`splitSep()`. `review_log.id` is auto-generated, so pass `0`.
   Chained Room migrations retain the original `user_version` and identity until the entire chain succeeds. Validate
   historical identities against the original version, not an intermediate migration target; preserve queued-v22 extras

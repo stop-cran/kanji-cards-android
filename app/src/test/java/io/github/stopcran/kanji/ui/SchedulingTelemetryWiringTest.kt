@@ -59,9 +59,13 @@ class SchedulingTelemetryWiringTest {
     private val databases = mutableListOf<AppDatabase>()
     private val sourceId = "stop-cran/learning-japanese"
     private val seededAt = Instant.now()
+    private val originalZone = java.util.TimeZone.getDefault()
 
     @Before
     fun setUp() {
+        // P2 releases held items at 18:00 local (#163): pin a zone where it is 10:00 now, so results do not depend on the run's hour.
+        val utcHour = seededAt.atZone(java.time.ZoneOffset.UTC).hour
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone(java.time.ZoneOffset.ofHours(Math.floorMod(10 - utcHour + 12, 24) - 12)))
         Dispatchers.setMain(UnconfinedTestDispatcher())
         context.getSharedPreferences("settings", 0).edit().clear().commit()
     }
@@ -70,6 +74,7 @@ class SchedulingTelemetryWiringTest {
     fun tearDown() {
         databases.forEach { it.close() }
         Dispatchers.resetMain()
+        java.util.TimeZone.setDefault(originalZone)
     }
 
     private fun services(real: Boolean): Services {
@@ -217,8 +222,10 @@ class SchedulingTelemetryWiringTest {
         assertTrue("allowance snapshot", start.payload().containsKey("al"))
         val logs = runBlocking { loggedServices.db.reviews().allLog() }
         assertEquals(logs.map { it.id }.toSet(), rows.filter { it.kind == SchedulingEventKind.ANSWERED_ATTEMPT }.map { it.reviewLogId }.toSet())
-        // Empty bundled registry: no capture, so every covered canonical answer is recorded unverified (`v`).
-        assertTrue(rows.none { it.kind == SchedulingEventKind.SHADOW_CAPTURE })
+        // The approved registry (ar = 2) yields a capture, but the seeded content has no approved fingerprint: no mapping version, so `v`.
+        val capture = rows.single { it.kind == SchedulingEventKind.SHADOW_CAPTURE }.payload()
+        assertEquals("2", capture.text("ar"))
+        assertTrue(capture["mv"] == null || capture["mv"] is kotlinx.serialization.json.JsonNull)
         val shadow = rows.filter { it.kind == SchedulingEventKind.SHADOW_CONCEPT }
         assertEquals(logs.filter { it.grade >= 2 }.map { it.id }.toSet(), shadow.map { it.reviewLogId }.toSet())
         assertTrue(shadow.all { it.payload().text("st") == "v" })

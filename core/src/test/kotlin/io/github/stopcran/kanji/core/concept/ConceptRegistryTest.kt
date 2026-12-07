@@ -6,6 +6,9 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 class ConceptRegistryTest {
     private val source = "stop-cran/learning-japanese"
@@ -17,11 +20,42 @@ class ConceptRegistryTest {
     private fun item(id: String, cx: String) = MappedItem("grammar", id, listOf("Grammar"), cx)
 
     @Test
-    fun bundledRegistryIsEmptyAndHasNoApprovalRevision() {
+    fun bundledRegistryApprovesTheReviewedGrammarAndCounterMappingsOnMainOnly() {
         val registry = ConceptRegistry.bundled
         assertEquals(emptyList<String>(), registry.problems())
-        assertNull(registry.ar)
-        assertEquals(RegistryResolution(null, null, null), registry.resolve(source, "g", "main", fp))
+        assertEquals(2, registry.ar)
+        val g = "0f9a1c71ceaca776cb5faeb25d8c63456242cd0d56552f9f5baab0dee11a678b"
+        val c = "8b062b5e696b09bf9aa124f38342dccc511d754668b93ec4bb5d0758522e6b6c"
+        assertEquals("0", registry.resolve(source, "g", "main", g).mv)
+        assertEquals("1", registry.resolve(source, "c", "main", c).mv)
+        assertNull(registry.resolve(source, "g", "ru-pilot-a", g).mv)
+        assertNull(registry.resolve(source, "c", "main", g).mv)
+        assertNull(registry.resolve(source, "g", "main", fp).mv)
+        assertEquals(2, registry.resolve(source, "g", "main", fp).ar)
+    }
+
+    @Test
+    fun everyApprovalHasACommittedReviewCoveringItsWholeListing() {
+        val docs = listOf(File("../docs"), File("docs")).first { it.isDirectory }
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val bundled = ConceptRegistry.bundled.file
+        bundled.approvals.forEach { a ->
+            val artifact = bundled.artifacts.single { it.mv == a.mv }
+            val dir = File(docs, "concept-reviews/n${a.n}-${a.domain}-mv${a.mv}")
+            val listing = json.parseToJsonElement(File(dir, "listing-${a.domain}.json").readText()).jsonObject
+            assertEquals(a.fp, listing.getValue("fp").jsonPrimitive.content)
+            assertEquals(a.domain, listing.getValue("domain").jsonPrimitive.content)
+            assertEquals("false", listing.getValue("dropped").jsonPrimitive.content)
+            val review = File(dir, "review-${a.domain}-${a.mv}.md").readText()
+            assertTrue("review names artifact ${a.mv}", "Artifact SHA-256: `${artifact.sha256}`" in review)
+            assertTrue("review names fp ${a.fp}", "`${a.fp}`" in review)
+            val items = listing.getValue("rows").jsonArray.flatMap { row ->
+                row.jsonObject.getValue("keys").jsonArray.map { it.jsonPrimitive.content.substringBeforeLast('/') }
+            }.toSet()
+            assertTrue(items.isNotEmpty())
+            val missing = items.filterNot { "`$it`" in review }
+            assertEquals("items of n=${a.n} missing from its review", emptyList<String>(), missing)
+        }
     }
 
     @Test

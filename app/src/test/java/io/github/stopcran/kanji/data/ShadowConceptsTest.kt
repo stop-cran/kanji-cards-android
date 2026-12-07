@@ -100,10 +100,14 @@ class ShadowConceptsTest {
 
     @Test
     fun emptyRegistryRecordsEveryCoveredAnswerUnverified() = runBlocking<Unit> {
-        val capture = ShadowCaptures.build(ConceptRegistry.bundled, source, "g", "main", revision, fp, zone, ShadowCaptures.NOT_PROVEN)
+        val empty = ConceptRegistry(RegistryFile(emptyList(), emptyList())) { error("no artifacts") }
+        val capture = ShadowCaptures.build(empty, source, "g", "main", revision, fp, zone, ShadowCaptures.NOT_PROVEN)
         assertNull("an empty registry has no approval revision, so no capture", capture)
+        val bundled = ShadowCaptures.build(ConceptRegistry.bundled, source, "g", "main", revision, fp, zone, ShadowCaptures.NOT_PROVEN)!!
+        assertEquals("an unapproved source records the approval revision but no mapping version", 2, bundled.ar)
+        assertNull(bundled.mv)
         val (log, attempt) = start("s", capture, 3)
-        val outcome = answer(ShadowConceptEvaluator(db), log, attempt)!!
+        val outcome = answer(ShadowConceptEvaluator(db, empty), log, attempt)!!
         assertEquals("v", outcome.payload.decision.st)
         assertNull(outcome.payload.mv)
         val rows = rows("s")

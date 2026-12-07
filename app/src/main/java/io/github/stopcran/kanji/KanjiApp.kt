@@ -57,7 +57,7 @@ class Services(
     val studySessions = StudySessionRegistry()
     internal val kanjiWrites = StudyWriteCoordinator()
     val sessionStore: io.github.stopcran.kanji.data.StudySessionStore = io.github.stopcran.kanji.data.RoomStudySessionStore(db, schedulingEvents)
-    /** #165 Phase B shadow evaluator; with the empty bundled registry every covered answer is recorded unverified (`v`). */
+    /** #165 Phase B shadow evaluator; answers outside the approved source/branch/fingerprint are recorded unverified (`v`). */
     val shadows = io.github.stopcran.kanji.data.ShadowConceptEvaluator(db)
     val reviewStore: io.github.stopcran.kanji.data.ReviewStore = io.github.stopcran.kanji.data.RoomReviewStore(db, schedulingEvents, shadows)
     val counters: io.github.stopcran.kanji.data.CounterRepository = io.github.stopcran.kanji.data.RoomCounterRepository(db, settings, reviewStore)

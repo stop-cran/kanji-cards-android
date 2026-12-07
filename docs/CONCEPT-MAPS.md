@@ -1,11 +1,13 @@
 # Shared concept mapping registry
 
 This is the append-only registry for the reviewed mapping artifacts used by
-[C2-POLICIES.md](C2-POLICIES.md). The owner-approved `c7d0` policy is for shadow use only;
-this document does not establish that Phase B is implemented or ready for a live trial.
+[C2-POLICIES.md](C2-POLICIES.md). `c7d0` runs in shadow only; the conditional applied
+mode of C2-POLICIES §11.2 is not implemented.
 
-**Registry status: empty.** No production mapping artifact, mapping version, artifact digest, or
-content semantic review is registered here. Synthetic test fixtures are not production approvals.
+**Registry status: two artifacts.** The owner approved the reviewed Grammar and Counters mapping
+on 2026-12-07 ([decision](https://github.com/stop-cran/kanji-cards-android/issues/165#issuecomment-7489844620)), with the review guide's corrections: one Counter concept per
+counter file, Grammar `ofm-scenes` split into its authored facets, and exercises without a
+concept left unmapped. Synthetic test fixtures are not production approvals.
 
 ## Artifact contract
 
@@ -55,6 +57,17 @@ matching effective-content approval must also exist in [CONCEPT-FP.md](CONCEPT-F
 
 | `mv` | Source | Domain | Resource path | SHA-256 | Review record |
 | --- | --- | --- | --- | --- | --- |
+| `0` | `stop-cran/learning-japanese` | `g` | `concept/artifact-g-0.json` | `228ab5414fefcff74e142acf77fbb31ccf2e31408f6b799d0e1b42eee5c812d6` | [n1-g-mv0](concept-reviews/n1-g-mv0/review-g-0.md) |
+| `1` | `stop-cran/learning-japanese` | `c` | `concept/artifact-c-1.json` | `2041ddd536ed87c10770753b72804c62b0f7be4dab6566abedfe06d40538a1bd` | [n2-c-mv1](concept-reviews/n2-c-mv1/review-c-1.md) |
 
-No entries are approved or registered yet. Future entries must add the real artifact and its
-review record before adding a row; do not populate this table with placeholders.
+Mapping decisions recorded in the proposals (`proposal-<d>.json` next to each review sheet):
+
+- **Grammar (`mv` 0):** a concept is an authored introduction group; `ofm-scenes` is split
+  into one concept per authored facet (adverb, suru, modifier, state, result, noun). Exercises
+  sharing an authored `exampleKey` share a `cx`. The 112 exercises outside any introduction
+  group are explicitly unmapped and resolve as `u`.
+- **Counters (`mv` 1):** one concept per counter file (`counters/<id>.json`), so dates and
+  durations, 台 vehicles and price bands, 度 occurrences and temperatures, 12- and 24-hour 時,
+  and the approximation files are separate concepts. Every item has its own `cx`: no forward,
+  reverse or expression correspondence is asserted, so such variants count as independent
+  evidence. Counter files with fewer than three items form concepts that always answer `s`.

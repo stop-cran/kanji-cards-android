@@ -302,9 +302,12 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   [C2-POLICIES.md](C2-POLICIES.md) for a future shadow-only Phase B, not a production interval
   boost. It derives evidence from reviewed, source-bound Grammar/Counter mappings and retained
   verified reviews, excluding the target context and preserving every existing gate and allowance.
-  Mapping artifacts and effective-content fingerprints require the separate, initially empty
-  [mapping](CONCEPT-MAPS.md) and [approval](CONCEPT-FP.md) registries; no mapping review or
-  fingerprint is established by this decision. The approved telemetry amendment requires durable
+  Mapping artifacts and effective-content fingerprints require the separate
+  [mapping](CONCEPT-MAPS.md) and [approval](CONCEPT-FP.md) registries. The owner's 2026-12-07 decisions
+  ([#165 comment](https://github.com/stop-cran/kanji-cards-android/issues/165#issuecomment-7489844620)) approved
+  Grammar `mv` 0 (n=1) and Counters `mv` 1 (n=2, one concept per counter file), bound to `main` at content
+  `568514ee`, so `ar` = 2; review evidence is in `docs/concept-reviews/`. Changed Grammar/Counter content changes the
+  fingerprint, and rows fall back to unverified until a new approval. The approved telemetry amendment requires durable
   coverage accounting and commit-or-fail semantics, including disclosed replay limitations.
   **Implemented shadow (Phase B):** `core.concept.C2Evaluator` decides §3–§7; `ShadowConceptEvaluator` writes one
   `shadow_concept` per canonical Grammar/Counter answer with grade ≥ 2 inside the answer transaction, and
@@ -312,13 +315,19 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   revision. Both encode strictly (§9.3) and roll back the answer on failure. Sync metadata stores the effective-content
   fingerprint (`fv`/`fpg`/`fpc`, Room v30); `scheduling_ledger` (Room v31) holds per-date coverage, overflow, lateness,
   idle/gap rows and the prune watermark, all updated in the writer's/pruner's transaction. The shadow never changes FSRS
-  state, due dates, queues or grading (`SchedulingTelemetryWiringTest` compares intervals with and without it). Both
-  production registries are empty, so no capture is written and **every shadow row is `v` until an owner approval exists**;
-  test-only registries are confined to harnesses. No qualifying observation window is established yet.
+  state, due dates, queues or grading (`SchedulingTelemetryWiringTest` compares intervals with and without it). With the
+  approved registry, Grammar/Counter starts on the approved source/branch/fingerprint write a capture and their shadow rows
+  can be evaluable; anything else stays `v`. No qualifying observation window is established yet.
+  **UTC basis (2026-12-07 amendment):** C2 evidence dates, windows, distinct-day counts and spacing use UTC dates and
+  ≥ 24 h elapsed time, matching the Python reference (`tools/c2_shadow.py`, PR #167); learner daily limits, allowance
+  and reminders keep the device's local day. The ledger remains writer-local; G2 anchoring keeps its ±2-date margin.
+  **Applied mode:** the owner made an opt-in applied `c7d0` conditional on a modelled sanity bar (fewer repetitive
+  Grammar/Counter reviews in ≥ 16/20 seeds without guardrail breaches). It failed (12/20 at 112 days, PR #167 @ `960b146`),
+  so it is not implemented: `da` stays 0 and live scheduling is unchanged.
   **Review tooling:** `core.concept.ConceptReview` (`:core:conceptReview`, [CONCEPT-FP.md](CONCEPT-FP.md#review-tool))
   lists a content commit's complete key/mode inventory, f1 rows/dependencies and actual `fp`, and authors or
   validates artifacts only from explicit proposals. Its output is unapproved candidate evidence, never a registry entry.
-  The app records `tz = null` (`ShadowCaptures.NOT_PROVEN`, §8.3): no API 29/35 proof that a tzdb label identifies the
+  The app records `tz = null` (`ShadowCaptures.NOT_PROVEN`; informational since the UTC amendment): no API 29/35 proof that a tzdb label identifies the
   rules in use exists, and Android's SDK lacks `ZoneRulesProvider` (R8 rejects a direct reference), so core reads it reflectively.
 - Every recorded review goes through `Fsrs.review`; there is one `SrsState` per **(sourceId, stack, item, mode, reading)**. The key is never a title or
   position. `sourceId` is the lower-case `owner/repo`, so switching to a fork keeps separate progress.

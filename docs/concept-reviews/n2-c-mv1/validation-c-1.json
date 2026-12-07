@@ -1,0 +1,19 @@
+{
+    "tool": "concept-review-1",
+    "mv": "1",
+    "artifactSha256": "2041ddd536ed87c10770753b72804c62b0f7be4dab6566abedfe06d40538a1bd",
+    "provenance": {
+        "source": "stop-cran/learning-japanese",
+        "branch": "main",
+        "commit": "568514ee5241af6baf4a520466a109922f241b2e",
+        "branchRef": "refs/remotes/origin/main",
+        "branchHead": "568514ee5241af6baf4a520466a109922f241b2e",
+        "commitIsBranchHead": true,
+        "remote": "https://github.com/stop-cran/learning-japanese",
+        "archiveSha256": "f96e8fed2b3a0924d59d907b3073005a8a7deef43a54b2b981ef341fc40f6c85"
+    },
+    "fp": "8b062b5e696b09bf9aa124f38342dccc511d754668b93ec4bb5d0758522e6b6c",
+    "problems": [],
+    "unmapped": [],
+    "ambiguous": []
+}
