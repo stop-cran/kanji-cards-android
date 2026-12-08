@@ -430,7 +430,37 @@ class ExportCheckTest(unittest.TestCase):
         code, out, _ = self._cli(b)
         self.assertNotIn("SECRET", out)
         self.assertNotIn("Traceback", out)
-        self.assertIn(code, (1, 3))
+        self.assertEqual(code, 1)
+        self.assertIn("input.ledger_state", out)
+        for key in ("coverageStart", "prunedThrough"):
+            for bad in ("PRIVATE_BAD_DATE", "", False, 0, [], {}, KeyError):
+                b = build()
+                if bad is KeyError:
+                    del b["scheduling_ledger.json"]["state"][key]
+                else:
+                    b["scheduling_ledger.json"]["state"][key] = bad
+                code, out, _ = self._cli(b)
+                self.assertEqual(code, 1, (key, bad))
+                self.assertIn("input.ledger_state", out)
+                self.assertNotIn("PRIVATE", out)
+        for broken in (lambda l: l["rows"].append("PRIVATE"), lambda l: l["rows"][0].update(date="PRIVATE")):
+            b = build()
+            broken(b["scheduling_ledger.json"])
+            code, out, _ = self._cli(b)
+            self.assertEqual(code, 1)
+            self.assertIn("input.ledger", out)
+            self.assertNotIn("PRIVATE", out)
+        b = build()
+        b["scheduling_ledger.json"] = ["PRIVATE"]
+        code, out, _ = self._cli(b)
+        self.assertEqual((code, "input.ledger" in out, "PRIVATE" in out), (1, True, False))
+        b = build()
+        b["scheduling_ledger.json"]["rows"][40].update(ls=5, tl="PRIVATE")
+        self.assertFails(b, "ledger.row")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            self.assertEqual(C.main([os.path.join(tempfile.gettempdir(), "PRIVATE_absent_export")]), 2)
+        self.assertNotIn("PRIVATE", buf.getvalue())
 
         def to_dir(d):
             os.remove(os.path.join(d, "review_log.json"))

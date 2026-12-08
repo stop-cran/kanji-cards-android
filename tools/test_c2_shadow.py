@@ -34,6 +34,23 @@ class Cli(unittest.TestCase):
             with open(inp, encoding="utf-8") as f:
                 self.assertEqual(f.read(), "keep\n")
 
+    def test_io_and_row_errors_print_the_type_only(self):
+        import contextlib
+        import io
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            bad = os.path.join(d, "PRIVATE_rows.jsonl")
+            with open(bad, "w", encoding="utf-8") as f:
+                f.write('{"PRIVATE": 1}\n')
+            for inp in (os.path.join(d, "PRIVATE_MISSING.jsonl"), bad):
+                out = os.path.join(d, "out.jsonl")
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                    self.assertEqual(c.main(["--in", inp, "--out", out]), 2)
+                self.assertNotIn("PRIVATE", buf.getvalue())
+                self.assertFalse(os.path.exists(out))
+
 
 class Arithmetic(unittest.TestCase):
     def test_seed_and_fuzz_vectors(self):

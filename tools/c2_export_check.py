@@ -241,7 +241,8 @@ def ledger_index(ledger, F: Counter) -> tuple[dict, list, dict, set]:
         day = _day(r["date"])
         zc = r.get("zc")
         if not (isinstance(zc, bool) or _int(zc, 0, 2**31 - 1)) or not all(
-                k in r and _counts_ok(r[k]) for k in ("of", "late")):
+                k in r and _counts_ok(r[k]) for k in ("of", "late")) or not all(
+                _counts_ok(r[k]) for k in ("ls", "lb", "tl") if k in r):
             F["ledger.row"] += 1
             bad.add(day)
         if day in dates:
@@ -428,13 +429,21 @@ def check(d: str) -> dict:
 
     # Qualification §10.4 / O6 per stratum.
     out["qualification"] = {}
-    try:
-        dates, gaps, state, bad_dates = ledger_index(ledger, F)
-        cs = state.get("coverageStart")
-        pt = state.get("prunedThrough")
-        cs = _day(cs) if cs else None
-        pt = _day(pt) if pt else None
-    except (ValueError, KeyError, TypeError, AttributeError):
+    if ledger is not None:
+        try:
+            dates, gaps, state, _bad = ledger_index(ledger, F)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise InputError("input.ledger") from None     # a present but wrongly shaped ledger is never "missing"
+        bad_dates = _bad
+        # Both keys are required; each is null or an ISO date. A malformed value must never read as "no pruning".
+        try:
+            if "coverageStart" not in state or "prunedThrough" not in state:
+                raise ValueError
+            cs, pt = (None if v is None else _day(v) if isinstance(v, str) else _day(None)
+                      for v in (state["coverageStart"], state["prunedThrough"]))
+        except (ValueError, TypeError, AttributeError):
+            raise InputError("input.ledger_state") from None
+    else:
         out["ledger"] = "missing_or_unrecognised"
         out["qualification_status"] = "inconclusive"
         out["failures"] = dict(F)
@@ -531,11 +540,14 @@ def check(d: str) -> dict:
 
 def main(argv=None) -> int:
     """Exit 0: no check failures (status pass_upper_bound or fail); 1: check failures; 3: inconclusive without check
-    failures (missing/unrecognised ledger, no evaluable rows, truncation); 2: usage error."""
+    failures (missing ledger, no evaluable rows, truncation); 2: usage error (EXPORT_DIR is not a directory)."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("export_dir")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
+    if not os.path.isdir(a.export_dir):
+        print("usage error: EXPORT_DIR is not a directory")     # never echo the path
+        return 2
     try:
         r = check(a.export_dir)
     except InputError as e:

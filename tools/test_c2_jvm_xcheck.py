@@ -85,6 +85,22 @@ class C2JvmXcheckTest(unittest.TestCase):
             self.assertEqual((missing, broken), (2, 2))
             self.assertNotIn("absent", buf.getvalue())   # paths can name a private export
 
+    def test_unreplayable_world_exits_2_with_the_type_only(self):
+        with tempfile.TemporaryDirectory() as d:
+            world = os.path.join(d, "w.json")
+            with open(world, "w", encoding="utf-8") as f:
+                json.dump(dict(self.world, format="C2_PRIVATE_VALUE"), f)
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                self.assertEqual(X.main([world, "--android", d,
+                                         "--allow-repo-output"]), 2)
+            self.assertNotIn("PRIVATE", buf.getvalue())
+            self.assertNotIn("Traceback", buf.getvalue())
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                self.assertEqual(X.main([world, "--android", d, "--policy", "[1, 2]"]), 2)
+            self.assertNotIn("Traceback", buf.getvalue())
+
     def test_existing_work_files_are_not_overwritten(self):
         with tempfile.TemporaryDirectory() as d:
             world = os.path.join(d, "w.json")

@@ -36,8 +36,14 @@ KANA_ONLY = re.compile("[ぁ-ゟァ-ヿー]+")      # core CounterExpressions.ka
 
 def counter_kana_only(written: str) -> bool:
     """Negation of core `CounterExpressions.canRead`: NFKC, whitespace removed, then a non-empty kana match."""
-    key = "".join(ch for ch in unicodedata.normalize("NFKC", written) if not ch.isspace())
+    key = "".join(ch for ch in unicodedata.normalize("NFKC", written) if not kotlin_whitespace(ch))
     return bool(KANA_ONLY.fullmatch(key))
+
+
+def kotlin_whitespace(ch: str) -> bool:
+    """Kotlin/JVM `Char.isWhitespace`: `Character.isWhitespace || Character.isSpaceChar` (Python's isspace differs,
+    e.g. it includes U+0085)."""
+    return ch in "\t\n\x0b\x0c\r\x1c\x1d\x1e\x1f" or unicodedata.category(ch) in ("Zs", "Zl", "Zp")
 
 
 def section_of_stack(stack: str) -> str | None:
@@ -495,6 +501,7 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
         # (ReviewDao.dueCount: every non-New, non-Listening state of the source). They are never answered here.
         backlog_dues.append(s["dueMs"])
     backlog_dues.sort()
+    active_days = sum(1 for d, n in daily.items() if n > 0 and day(t0 - window_days * DAY_MS) < d <= day(t0))
     planned = []
     for s in sessions:
         did = "%s:%s" % ("grammar" if s["stack"] == "grammar" else "counters" if s["stack"] == "counters" else s["stack"], s["mode"])
@@ -514,7 +521,8 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
                 daily_reviews={str(k): v for k, v in daily.items()}, decks=decks, concepts=concepts, states=world_states,
                 history=history, paid_charges=sorted(paid), last_intro_day=last_intro, last_session_day=last_sess,
                 sessions=planned, external_intros=externals, answers=fit_answers(log, prompt_type), charged_today=charged_today,
-                counter_group=COUNTER_GROUP_NOTE, backlog_dues=backlog_dues, unserved_daily=round(unserved / window_days),
+                counter_group=COUNTER_GROUP_NOTE, backlog_dues=backlog_dues,
+                  unserved_daily=round(unserved / active_days, 3) if active_days else 0.0,     # per study day, as capacity uses it
                 intro_events=intro_events, provenance=provenance(export_dir, content_dir))
 
 

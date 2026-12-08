@@ -21,7 +21,7 @@ from typing import Any
 DAY_MS = 86_400_000
 NEVER = -10_000          # "never" day sentinel: a section that never introduced anything has an effectively infinite gap
 WORLD_FORMAT = "learning-timeline-world/1"
-POLICY_VERSION = "ltsim-6"     # ltsim-6: unserved backlog held at its cutoff count, unserved answers in capacity, P0 rejects hold keys; ltsim-5: unserved sections' dues in the shared backlog; ltsim-4: Hard/Easy FSRS factors, cutoff-day charges, chronological externals/probes, instant evidence window, D+1 qualification
+POLICY_VERSION = "ltsim-7"     # ltsim-7: unserved answers per study day, added to study days only; ext_backlog_days by rounded total; ltsim-6: unserved backlog held at its cutoff count, unserved answers in capacity, P0 rejects hold keys; ltsim-5: unserved sections' dues in the shared backlog; ltsim-4: Hard/Easy FSRS factors, cutoff-day charges, chronological externals/probes, instant evidence window, D+1 qualification
 # ltsim-3: monotonic session clock, per-answer local day, half-up allowance, scoped counter reviews
 
 try:
@@ -503,8 +503,9 @@ class Sim:
         # Simulated days lack the unserved sections' answers that the app's capacity counts: add their observed mean.
         extra = self.w.get("unserved_daily", 0.0)
         first = self.day(self.w["start_ms"])
-        act = sorted(v for v in (self.daily_reviews.get(today - i, 0) + (extra if today - i > first else 0)
-                                 for i in range(1, 15)) if v > 0)
+        # Only study days get the extra: a rest day answers no Reading either, and the app's median skips it.
+        act = sorted(v + (extra if today - i > first else 0)
+                     for i, v in ((i, self.daily_reviews.get(today - i, 0)) for i in range(1, 15)) if v > 0)
         if not act:
             return 40
         n = len(act)
@@ -517,11 +518,12 @@ class Sim:
         factor = {"F": 1.0, "L": 0.5, "O": 0.0}[level]
         today = self.day(now)
         due, cap = self.due_count(now), self.capacity(today)
-        backlog = min(1.0, max(0.0, 2 - due / cap))
-        if backlog < min(1.0, max(0.0, 2 - (due - self.ext_backlog(now)) / cap)):
-            self.ext_limited_days.add(today)     # the unmodelled sections' backlog alone lowered the factor
-        scaled = a["base"] * factor * backlog
-        total = math.ceil(scaled) if level == "L" else math.floor(scaled + 0.5)     # Kotlin roundToInt is half-up
+        def rounded(b: float) -> int:
+            scaled = a["base"] * factor * b
+            return math.ceil(scaled) if level == "L" else math.floor(scaled + 0.5)     # Kotlin roundToInt is half-up
+        total = rounded(min(1.0, max(0.0, 2 - due / cap)))
+        if total < rounded(min(1.0, max(0.0, 2 - (due - self.ext_backlog(now)) / cap))):
+            self.ext_limited_days.add(today)     # the unmodelled sections' backlog alone lowered the allowance
         return total, max(0, total - self.charge_day[today])
 
     def fresh_charged(self, section: str) -> int:

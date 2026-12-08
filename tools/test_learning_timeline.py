@@ -878,6 +878,38 @@ class LearningTimelineTest(unittest.TestCase):
         for extra in ({"share": -1}, {"release_hour": 99}, {"d0": 4}):
             with self.assertRaises(ValueError, msg=extra):
                 merged({"allowance": dict(policy="P0", **extra)})
+    # ----- re-review on 9a37497 (docs/skill-lessons.md) -----
+    def test_unserved_answers_never_lower_capacity(self):
+        sims = []
+        for extra in (0, 6):
+            w = copy.deepcopy(self.world)
+            w["unserved_daily"] = extra
+            sim = Sim(w, None, 0)
+            f = sim.day(w["start_ms"])
+            sim.daily_reviews.clear()
+            sim.daily_reviews.update({f + i: (60 if i % 3 == 0 else 0) for i in range(1, 15)})
+            sims.append(sim.capacity(f + 15))
+        self.assertGreaterEqual(sims[0], 60)
+        self.assertGreater(sims[1], sims[0])
+
+    def test_ext_backlog_days_count_only_a_changed_allowance(self):
+        w = copy.deepcopy(self.world)
+        w["allowance"]["week"] = ["O"] * 7
+        w["backlog_dues"] = [w["start_ms"] - 1] * 200
+        sim = Sim(w, None, 0)
+        sim.allowance(w["start_ms"] + DAY_MS)
+        self.assertFalse(sim.ext_limited_days)
+        w = copy.deepcopy(self.world)
+        w["allowance"]["week"] = ["F"] * 7
+        w["backlog_dues"] = [w["start_ms"] - 1] * 200
+        sim = Sim(w, None, 0)
+        sim.allowance(w["start_ms"] + DAY_MS)
+        self.assertTrue(sim.ext_limited_days)
+
+    def test_counter_reading_whitespace_follows_kotlin(self):
+        from learning_timeline_export import counter_kana_only
+        self.assertFalse(counter_kana_only("ほん\u0085"))
+        self.assertTrue(counter_kana_only("ほ ん\u3000"))
     def test_never_introducing_section_is_flagged(self):
         w = copy.deepcopy(self.world)
         for d in w["decks"]:

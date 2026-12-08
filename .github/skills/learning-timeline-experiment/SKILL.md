@@ -146,10 +146,12 @@ for more jobs.
   - Non-New states of other repository sections the simulator does not serve (for example Reading's
     `ReadingOpenBook`; Listening excluded, as in the app's `dueCount` call) are kept as `backlog_dues`, so they
     count in the shared backlog factor. The model never answers them, so their count is held at most at its value at
-    the export cutoff (an assumption: the learner keeps that section's backlog steady), and the mean daily answers of
-    unserved sections over the window (`unserved_daily`) are added to later days' capacity, as the app's capacity
-    counts them. The metric `ext_backlog_days` counts days on which this external backlog alone lowered the backlog
-    factor; when it is positive, a comparison that depends on intake is inconclusive.
+    the export cutoff (an assumption: the learner keeps that section's backlog steady), and the unrounded mean
+    answers of unserved sections per study day of the window (days with any non-Listening answer; `unserved_daily`)
+    are added to later simulated study days' capacity, as the app's capacity counts them. Rest days stay at zero
+    and out of the median, as in `Pacing.capacity`. The metric `ext_backlog_days` counts days on which this external
+    backlog alone lowered the rounded allowance total (Off days never count); when it is positive, a comparison
+    that depends on intake is inconclusive.
   - Introduction charges and last-introduction dates are derived from each log row's identity (as
     `ReviewDao.itemsIntroducedSince` groups them), even for items no deck serves any more (deleted or
     mode-ineligible Counter cards); `--observed` intake counts them too (`intro_events`).
@@ -206,7 +208,8 @@ for more jobs.
   charges, the cutoff and Words levels; ltsim-4 replays Hard grades, seeds the cutoff day's charges, processes
   external charges and probes in time order between answers, expires concept evidence by instant and requires
   D+1 for C2 qualification; ltsim-5 counts unserved sections' dues in the backlog; ltsim-6 caps that backlog at its
-  cutoff count, adds unserved answers to capacity and charges deleted items from the log, so earlier baselines are
+  cutoff count, adds unserved answers to capacity and charges deleted items from the log; ltsim-7 adds them only to
+  study days, per study day, and counts `ext_backlog_days` by the rounded allowance, so earlier baselines are
   not comparable).
 - Event order: external charges and retention probes are processed in time order before each session start and
   before each answer (externals first on ties), so a session delayed by its predecessor sees every earlier charge and
@@ -337,10 +340,11 @@ policy (the CLI prints it after `##`), not the input. Duplicate policy names are
   [--seeds 0 1 2] [--zone +09:00|null] [--legacy-verified]`, with `JAVA_HOME` set to JDK 17 and `ANDROID_CHECKOUT`
   a checkout (for example a temporary `git worktree add --detach`) of the evaluator commit under test. It prints
   counts, failing fields, the first mismatching row index and the reason distribution only, so its output is safe
-  to quote; exit 0 = no mismatch, 1 = mismatches, 2 = the run failed (unreadable world or policy, Gradle or JVM
-  failure, a missing or non-fresh `--work` directory or checkout; the error names only its exception type or a
-  fixed message, never a path). Run it with a non-UTC zone and with `null` to
-  show the result does not depend on `zone`. `c2_shadow.py` refuses an existing `--out` (including the input), and
+  to quote; exit 0 = no mismatch, 1 = mismatches, 2 = the run failed (unreadable world or policy, a world the
+  simulator cannot replay, Gradle or JVM failure, a missing or non-fresh `--work` directory or checkout; the error
+  names only its exception type or a fixed message, never a path or value). Run it with a non-UTC zone and with
+  `null` to show the result does not depend on `zone`. `c2_shadow.py` exits 2 with only the exception type when its
+  input is unreadable or a row is malformed, writing no output; it refuses an existing `--out` (including the input), and
   `c2_jvm_xcheck.py --work DIR` refuses existing `c2_in.jsonl`/`c2_out.jsonl` and repository paths; use a fresh
   private directory.
   `test_c2_jvm_xcheck` covers capture, conversion and the comparison rules without a JVM; the end-to-end
@@ -359,12 +363,15 @@ policy (the CLI prints it after `##`), not the input. Duplicate policy names are
   review without a valid instant is a check failure. After truncation, D qualifies only if its UTC window starts
   at or after the first retained event. Exit 0 = no check failure (status `pass_upper_bound` or `fail`), 1 = check
   failures (never a pass; a manifest failure is a check failure), 3 = inconclusive without check failures (missing
-  ledger, no evaluable rows, or truncation that removed the windows that could have qualified), 2 = usage.
+  ledger file, no evaluable rows, or truncation that removed the windows that could have qualified), 2 = usage
+  (including an EXPORT_DIR that is not a directory).
   Duplicate review ids, duplicate events, non-integer ids/sequences/grades, rows whose attempt, concept and review
   instants fall on different UTC dates or name different sessions, events (of any kind) without a valid instant, and
-  inverted ledger gaps are check failures. An unreadable or wrongly shaped file prints only `input failure:` with a
-  fixed code (`input.unreadable`, `input.shape`, or `input.malformed` plus an exception type name), never a value,
-  traceback or path, and exits 1. Run it on synthetic emulator exports first;
+  inverted ledger gaps are check failures, as are ledger date rows whose optional `ls`/`lb`/`tl` are not counts.
+  An unreadable or wrongly shaped file prints only `input failure:` with a fixed code (`input.unreadable`,
+  `input.shape`, `input.ledger` for a present ledger of another shape, `input.ledger_state` unless both
+  `coverageStart` and `prunedThrough` are present and each is null or an ISO date, or `input.malformed` plus an
+  exception type name), never a value, traceback or path, and exits 1. Run it on synthetic emulator exports first;
   on a learner export, keep the export private and quote only the aggregates. The ledger layout it reads
   (`{state: {coverageStart, prunedThrough}, rows: [...]}`) is documented in its docstring and must match the app's
   `scheduling_ledger.json`; `tools/test_c2_export_check.py` covers it with synthetic exports.

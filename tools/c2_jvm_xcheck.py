@@ -164,7 +164,7 @@ def main(argv=None) -> int:
         with open(a.world, encoding="utf-8") as f:
             world = json.load(f)
         policy = L.merged(dict(load_policy(a.policy), c7d0={"arm": a.arm, "legacy_verified": a.legacy_verified}))
-    except (OSError, ValueError) as e:      # JSON decode messages give positions, never document text
+    except Exception as e:      # OSError, ValueError, or TypeError for a non-object policy; never print the message
         print(f"FAILED: cannot use world or policy: {type(e).__name__}")   # messages can quote a private path
         return 2
     if a.work:
@@ -176,7 +176,11 @@ def main(argv=None) -> int:
             print("FAILED: --work must be a private directory without c2_in.jsonl or c2_out.jsonl")
             return 2
     zone = None if a.zone == "null" else a.zone
-    pairs = capture(world, policy, a.seeds)
+    try:
+        pairs = capture(world, policy, a.seeds)
+    except Exception as e:      # an unsupported or malformed world: its message can quote private values
+        print(f"FAILED: cannot replay the world: {type(e).__name__}")
+        return 2
     if not pairs:
         print("no c7d0 decisions captured; nothing to compare")
         return 2

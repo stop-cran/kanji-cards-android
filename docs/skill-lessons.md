@@ -232,3 +232,33 @@ shadow-comparison and never-introducing tests, which were not shown to fail firs
   `test_counter_reading_normalizes_kana_like_the_app`, `test_p0_rejects_hold_parameters`).
 - **Caveat**: holding the external backlog at its cutoff count is an assumption; it is disclosed and flagged rather
   than modelled.
+
+## Re-review of 9a37497 (PR #167)
+
+### C2 tools
+
+- **Observed → expected → proposed**: a falsy or missing `prunedThrough` read as "no pruning" and still gave
+  `pass_upper_bound`; a present but malformed ledger (bad state date, string row, invalid date, list) exited 3 as
+  "missing" although the docs promised `input failure:` and exit 1; ledger `ls`/`lb`/`tl` were never type-checked;
+  `c2_jvm_xcheck` replayed the world outside its redacted boundary (a traceback quoted the world `format`; a list
+  `--policy` gave a TypeError traceback, exit 1); `c2_shadow` printed input paths and row values in tracebacks.
+  Applied: both ledger state keys are required and each is null or an ISO date (`input.ledger_state`); a present
+  ledger of another shape is `input.ledger`, exit 1; exit 3 is only for a missing ledger file; a non-directory
+  EXPORT_DIR is a usage error (exit 2); `ls`/`lb`/`tl` must be counts (`ledger.row`); `c2_jvm_xcheck` and
+  `c2_shadow` print only exception types and exit 2, and `c2_shadow` writes no output on failure.
+- **Evidence**: `tools/test_c2_export_check.py` (`test_malformed_input_prints_only_a_code`),
+  `tools/test_c2_jvm_xcheck.py` (`test_unreplayable_world_exits_2_with_the_type_only`),
+  `tools/test_c2_shadow.py` (`test_io_and_row_errors_print_the_type_only`).
+- **Open**: whether lossy-session or target dates (`ls`/`lb`/`tl`) should block qualification is not specified;
+  they are type-checked only.
+
+### Timeline simulator and exporter
+
+- **Observed → expected → proposed**: unserved answers were added to every simulated day, so rest days entered the
+  capacity median and lowered it; the exporter divided them by calendar days and rounded half-to-even to an
+  integer, so a light Reading habit vanished; `ext_backlog_days` flagged Off days and days whose rounded total did
+  not change; the kana check stripped U+0085, which Kotlin does not treat as whitespace. Applied (engine
+  `ltsim-7`): unrounded answers per study day, added only to simulated study days; the metric compares rounded
+  totals and skips Off days; whitespace follows Kotlin `Char.isWhitespace`.
+- **Evidence**: `tools/test_learning_timeline.py` (`test_unserved_answers_never_lower_capacity`,
+  `test_ext_backlog_days_count_only_a_changed_allowance`, `test_counter_reading_whitespace_follows_kotlin`).

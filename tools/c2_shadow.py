@@ -285,10 +285,15 @@ def main(argv: list[str] | None = None) -> int:
     if os.path.exists(a.out):
         # Also covers --out naming --in: opening it for writing would truncate the input first.
         ap.error("--out already exists; choose a new file")
-    with open(a.inp, encoding="utf-8") as f, open(a.out, "x", encoding="utf-8", newline="\n") as g:
-        for line in f:
-            if line.strip():
-                g.write(json.dumps(decide(json.loads(line)), sort_keys=True, ensure_ascii=False) + "\n")
+    try:
+        with open(a.inp, encoding="utf-8") as f:
+            rows = [decide(json.loads(line)) for line in f if line.strip()]
+        with open(a.out, "x", encoding="utf-8", newline="\n") as g:
+            for row in rows:
+                g.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n")
+    except Exception as e:      # messages can quote private paths or row values: print the type only
+        print(f"FAILED: {type(e).__name__}")
+        return 2
     return 0
 
 
