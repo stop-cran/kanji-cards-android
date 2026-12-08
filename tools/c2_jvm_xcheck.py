@@ -6,9 +6,12 @@ Python decision, converts the rows to the JVM driver's JSON-lines format, runs
 decision fields. Prints only counts and decision-reason distributions, never row values, so the output
 is safe to quote even for a private world.
 
-    python c2_jvm_xcheck.py WORLD.json --android DIR [--arm shadow|applied] [--seeds 0 1 2]
+    python c2_jvm_xcheck.py WORLD.json --android DIR [--policy JSON|@file] [--arm shadow|applied] [--seeds 0 1 2]
                             [--zone +09:00|null] [--legacy-verified] [--work DIR]
 
+`--policy` is the candidate under study (default BASE_POLICY); the merged policy, the evaluator checkout's HEAD and
+whether it is dirty are printed with the counts. The evaluator must contain `:core:c2Eval` (origin/main at or after
+6779d23). The JVM's own output is never printed, because it can quote input rows.
 `--zone` is the zone sent to the JVM evaluator. Since the UTC switch (#165 comment 7489844620) both
 evaluators ignore it; send a non-UTC offset and `null` in separate runs to check that. Exit status 0 means
 zero mismatched rows; 1 means mismatches; 2 means the JVM driver failed or returned a different row count.
@@ -60,6 +63,20 @@ def to_jvm_row(row: dict, zone) -> dict:
             "hw": row["hw"], "contexts": row["contexts"]}
 
 
+_ABSENT = object()
+
+
+def same(a, b) -> bool:
+    """Equal and of the same kind: absent differs from null and booleans from numbers (int/float compare numerically)."""
+    if a is _ABSENT or b is _ABSENT:
+        return a is b
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, (int, float)) and isinstance(b, (int, float)):
+        return a == b
+    return type(a) is type(b) and a == b
+
+
 def compare(python_out: list, jvm_out: list) -> dict:
     """Compare decision fields row by row; return counts only."""
     if len(python_out) != len(jvm_out):
@@ -68,7 +85,7 @@ def compare(python_out: list, jvm_out: list) -> dict:
     first = None
     for i, (py, jv) in enumerate(zip(python_out, jvm_out)):
         reasons[py["rs"]] += 1
-        diff = [k for k in FIELDS if py.get(k) != jv.get(k)]
+        diff = [k for k in FIELDS if not same(py.get(k, _ABSENT), jv.get(k, _ABSENT))]
         if diff:
             mismatched += 1
             fields.update(diff)
@@ -104,24 +121,54 @@ def run_jvm(android: str, rows: list, work: str) -> list:
     proc = subprocess.run([gradlew, "-q", "-PcoreOnly", ":core:c2Eval", "-Pin=" + inp, "-Pout=" + outp],
                           cwd=android, capture_output=True, text=True)
     if proc.returncode != 0 or not os.path.exists(outp):
-        raise RuntimeError(f"c2Eval failed with exit {proc.returncode}: {proc.stderr[-2000:]}")
+        # Gradle/JVM output can quote input rows, so it is never printed; debug the evaluator on the synthetic fixture.
+        raise RuntimeError(f"c2Eval failed with exit {proc.returncode} (its output is suppressed: it may quote rows)")
     with open(outp, encoding="utf-8") as f:
         return [json.loads(line) for line in f]
+
+
+def evaluator_revision(android: str) -> dict:
+    """The evaluator checkout's HEAD and whether its tracked files differ from it (None outside Git)."""
+    head = subprocess.run(["git", "-C", android, "rev-parse", "HEAD"], capture_output=True, text=True)
+    if head.returncode != 0:
+        return {"head": None, "dirty": None}
+    dirty = subprocess.run(["git", "-C", android, "status", "--porcelain", "--untracked-files=no"],
+                           capture_output=True, text=True)
+    return {"head": head.stdout.strip(), "dirty": bool(dirty.stdout.strip()) if dirty.returncode == 0 else None}
+
+
+def load_policy(spec: str | None) -> dict:
+    """`--policy` JSON or @file; BASE_POLICY when omitted."""
+    if spec is None:
+        return dict(BASE_POLICY)
+    if spec.startswith("@"):
+        with open(spec[1:], encoding="utf-8") as f:
+            return json.load(f)
+    return json.loads(spec)
 
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("world")
     ap.add_argument("--android", required=True, help="Android checkout that contains :core:c2Eval")
+    ap.add_argument("--policy", help="candidate policy JSON or @file (its c7d0 key is replaced by --arm); "
+                                     "default BASE_POLICY")
     ap.add_argument("--arm", choices=["shadow", "applied"], default="shadow")
     ap.add_argument("--seeds", type=int, nargs="+", default=[0])
     ap.add_argument("--zone", default="+09:00", help="zone sent to the JVM; 'null' sends JSON null")
     ap.add_argument("--legacy-verified", action="store_true")
-    ap.add_argument("--work", help="directory for the JSON-lines files (default: a temporary directory)")
+    ap.add_argument("--work", help="private directory for the JSON-lines rows (default: a temporary directory)")
+    ap.add_argument("--allow-repo-output", action="store_true", help="allow --work inside a Git work tree (synthetic only)")
     a = ap.parse_args(argv)
-    with open(a.world, encoding="utf-8") as f:
-        world = json.load(f)
-    policy = dict(BASE_POLICY, c7d0={"arm": a.arm, "legacy_verified": a.legacy_verified})
+    try:
+        with open(a.world, encoding="utf-8") as f:
+            world = json.load(f)
+        policy = L.merged(dict(load_policy(a.policy), c7d0={"arm": a.arm, "legacy_verified": a.legacy_verified}))
+    except (OSError, ValueError) as e:      # JSON decode messages give positions, never document text
+        print(f"FAILED: cannot use world or policy: {type(e).__name__}: {e}")
+        return 2
+    if a.work:
+        L.guard_output(os.path.join(a.work, "c2_in.jsonl"), overwrite=True, allow_repo=a.allow_repo_output)
     zone = None if a.zone == "null" else a.zone
     pairs = capture(world, policy, a.seeds)
     if not pairs:
@@ -136,7 +183,7 @@ def main(argv=None) -> int:
             print(f"FAILED: {e}")
             return 2
     print(json.dumps({"arm": a.arm, "seeds": a.seeds, "zone": a.zone, "policy_version": L.POLICY_VERSION,
-                      **result}, sort_keys=True))
+                      "policy": policy, "evaluator": evaluator_revision(a.android), **result}, sort_keys=True))
     return 0 if result["mismatched"] == 0 else 1
 
 

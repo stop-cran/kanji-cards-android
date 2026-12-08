@@ -14,8 +14,12 @@ import json
 import math
 import os
 import re
+import subprocess
 
-from learning_timeline_sim import DAY_MS, GUESS_CAP_DAYS, WORLD_FORMAT, TzTable, logit, retrievability, review, sig
+from learning_timeline_sim import (DAY_MS, GUESS_CAP_DAYS, WORLD_FORMAT, TzTable, guard_output, logit, retrievability,
+                                   review, sig)
+
+DEFAULT_WEEK = "FFFFFLL"     # Settings.kt DEFAULT_WEEK: the app's plan when the learner never edited it
 
 KANJI_STACK = "kanji-jlpt"
 KANJI_MODES = {"Quiz", "Draw", "KanjiOn", "KanjiKun"}
@@ -90,16 +94,19 @@ def load_content(root: str) -> dict:
         if "kanji" not in h:
             continue
         levels = [t for t in h.get("tags", []) if re.fullmatch(r"jlpt-n[1-5]", t)]
+        # A present quiz list, even an empty one, replaces the full list (empty = no reading questions), as in the app.
         kanji[h["kanji"]] = dict(level=int(levels[0][-1]) if len(levels) == 1 else None,
-                                 on=quiz_keys(h.get("quizOnyomi") or h.get("onyomi") or []),
-                                 kun=quiz_keys(h.get("quizKunyomi") or h.get("kunyomi") or []))
+                                 on=quiz_keys(h["quizOnyomi"] if "quizOnyomi" in h else h.get("onyomi") or []),
+                                 kun=quiz_keys(h["quizKunyomi"] if "quizKunyomi" in h else h.get("kunyomi") or []))
     words = {}
     for f in sorted(glob.glob(os.path.join(root, "words", "*.md"))):
         h = front_matter(f)
         wid = os.path.splitext(os.path.basename(f))[0]
         jlpt = h.get("jlpt")
+        authored = h.get("kanji") or []
         words[wid] = dict(jlpt=int(jlpt) if isinstance(jlpt, str) and jlpt.isdigit() else None, tags=h.get("tags", []),
-                          image=bool(h.get("image")), written=h.get("word", wid))
+                          image=bool(h.get("image")), written=h.get("word", wid),
+                          kanji=authored if isinstance(authored, list) else [authored])
     grammar, gconcept = {}, {}
     for f in sorted(glob.glob(os.path.join(root, "grammar", "*.json"))):
         d = read_json(f)
@@ -141,15 +148,16 @@ def build_decks(c: dict, settings: dict, word_stacks: set | None = None) -> tupl
                 for i, r in enumerate(keys):
                     rid = k + "/" + r
                     gate = [["learned", k]] if i == 0 else [["review", key, k + "/" + keys[i - 1]]]
+                    # every new reading card charges one unit: the app's previousReadingStarted is the card's own phase
                     items.append(dict(key=key, id=rid, label="%s %s" % (k, r), new_ok=k in exact, gate=gate,
-                                      charge=("R|%s|%s|%s" % (k, mode, r)) if i == 0 else None))
+                                      charge="R|%s|%s|%s" % (k, mode, r)))
         decks.append(dict(id=stack + ":KanjiReadings", section="kanji", **nxt("KanjiReadings"), agroup="K-reading", mode="KanjiReadings", cap_first=True,
                           noise=0.3, items=items))
     # Words: every stack the learner used or selected; membership follows core WordStacks/wordLevel.
     def word_level(v: dict) -> int | None:
         if v["jlpt"] is not None:
             return v["jlpt"]
-        ks = IDEOGRAPH.findall(v["written"])
+        ks = v["kanji"]     # the authored `kanji` list (core wordLevel), not the ideographs of the written form
         lv = [c["kanji"].get(k, {}).get("level") for k in ks]
         return min(lv) if ks and all(x is not None for x in lv) else None
 
@@ -164,6 +172,9 @@ def build_decks(c: dict, settings: dict, word_stacks: set | None = None) -> tupl
         lvl = word_level(v)
         return lvl is not None and lvl >= int(m.group(1))
 
+    for s in sorted(word_stacks):
+        if s not in ("words-onomatopoeia", "words-all") and not re.fullmatch(r"words-n[1-5]", s):
+            raise ValueError("unsupported word stack %r: extend build_decks before simulating it" % s)
     stacks = {s: [w for w, v in c["words"].items() if in_stack(s, v)] for s in sorted(word_stacks)}
     for stack, ids in stacks.items():
         for mode in WORD_MODES:
@@ -199,21 +210,26 @@ def build_decks(c: dict, settings: dict, word_stacks: set | None = None) -> tupl
         ok_level = f.get("level", 5) >= max_level
         cards = [x["id"] for x in f.get("cards", [])]
         for x in f.get("cards", []):
-            label = (x.get("text", "").replace("{}", "＿") + " (" + x.get("en", "") + ")").strip()
-            per_mode["CounterChoose"].append(dict(key="counters|CounterChoose", id=x["id"], label=label, new_ok=ok_level))
+            # the expected answer (phrase, else the id) distinguishes cards that share one sentence frame
+            label = (x.get("text", "").replace("{}", "＿") + " (" + x.get("en", "") + ") " + (x.get("phrase") or x["id"])).strip()
+            per_mode["CounterChoose"].append(dict(key="counters|CounterChoose", id=x["id"], label=label, new_ok=ok_level,
+                                                  scoped=ok_level))
             per_mode["CounterType"].append(dict(key="counters|CounterType", id=x["id"], label=label + " [type]", new_ok=ok_level,
-                                                gate=[["solid", "counters|CounterChoose", x["id"]]]))
+                                                scoped=ok_level, gate=[["solid", "counters|CounterChoose", x["id"]]]))
         for x in f.get("reverse", []):
-            per_mode["CounterNoun"].append(dict(key="counters|CounterNoun", id=x["id"], label="noun for " + f.get("counter", f["id"]),
-                                                new_ok=ok_level, gate=[["count_solid", "counters|CounterChoose", cards, 3]]))
+            per_mode["CounterNoun"].append(dict(key="counters|CounterNoun", id=x["id"],
+                                                label="noun for %s (%s)" % (f.get("counter", f["id"]), x["id"]),
+                                                new_ok=ok_level, scoped=ok_level,
+                                                gate=[["count_solid", "counters|CounterChoose", cards, 3]]))
         for x in f.get("expressions", []) + [card for card in f.get("cards", []) if card.get("phrase")]:
             written = x.get("written") or x.get("phrase", "")
             modes = ("CounterExpression", "CounterReading") if "written" in x else ("CounterReading",)
             for m in modes:
                 if m == "CounterReading" and KANA_ONLY.fullmatch(written):
                     continue
-                per_mode[m].append(dict(key="counters|" + m, id=x["id"],
-                                        label=(x.get("cue") or x.get("en") or x["id"]) + " [" + m[7:].lower() + "]", new_ok=ok_level))
+                per_mode[m].append(dict(key="counters|" + m, id=x["id"], new_ok=ok_level, scoped=ok_level,
+                                        label="%s (%s) [%s]" % (written or x["id"], x.get("cue") or x.get("en") or x["id"],
+                                                                m[7:].lower())))
         for k in ("cards", "reverse", "expressions"):
             for x in f.get(k, []):
                 for m in COUNTER_MODES:
@@ -365,8 +381,12 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
         first = (key, iid) not in firsts
         firsts.add((key, iid))
         if r["stack"] in EXTERNAL_STACKS:
-            if first and t0 - window_days * DAY_MS < r["atMs"]:
+            # The app's shared-intro count groups by stack, item and reading, splitting modes only for readings
+            # (ReviewDao.itemsIntroducedSince): one Reading text in two modes charges once.
+            ext = ("ext", r["stack"], r["kanji"], r.get("reading") or "", r["mode"] if r.get("reading") else "")
+            if ext not in firsts and t0 - window_days * DAY_MS < r["atMs"]:
                 externals.append(dict(t=r["atMs"], count=1))
+            firsts.add(ext)
             continue
         if key not in known_keys:
             continue
@@ -391,17 +411,39 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
         if did not in deck_ids:
             continue
         sec = next(d["section"] for d in decks if d["id"] == did)
+        if s["startedAtMs"] > t0:
+            continue      # after the cutoff (the last answer): not history the simulation starts from
         last_sess[sec] = max(last_sess.get(sec, 0), day(s["startedAtMs"]))
-        if t0 - window_days * DAY_MS < s["startedAtMs"] <= t0:
+        if t0 - window_days * DAY_MS < s["startedAtMs"]:
             planned.append(dict(t=s["startedAtMs"], deck=did, extra=bool(s.get("extra")), answered=s.get("answered")))
     planned.sort(key=lambda s: s["t"])
     return dict(format=WORLD_FORMAT, utc_offset_min=off_min, tz=tz, tz_offsets=tz_rows, start_ms=t0, cycle_days=window_days,
                 unlock_rule=settings.get("unlockRule", "NextDay"), learned_key=KANJI_STACK + "|Quiz",
-                allowance=dict(base=settings.get("dailyNewCards", 10), week=settings.get("weekPlan", "FFFFFFF"), min_capacity=40),
+                allowance=dict(base=settings.get("dailyNewCards", 10), week=settings.get("weekPlan", DEFAULT_WEEK), min_capacity=40),
                 allowance_sections=["kanji", "words", "grammar", "counters"],
                 daily_reviews={str(k): v for k, v in daily.items()}, decks=decks, concepts=concepts, states=world_states,
                 history=history, paid_charges=sorted(paid), last_intro_day=last_intro, last_session_day=last_sess,
-                sessions=planned, external_intros=externals, answers=fit_answers(log, prompt_type))
+                sessions=planned, external_intros=externals, answers=fit_answers(log, prompt_type),
+                provenance=provenance(export_dir, content_dir))
+
+
+def provenance(export_dir: str, content_dir: str) -> dict:
+    """What the world was built from: the content checkout's commit (None outside its own Git work tree) and the
+    export's format/truncation marker (None for exports without `export_manifest.json`)."""
+    commit = None
+    try:
+        top = subprocess.run(["git", "-C", content_dir, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        if top.returncode == 0 and os.path.normcase(os.path.realpath(top.stdout.strip())) == \
+                os.path.normcase(os.path.realpath(content_dir)):
+            head = subprocess.run(["git", "-C", content_dir, "rev-parse", "HEAD"], capture_output=True, text=True)
+            commit = head.stdout.strip() if head.returncode == 0 else None
+    except OSError:
+        pass
+    try:
+        m = read_json(os.path.join(export_dir, "export_manifest.json"))
+    except FileNotFoundError:
+        m = {}
+    return dict(content_commit=commit, export_format=m.get("formatVersion"), events_truncated=m.get("eventsTruncated"))
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -413,13 +455,20 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tz", help="IANA zone of the learner (e.g. Europe/Berlin); default: this machine's fixed UTC offset")
     ap.add_argument("--horizon-days", type=int, default=120, help="span after the export covered by --tz transitions")
     ap.add_argument("--utc-offset-min", type=int, help="fixed learner UTC offset in minutes when --tz is not given")
+    ap.add_argument("--overwrite", action="store_true", help="allow replacing an existing world file")
+    ap.add_argument("--allow-repo-output", action="store_true", help="allow writing inside a Git work tree (synthetic only)")
     a = ap.parse_args(argv)
+    guard_output(a.out, a.overwrite, a.allow_repo_output)
     w = build_world(a.export_dir, a.content_dir, a.window_days, a.tz, a.horizon_days, a.utc_offset_min)
     if not a.tz:
         print("note: no --tz, using the fixed UTC offset %+d min (DST changes are not modelled)" % w["utc_offset_min"])
-    unstable = sorted(g for g, v in w["answers"].items() if v.get("fit") == "unstable")
-    if unstable:
-        print("note: answer fit unstable (raw FSRS R used) for:", ", ".join(unstable))
+    p = w["provenance"]
+    print("content commit: %s; export format: %s; events truncated: %s"
+          % (p["content_commit"] or "none", p["export_format"] if p["export_format"] is not None else "unknown",
+             "unknown" if p["events_truncated"] is None else p["events_truncated"]))
+    for g, v in sorted(w["answers"].items()):
+        if v.get("fit") != "ok":       # non-ok groups use M1 (raw FSRS R) under M2/M3
+            print("answer fit %s: %s (n=%d)" % (g, v.get("fit"), v.get("n", 0)))
     with open(a.out, "w", encoding="utf-8") as f:
         json.dump(w, f, ensure_ascii=False)
     print("world: %d decks, %d states, %d history rows, %d planned sessions, %d external introductions" %

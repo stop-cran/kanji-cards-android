@@ -21,25 +21,49 @@ learning outcomes. Every number they print is MODELLED unless it was counted dir
 ## Default route
 
 This is the default; if you deviate (another horizon, seed count, input or metric), say so in the report and why.
+A missing instruction is not a prohibition: use judgment where the skill is silent, and report what you chose.
+The C2/c7d0 sections further down are needed only when the candidate involves C2.
 
-```powershell
-$env:PYTHONIOENCODING = 'utf-8'; cd tools; $fx = "$env:TEMP\ltfx"
-# 1. The tools are green.
-python -m unittest test_learning_timeline test_c2_shadow test_c2_export_check test_c2_jvm_xcheck
-# 2. Dry run on synthetic data (no learner data involved).
-python test_learning_timeline.py --write-fixture $fx
-python learning_timeline_export.py $fx\export $fx\content $fx\world.json --utc-offset-min 0
-'{"allowance": {"policy": "P0"}}' | Set-Content $fx\p0.json
-'{"allowance": {"policy": "P2", "share": 0.1, "d0": 4}}' | Set-Content $fx\cand.json
-python learning_timeline_sim.py $fx\world.json --policy "P0=@$fx\p0.json" --policy "CAND=@$fx\cand.json" --seeds 20 --jobs 4
-```
+1. Pre-register before any comparison (copy and fill in; keep it with the results):
 
-3. Write down the question, policies, primary metric and guardrails ("Procedure", steps 1 and 5), then repeat
-   step 2's last commands on the private export, writing every output to the session's private files directory
-   ("Privacy", "Tools").
-4. Run the sensitivities, write and read the timelines, and report ("Procedure", steps 4, 6 and 7).
+   ```text
+   Question: does P2 (share 0.1, d0 4) bring Counters' introductions earlier without costing total intake?
+   Arms: P0 = {"allowance":{"policy":"P0"}}; CAND = {"allowance":{"policy":"P2","share":0.1,"d0":4}}
+   Primary metric: counters.gap_mean (days), lower is better.   Secondary: counters.intro (count, horizon end).
+   Guardrails: as in Procedure step 5.   Affected answer groups: counters, grammar.
+   ```
+
+2. Tools green and a synthetic dry run (no learner data). Every run uses a fresh directory; the tools refuse to
+   overwrite a file (`--overwrite`) or to write inside a Git work tree (`--allow-repo-output`, synthetic only).
+
+   ```powershell
+   $env:PYTHONIOENCODING = 'utf-8'; $env:PYTHONDONTWRITEBYTECODE = '1'; cd tools
+   $fx = Join-Path $env:TEMP ("ltfx-" + [guid]::NewGuid().ToString('N').Substring(0, 8)); "outputs: $fx"
+   python -m unittest test_learning_timeline test_c2_shadow test_c2_export_check test_c2_jvm_xcheck
+   python test_learning_timeline.py --write-fixture $fx
+   python learning_timeline_export.py $fx\export $fx\content $fx\world.json --utc-offset-min 0   # fixture only
+   '{"allowance": {"policy": "P0"}}' | Set-Content $fx\p0.json
+   '{"allowance": {"policy": "P2", "share": 0.1, "d0": 4}}' | Set-Content $fx\cand.json
+   python learning_timeline_sim.py $fx\world.json --policy "P0=@$fx\p0.json" --policy "CAND=@$fx\cand.json" `
+       --seeds 20 --jobs 4 --observed --timeline $fx\tl
+   ```
+
+   Without a private export, stop here: the result is a harness check, never a policy verdict (all fixture fits
+   are `sparse`, so every fixture comparison is inconclusive by rule).
+3. Private run: repeat the last three commands on the unzipped export, with outputs in a new directory under the
+   session's private files directory ("Privacy"). Pass the learner's zone, `--tz <IANA zone>` or the true
+   `--utc-offset-min N`; offset 0 is for the fixture only (the release hour and local days depend on it: on the
+   fixture, P2's `grammar.held_share` delta is +0.367 at offset 0 and 0 at +540). Check the exporter's provenance
+   line and its `answer fit` lines ("Tools").
+4. Sanity check, sensitivities, timelines and the report ("Procedure", steps 2 and 4–7).
 5. If the candidate involves c7d0 (C2), cross-check the Python reference against the production evaluator
    (`c2_jvm_xcheck.py`, see "c7d0 reference evaluator and export checker").
+
+Each sensitivity is the same pair of arms with the same override added to both, for example
+`'{"allowance": {"policy": "P0"}, "answers": "M3"}'` and `'{"allowance": {"policy": "P2", "share": 0.1, "d0": 4},
+"answers": "M3"}'`. A Python driver reading from stdin (`python -`) must use `jobs=1`: Windows `multiprocessing`
+workers cannot re-import it, and the run hangs. Use a driver file with an `if __name__ == "__main__":` guard
+for more jobs.
 
 ## When something fails
 
@@ -47,11 +71,22 @@ python learning_timeline_sim.py $fx\world.json --policy "P0=@$fx\p0.json" --poli
   superseded rule) before any policy run, and mention it in the report.
 - The exporter raises on an unknown Words stack or Grammar scope: do not guess the scope. Report it as a missing
   adapter feature, or extend the adapter with a test.
-- A fit is `unstable` or `sparse` in a group the policy affects: the comparison for that group is inconclusive.
+- The exporter prints an `answer fit` line for a group the policy affects (any fit other than `ok`): the
+  comparison for that group is inconclusive. With sparse fits, M2 equals M1, so the M1 sensitivity is a no-op;
+  say so rather than counting it as agreement.
+- A tool prints a Python traceback on a private run: do not paste it anywhere. Tracebacks can quote item IDs,
+  dates or file contents; summarise the exception type and the code location instead.
 - `c2_jvm_xcheck.py` exits 1: localise the first mismatching row before trusting either side. A converter defect
   is fixed in the tool with a test; an evaluator difference is reported to the evaluator's owner, and the
   simulation counts only as evidence for decisions both evaluators agree on. Exit 2 means the run itself failed.
-- The timeline shows an empty session or another visible regression: treat it as a defect (failing test, then fix).
+- `c2_export_check.py` exits 1 (check failures) or 3 (inconclusive): report the error codes and do not claim
+  qualification; a status of `pass_upper_bound` only ever comes with exit 0.
+- The timeline shows an empty session: compare it with the baseline timeline first. A session the candidate's
+  hold emptied (`held_empty` > 0) or one that is empty only in the candidate is a policy defect (failing test, then
+  fix). A session empty in both arms because nothing was eligible or due is the baseline's state: note it, it is
+  not a regression. Other visible regressions (a section starved of new items, a repeated prompt) are defects too.
+- You cannot finish a step (a missing tool, an unwritable file): say so in the report, continue with the remaining
+  steps where that is still meaningful, and never present a partial run as a verdict.
 
 ## Run report and feedback
 
@@ -61,7 +96,10 @@ python learning_timeline_sim.py $fx\world.json --policy "P0=@$fx\p0.json" --poli
   would have removed an assumption. Mark hypotheses as such.
 - Problems with this skill or its tools: write each as observed → expected → proposed change with an evidence
   anchor (file:line, command and exit status, or commit), and append it to `docs/skill-lessons.md`. The owner
-  records the decision there; an applied change cites its commit and test.
+  records the decision there; an applied change cites its commit and test. If you may not edit the repository,
+  put the entries in your report under "not saved to skill-lessons.md".
+- The report contains aggregates only. Per-item, per-date or per-session details of a learner stay in the private
+  report next to the world. Post to an issue only with the owner's consent, and from the owner's account.
 
 ## Privacy
 
@@ -74,21 +112,28 @@ python learning_timeline_sim.py $fx\world.json --policy "P0=@$fx\p0.json" --poli
 
 ## Tools
 
-- Prefer the app's `scheduling_events.json` telemetry (#165) as input once it ships: it records queue choices,
-  holds, deferrals and reservations that the current export lacks, so fewer of the assumptions below are needed.
+- Future input: the app's `scheduling_events.json` telemetry (#165) would record queue choices, holds, deferrals
+  and reservations that the current export lacks. The exporter has no reader for it yet (only `c2_export_check.py`
+  reads it), and the app currently writes export format 8, without it; adding that adapter is its own change.
 - `tools/learning_timeline_export.py EXPORT_DIR CONTENT_DIR world.json [--window-days 28] [--tz ZONE |
   --utc-offset-min N] [--horizon-days 120]` reads the unzipped
-  export (`settings.json`, `review_log.json`, `review_state.json`, `study_sessions.json`, `grammar_responses.json`)
-  and a content checkout (`kanji/`, `words/`, `grammar/`, `counters/`). It writes a "world": decks of all
-  selected-repository sections that draw on the shared allowance, the states at the export cutoff, the planned
-  attendance (the sessions of the last window, cycled), the allowance settings and the fitted answer models.
-  Use the content commit the export was made against, or disclose the difference.
+  export (`settings.json`, `review_log.json`, `review_state.json`, `study_sessions.json`, optional
+  `grammar_responses.json`) and a content checkout (`kanji/`, `words/`, `grammar/`, `counters/`). It writes a
+  "world": decks of all selected-repository sections that draw on the shared allowance, the states at the cutoff,
+  the planned attendance (the sessions of the last window, cycled), the allowance settings and the fitted answer
+  models. Use the content commit the export was made against, or disclose the difference.
+  - The cutoff (`start_ms`) is the selected source's last logged answer, not the export time: sessions that
+    started after it (for example an empty session opened just before exporting) are ignored, both for the
+    attendance plan and for a section's last session day.
   - Scopes are derived from the exported settings, never hard-coded: Words stacks are the session stacks starting
-    with `words-` plus `wordStack` (`words-nN` cumulative by explicit `jlpt`, else the lowest kanji level of the
-    written form; `words-all`; `words-onomatopoeia` by tag), Grammar new items follow `grammarNew:<repo>`
-    (cumulative level, `unclassified`, default `all`) and Counters follow `counterScope:<repo>` (default N5).
-    An unknown Words stack or Grammar scope raises instead of guessing; an unknown `counterScope` value falls back
-    to N5, as the app's Settings do.
+    with `words-` plus `wordStack` (`words-nN` cumulative by explicit `jlpt`, else the lowest level among the
+    word's authored `kanji` list, as in the app, with no level when the list is empty; `words-all`;
+    `words-onomatopoeia` by tag), Grammar new items follow `grammarNew:<repo>` (cumulative level,
+    `unclassified`, default `all`) and Counters follow `counterScope:<repo>` (default N5). An unknown Words stack
+    or Grammar scope raises before any content is read, so even an empty content checkout cannot hide it; an
+    unknown `counterScope` value falls back to N5, as the app's Settings do.
+  - Replayed external charges (Listening, Listening tasks, Reading) use the app's shared-introduction key: one
+    Reading text answered in two modes charges once.
   - Local days and the 18:00 release hour need the learner's zone, which the export does not contain. `--tz`
     (IANA name; needs Python's `zoneinfo` data, on Windows `pip install tzdata` in a private environment) models DST
     transitions per hour; otherwise one fixed offset is used (`--utc-offset-min`, else this machine's) and the
@@ -111,7 +156,8 @@ python learning_timeline_sim.py $fx\world.json --policy "P0=@$fx\p0.json" --poli
 
 ## What the model contains
 
-- Allowance: `total = round(base × weekday factor × backlog factor)` (`ceil` on light days), where the
+- Allowance: `total = round(base × weekday factor × backlog factor)` (half up, as the app's `roundToInt`; `ceil` on
+  light days), where the
   backlog factor is `clamp(2 − due/capacity, 0, 1)` and capacity comes from the observed sessions. Ordinary
   sessions take at most the remaining allowance. Extra practice is exempt from the limit, but its new items still
   charge the day's introductions, as in the app. Kana stays separate. Listening, Listening-task and Reading
@@ -121,49 +167,62 @@ python learning_timeline_sim.py $fx\world.json --policy "P0=@$fx\p0.json" --poli
   assumption: the export lacks the history of stack switches), Word modes after a solid prerequisite mode, Counter
   Type after a solid Choose card. Grammar uses only the exported level scope; its group readiness and guided
   locks are not modelled.
-- Answers: M1 = raw FSRS retrievability; M2 (default) = per-group logistic calibration of observed answers
-  against retrievability (falls back to M1 with fewer than 30 observations); M3 = M2 shifted by concept evidence
-  (`ctau`). Seeds use label-derived streams so that paired policies share draws where their queues agree.
+- Answers: new items and reviews less than one day after the last answer always use the group's observed `new`
+  and `same_day` rates. For older reviews, M1 = raw FSRS retrievability; M2 (default) = per-group logistic
+  calibration of observed answers against retrievability (falls back to M1 unless its fit is `ok`); M3 = M2
+  shifted by concept evidence (`ctau`). Seeds use label-derived streams so that paired policies share draws
+  where their queues agree.
 - Attendance: A1 (default) replays the observed answered caps per session; A2 empties the queues (an upper bound).
 - Horizon: `cycles` × window (2 × 28 = 56 days by default; use 4 for 112 days as a sensitivity).
 - The baseline differs from the #160 baseline by design: #160 replayed or proxied other sections' allowance use,
-  while all four allowance sections are now modelled. Compare policies only within one world and engine version.
+  while all four allowance sections are now modelled. Compare policies only within one world and engine version
+  (`POLICY_VERSION`, printed in the CLI header; ltsim-3 changed the session clock, allowance rounding, Reading
+  charges, the cutoff and Words levels, so earlier baselines are not comparable).
 
 ## Policy keys
 
-Every key has an explicit default in `DEFAULT_POLICY` (including `"advance": false`); `merged` fills missing P1/P2
-parameters from `P2_DEFAULTS` (`share` 0.2, `release_hour` 18, `d0` 4, `protect` null, `floor` 0). Record the
-merged policy, not the input.
+Every key has an explicit default in `DEFAULT_POLICY` (including `"advance": false`). `merged` fills and validates
+the nested keys too: missing P1/P2 parameters from `P2_DEFAULTS` (`share` 0.2, `release_hour` 18, `d0` 4,
+`protect` null, `floor` 0); `deferral` needs `section` and `hours` and defaults `override` 0.5 and
+`max_late_days` null; `c7d0` defaults to `{"arm": "shadow", "legacy_verified": false}`, and `"arm": "applied"`
+requires `"fuzz": true`. Unknown keys, unknown `protect` sections and unsound combinations raise. Record the merged
+policy (the CLI prints it after `##`), not the input.
 
 - `allowance`: `{"policy": "P0"}` current; `P1` soft hold-back; `P2` deficit priority with `share`,
   `release_hour`, `d0`. Before `release_hour` (local time), an ordinary session in section S holds, for every
-  other section W that was active within 7 days, has no introduction today, has charged fresh items eligible
+  other section W that was active within 7 days, has no introduction today, has chargeable fresh items eligible
   and (P2 only) whose days since its last introduction exceed S's and are at least `d0`,
   `min(max(1, floor(share × total)), eligibleFresh(W))` slots. After the release hour nothing is held, so a
   single-section day remains possible. Extra practice is never held.
-  - "Active" means a session of W (any kind, including extra practice and empty sessions) started on one of the
-    last 7 local days: `today − lastSessionDay(W) ≤ 7`.
+  - "Active" means a session of W (any kind, including extra practice and empty sessions) started today or on one
+    of the previous 7 local dates: `0 ≤ today − lastSessionDay(W) ≤ 7`.
   - A section that never introduced anything has an infinite gap. A never-introduced W is therefore protected
     when S has introduced something, but not when S has never introduced either (equal gaps).
   - `eligibleFresh(W)` is the number of distinct uncharged charge keys among W's currently eligible fresh items in
     its used decks, computed once per session (items sharing a charge, such as one kanji's Quiz and Draw cards,
     count once).
   - `protect`: the sections W that may be protected (`null` = every other allowance section). Names outside
-    `allowance_sections` raise. S itself can be any section.
+    `allowance_sections` raise in `merged`, before any run. S itself can be any section.
   - `floor`: when the hold would leave an ordinary session with eligible fresh items completely empty (nothing due
-    either), serve `min(remaining, floor)` fresh items instead (`0` = off). Metric `held_empty` counts sessions the
-    hold emptied; the rubric's "no session is emptied" guardrail requires it to be zero.
+    either), serve `min(remaining, floor)` fresh items instead (`0` = off). Metric `held_empty` counts ordinary
+    sessions that the hold emptied: held, no answer, and the hold took slots that were left; sessions with an
+    answer cap of 0 are excluded, as they are empty in every arm. The rubric's "no session is emptied" guardrail
+    requires it to be zero.
 - `deferral`: `{"section": "counters", "hours": H, "override": o, "max_late_days": c}`. An item answered in another
   mode of the same section within H hours is held, unless its urgency (`overdue / interval`) reaches `o` or (when
   `max_late_days` is set) it is already at least c days overdue. The override and cap apply in extra practice too.
   - Ordinary sessions: held new items go after the kept new items (inside the budget). Held due reviews are served
-    when no kept due review and no affordable kept new item remain (work conservation); otherwise they are omitted
-    and stay due.
+    when the queue, as built, has no kept due review and no affordable kept new item (work conservation, decided
+    once when the queue is built); otherwise they are omitted and stay due.
   - Extra practice: the queue is kept due, kept fresh, held fresh, upcoming (not partitioned), held due, then
-    `take(limit)`; truncation can leave held items unserved, and they stay due.
-  - Metric: a deferral counts only an item finally omitted from the session because it was held: a held due review
-    not in the queue, or a held new item not in the queue that would have fitted the budget without the hold.
-    Held items served later in the same session are not deferrals.
+    `take(limit)`. Exception (work conservation): with no kept due review and no kept fresh item, the held due
+    reviews come first. Truncation can leave held items unserved, and they stay due.
+  - Per session, `info.deferred` counts the items finally omitted because they were held: a held due review not in
+    the queue, or a held new item not in the queue that would have fitted the budget without the hold. Held items
+    served later in the same session are not deferrals.
+  - Run metrics follow the omitted due reviews only (omitted new items stay unintroduced): `deferred_n` is the
+    number of them eventually answered, `deferred_late_*` their lateness at that answer, and `deferred_unresolved`
+    those still unanswered at the end.
 - `concept: "C1"`: concept-ordered intake (established/progressing concepts first, at most two new items per
   concept before others). `c2_shadow`: record what an interval extension would have done, never apply it; the
   applied schedule must be identical to the same policy without it (tested).
@@ -172,28 +231,42 @@ merged policy, not the input.
   schedule byte-identical to the baseline (the driver must check this per seed). `applied` moves the due date by `dc`
   on `el` decisions; it is a TEST-ONLY counterfactual, never an app policy, because the app stays shadow-only.
   `legacy_verified: true` treats pre-telemetry history as verified (G2/O7 forbid this in the app): use it only as
-  a sensitivity bound. `fuzz: true` uses the app's FSRS interval fuzz (`fuzzed`, needed for `bd`/`dc` parity).
+  a sensitivity bound. `fuzz: true` uses the app's FSRS interval fuzz (`fuzzed`, needed for `bd`/`dc` parity);
+  `applied` requires it, because `dc` is computed from fuzzed intervals and an unfuzzed run would move dues by a
+  different amount than the reported `dc`.
   Metrics: status/reason distributions, mean `dc`/`ef`, `concept_repeat`, modelled qualification (`qual_dates`,
   `eval_rows`, `eval_el`, `o6_day`; the model has no ledger gaps, overflow or zone changes, so it is an upper
-  bound), and telemetry events/bytes per day against the 40 000-event retention.
-  C2 dates are UTC dates and spacing is elapsed time (>= 24 h), never the learner's local day (owner decision,
-  #165 comment 7489844620); learner-facing daily limits keep the local day. Concept mapping in the world: one
+  bound), and telemetry events/bytes per day with a session, against the 40 000-event retention. The bytes count
+  `shadow_capture`, `shadow_concept` and `session_start` rows only, not `answered_attempt`: a lower bound.
+  C2 decision dates are UTC dates and spacing is elapsed time (>= 24 h), never the learner's local day (owner
+  decision, #165 comment 7489844620); learner-facing daily limits keep the local day. Qualification, in the model
+  and in `c2_export_check.py`, still groups by local date, as the ledger does; report it as that approximation.
+  Concept mapping in the world: one
   Counter concept per counter file; one Grammar concept per introduction group, with `FACET_SPLIT_GROUPS`
   (`ofm-scenes`) split into `<group>#<facetId>`; exercises outside every group are unmapped (`u`). This approximates
   the reviewed `:core:conceptReview` artifact; disclose any difference.
 - Sanity metrics (all MODELLED):
-  - `backlog_mean`: mean over simulated days of overdue started items at the day's first session (per section and
-    total). Use it, not `backlog_end`, as the backlog guardrail: a policy that pushes dues past the horizon lowers
-    `backlog_end` without lowering the work carried during the run (tested). `due_next28` counts started items due
-    in the 28 days after the horizon, the workload a postponement defers.
+  - `backlog_mean`: mean, over the simulated days *with a session*, of overdue started items at the day's first
+    session (per section and total); days without a session are not sampled. Use it, not `backlog_end`, as the
+    backlog guardrail: a policy that pushes dues past the horizon lowers `backlog_end` without lowering the work
+    carried during the run (tested). `backlog_end` and `due_next28` (started items due in the 28 days after it,
+    the workload a postponement defers) are measured at the nominal horizon (cutoff + cycles × window), or at the
+    last event if a cycled session ran past it.
   - `probeN` (per section) and `gc.probeN` (Grammar+Counters, item-weighted): fixed-time retention probes at cutoff
     + 28, 56, ... days. The cohort (items started at the cutoff) and the probe times are policy-independent; each
     value is 100 × the mean modelled P(correct) from the item's state at that time, without an answer or a state
-    change. It is a model output, not a measured retention.
+    change, and without M3's concept shift. It is a model output, not a measured retention.
   - `repetitive` (Grammar+Counters; per section `rep24`, `rep_est`): `rep24` counts recorded review answers of an
     item already answered in the previous 24 h (same-session re-asks) plus unrecorded same-session confirmations;
-    `rep_est` counts the other recorded review answers whose concept is already established (`est`) under the
-    policy-independent #160 evidence (E 3, D 2) at answer time. Lower is better.
+    `rep_est` counts the other recorded review answers whose concept is already established (`est`) at answer time
+    under the run's `evidence` (default E 3, D 2, the #160 thresholds). Compare `rep_est` only between arms with
+    equal `evidence`. Lower is better.
+  - Other definitions: `intro`/`intro_total` count the modelled sections' charged introductions, not the replayed
+    external charges; `lapse_exp` is Σ(1 − p) over review answers at least one day after the previous answer (an
+    expected count, not FSRS lapses); `single_section_days` counts days on which exactly one modelled section
+    introduced something (other sections may still have reviewed).
+  - Timelines mark `↔` when the same item ID was answered under a different state key within 48 h. Grammar Choose
+    and Type share one key, and the prompt type is not recorded, so `↔` cannot show Grammar's mode repeats.
 - `advance`, `answers`, `ctau`, `attendance`, `cycles`: model assumptions; vary them as sensitivities, not as
   candidate app policies.
 
@@ -207,26 +280,35 @@ merged policy, not the input.
   `{key:{stack,item,mode}, cx, atMs, id, grade, mode, production, verified}`, `targetHistory` objects
   `{mode, atMs, grade, promptType, detailOk}`, a non-null `mv` unless the mapping is unknown (an unmapped item
   under a known mapping is `u`, not `v`) and an `ambiguous` flag. Both evaluators use UTC dates and ignore `zone`
-  (JVM since commit 6779d23). `tools/c2_jvm_xcheck.py` captures the simulator's rows, converts them, runs the
-  Gradle task and compares every decision field:
-  `python c2_jvm_xcheck.py WORLD.json --android ANDROID_CHECKOUT [--arm shadow|applied] [--seeds 0 1 2]
-  [--zone +09:00|null] [--legacy-verified]`, with `JAVA_HOME` set to JDK 17 and `ANDROID_CHECKOUT` a checkout
-  (for example a temporary `git worktree add --detach`) of the evaluator commit under test. It prints counts,
-  failing fields, the first mismatching row index and the reason distribution only, so its output is safe to
-  quote; exit 0 = no mismatch, 1 = mismatches, 2 = failure. Run it with a non-UTC zone and with `null` to show the
-  result does not depend on `zone`. `test_c2_jvm_xcheck` covers capture and conversion without a JVM; the
-  end-to-end comparison needs the JVM and is not part of the unit tests.
+  (JVM since commit 6779d23; use an evaluator at or after it). `tools/c2_jvm_xcheck.py` captures the simulator's
+  rows under the candidate's exact merged policy (`--policy @FILE`, the same JSON as the simulation arm, with its
+  `c7d0` key replaced by `--arm`; omitted, a fixed `BASE_POLICY` is used, which is not your candidate). It prints
+  that effective policy and the evaluator revision, converts the rows, runs the Gradle task and compares every
+  decision field strictly: a missing field differs from null, a boolean from a number, and only numbers compare
+  across int/float:
+  `python c2_jvm_xcheck.py WORLD.json --android ANDROID_CHECKOUT [--policy @FILE] [--arm shadow|applied]
+  [--seeds 0 1 2] [--zone +09:00|null] [--legacy-verified]`, with `JAVA_HOME` set to JDK 17 and `ANDROID_CHECKOUT`
+  a checkout (for example a temporary `git worktree add --detach`) of the evaluator commit under test. It prints
+  counts, failing fields, the first mismatching row index and the reason distribution only, so its output is safe
+  to quote; exit 0 = no mismatch, 1 = mismatches, 2 = the run failed (unreadable world or policy, Gradle or JVM
+  failure). Run it with a non-UTC zone and with `null` to show the result does not depend on `zone`.
+  `test_c2_jvm_xcheck` covers capture, conversion and the comparison rules without a JVM; the end-to-end
+  comparison needs the JVM and is not part of the unit tests.
 - `tools/c2_export_check.py EXPORT_DIR [--json]` checks a format-10 export: the manifest (`eventsTruncated`,
   `truncatedBeforeId`), `shadow_capture`/`shadow_concept` payload ranges and byte bounds, one concept row per
   covered Grammar/Counters review, pair and session sequencing, and per-stratum qualification from
-  `scheduling_ledger.json`. It prints aggregates and error codes only, never payload values, so its output is safe
-  to quote. Qualification is an upper bound (`replay_unchecked`): it does not replay decisions. A missing ledger,
-  manifest failure or truncated window makes the verdict inconclusive. Run it on synthetic emulator exports first;
+  `scheduling_ledger.json`. It prints aggregates, validated stratum fields and error codes only, never raw payload
+  values or source names (strata are numbered `s1..sN`), so its output is safe to quote. Qualification is an upper
+  bound (`replay_unchecked`): it does not replay decisions, and it groups by the exported local dates
+  (`date_basis: local_ledger`). Exit 0 = no check failure (status `pass_upper_bound` or `fail`), 1 = check
+  failures (never a pass), 3 = inconclusive (missing ledger, manifest failure, no evaluable rows, or truncation
+  that removed the windows that could have qualified), 2 = usage. Run it on synthetic emulator exports first;
   on a learner export, keep the export private and quote only the aggregates. The ledger layout it reads
   (`{state: {coverageStart, prunedThrough}, rows: [...]}`) is documented in its docstring and must match the app's
   `scheduling_ledger.json`; `tools/test_c2_export_check.py` covers it with synthetic exports.
 - Learner exports older than format 10 have no shadow telemetry: real-history qualification and G2 are then
-  impossible, and only modelled qualification can be reported.
+  impossible, and only modelled qualification can be reported. The app currently writes format 8, so every
+  format-10 check so far used synthetic exports.
 
 ## Stable ties and seeds
 
@@ -234,7 +316,9 @@ Paired arms must make identical choices wherever their queues agree. Plan events
 external charges first; due lists by (due, key); queue ordering is a stable sort on urgency plus seeded noise; C1
 ties use `h01("tie", seed, key, id)`; the fresh shuffle uses `Rng("queue", seed, session)`; answers use
 `h01("ans", seed, key, id, ordinal)`; held sections are visited in `allowance_sections` order. Do not introduce
-unseeded randomness, set iteration or dictionary order into choices.
+unseeded randomness, set iteration or dictionary order into choices. Session streams are indexed by event (external
+charges included) and answer draws by the item's answer ordinal, so arms whose queues diverge and later reconverge
+need not draw the same outcomes again.
 
 ## Procedure
 
@@ -251,21 +335,25 @@ unseeded randomness, set iteration or dictionary order into choices.
    Keep each arm's effective policy JSON with its results (the CLI prints it after `##`; a custom driver must
    store it too) and quote numbers only from an arm whose recorded configuration matches the proposed
    specification. Settings passed through environment variables or defaults are not evidence of what ran.
-4. Sensitivities: no `advance`, M1 and M3 answers, A2 attendance, 112 days. A choice should keep its sign
-   across them; otherwise call the result inconclusive.
-5. Verdict, with the primary metric and guardrails fixed before running (state when they were not):
-   - Pass: the primary metric improves in at least 16 of 20 paired seeds and keeps its sign in every
-     sensitivity, and the guardrails hold: total intake drops by at most 2 %, each section's modelled lapses rise by
-     at most 5 %, `backlog_mean` rises by at most 10 % (`backlog_end` alone can hide postponed work), single-section
-     days remain possible, and no session is emptied
-     by the policy.
-   - Revise: the primary metric passes but a guardrail fails, or its sign flips in one sensitivity.
-   - Inconclusive: fewer than 16 of 20 seeds improve, the sign flips in two or more sensitivities, or an affected
-     answer group's fit is not `ok`.
+4. Sensitivities, each the same pair of arms with one override added to both: `"advance": true` (the default is
+   false), `"answers": "M1"` and `"M3"`, `"attendance": "A2"`, `"cycles": 4` (112 days). With sparse fits M2
+   equals M1, so that sensitivity is a no-op: report it as not informative, not as agreement.
+5. Verdict, with the primary metric and guardrails fixed before running (state when they were not). Apply the
+   first rule that matches:
+   1. Inconclusive: an affected answer group's fit is not `ok`; or fewer than 16 of 20 paired seeds improve the
+      primary metric (a tie is not an improvement); or its sign (of the difference of arm means) flips in two or
+      more informative sensitivities.
+   2. Revise: its sign flips in exactly one informative sensitivity, or any guardrail fails.
+   3. Pass: otherwise.
+
+   Guardrails, each on the difference of arm means relative to the baseline mean (a baseline of 0 requires the
+   candidate to be 0 too): total intake (`intro_total`) drops by at most 2 %; each section's `lapse_exp` rises by
+   at most 5 %; `backlog_mean` rises by at most 10 % (`backlog_end` alone can hide postponed work); the candidate
+   still has `single_section_days` > 0 when the baseline does; and `held_empty` is 0 in every seed.
 6. Write timelines for the baseline and the chosen combination (`--timeline` or `timeline(Sim(...).run(), name)`)
-   and read them yourself. Look for repeated items, the same sentence in several modes (`↔`), empty sessions,
-   sections that stop receiving new items, and what a learner would notice. Treat an empty session or another
-   visible regression as an engine or policy defect: add a failing test, then fix it.
+   and read them yourself. Look for repeated items, the same item in several modes (`↔`, see its limit above),
+   empty sessions, sections that stop receiving new items, and what a learner would notice. Treat an empty session
+   or another visible regression as an engine or policy defect: add a failing test, then fix it.
 7. Report observed versus modelled separately, exact policy specifications marked as exploratory, the
    limits below and the telemetry that would have removed an assumption.
 

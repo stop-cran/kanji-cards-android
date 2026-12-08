@@ -1,5 +1,7 @@
 """Tests for c2_export_check on synthetic format-10 exports (no learner data)."""
+import contextlib
 import datetime as dt
+import io
 import json
 import os
 import tempfile
@@ -104,6 +106,25 @@ class ExportCheckTest(unittest.TestCase):
         b["export_manifest.json"]["truncatedBeforeId"] = b["scheduling_events.json"][0]["id"]
         self.assertNotIn("manifest", run(b)["failures"])
 
+    def test_distinct_sources_are_distinct_strata_without_naming_them(self):
+        # Review D: two sources with equal dm/pv/mv overwrote one output entry, hiding a passing or failing stratum.
+        b = build(days=40)
+        for e in b["scheduling_events.json"]:
+            if e["kind"] == "shadow_capture" and e["localDate"] >= (DAY0 + dt.timedelta(days=30)).isoformat():
+                e["payload"]["src"] = "SYNTHETIC_PRIVATE_MARKER/other"
+        r = run(b)
+        self.assertEqual(len(r["qualification"]), 2)
+        self.assertEqual(sorted(q["evaluable_dates"] for q in r["qualification"].values()), [10, 30])
+        self.assertNotIn("SYNTHETIC_PRIVATE_MARKER", json.dumps(r, default=str))
+        self.assertEqual(r["date_basis"], "local_ledger")
+
+    def test_truncation_that_prevents_qualification_is_inconclusive(self):
+        b = build(truncated=True)
+        b["export_manifest.json"]["truncatedBeforeId"] = b["scheduling_events.json"][0]["id"]
+        r = run(b)
+        self.assertEqual(r["failures"], {})
+        self.assertEqual(r["qualification_status"], "inconclusive")
+
     def test_payload_and_sequence_violations_are_codes_not_values(self):
         b = build(days=2)
         sc = [e for e in b["scheduling_events.json"] if e["kind"] == "shadow_concept"]
@@ -136,6 +157,55 @@ class ExportCheckTest(unittest.TestCase):
         b = build()
         del b["scheduling_ledger.json"]
         self.assertEqual(run(b)["qualification_status"], "inconclusive")
+
+    def test_concept_rows_need_one_valid_capture(self):
+        for name, edit in (("missing", lambda evs: [e for e in evs if not (e["kind"] == "shadow_capture" and e["seq"] == 1
+                                                                          and e["sessionId"].endswith("0"))]),
+                           ("invalid", None)):
+            b = build()
+            evs = b["scheduling_events.json"]
+            if edit:
+                b["scheduling_events.json"] = edit(evs)
+            else:
+                next(e for e in evs if e["kind"] == "shadow_capture")["payload"]["fz"] = "f9"
+            r = run(b)
+            self.assertTrue(r["failures"], name)
+            (q,) = r["qualification"].values()
+            self.assertLess(q["evaluable_dates"], 30, name)
+            self.assertNotEqual(r["qualification_status"], "pass_upper_bound", name)
+
+    def test_failures_never_pass(self):
+        b = build()
+        next(e for e in b["scheduling_events.json"] if e["kind"] == "shadow_concept")["payload"]["da"] = 5
+        r = run(b)
+        self.assertEqual(r["qualification_status"], "fail")
+
+    def test_unvalidated_values_are_not_echoed(self):
+        b = build(days=2)
+        b["export_manifest.json"]["formatVersion"] = "secret-fv"
+        b["scheduling_events.json"][0]["kind"] = "secret-kind"
+        for e in b["scheduling_events.json"]:
+            if e["kind"] == "shadow_concept":
+                e["payload"]["pv"] = "secret-pv"
+        r = run(b)
+        text = json.dumps(r, default=str)
+        self.assertNotIn("secret", text)
+        self.assertEqual(r["format_version"], "invalid")
+        self.assertIn("other", r["by_kind"])
+
+    def test_exit_codes(self):
+        with tempfile.TemporaryDirectory() as d:
+            for bundle, code in ((build(), 0), (dict(build(), **{"scheduling_ledger.json": None}), 3)):
+                for k, v in bundle.items():
+                    path = os.path.join(d, k)
+                    if v is None:
+                        if os.path.exists(path):
+                            os.remove(path)
+                        continue
+                    with open(path, "w", encoding="utf-8") as f:
+                        json.dump(v, f)
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(C.main([d]), code)
 
 
 if __name__ == "__main__":

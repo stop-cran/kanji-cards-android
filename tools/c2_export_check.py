@@ -15,8 +15,15 @@ item IDs or dates, so its output may be quoted for a private learner export. It 
 - the MODELLED-from-export qualification of §10.4/O6 per stratum (source, domain, pv, mv, fz, fc).
 
 Conditions that need content/link replay (§3.4 links, the G2 gate) are NOT checked here; the qualification it prints
-is therefore an upper bound labelled `replay_unchecked`. Since the UTC switch (#165 comment 7489844620) a null
-capture `tz` no longer blocks qualification; the dates grouped here are still the exported `localDate`/ledger dates.
+is therefore an upper bound labelled `replay_unchecked`. Concept rows of a session without exactly one valid capture,
+and rows failing their own checks, are counted as failures and are never evaluable; any failure makes the status
+`fail`. Only validated values (app event kinds, integer format version, checked stratum fields) are printed; anything
+else is reported as `other`/`invalid`. Exit codes: 0 no check failures (status pass_upper_bound or fail), 1 check
+failures, 3 inconclusive (no recognised ledger, no evaluable rows, or truncation that removed every window which
+could have qualified), 2 usage. Strata are printed as ordinals `s1..sN` plus their validated fields; the source is
+only `known_source`/`null_source`, and two sources stay separate strata. Since the UTC switch (#165 comment
+7489844620) a null capture `tz` no longer blocks qualification; C2 decisions use UTC dates, but the dates grouped
+here are still the exported `localDate`/ledger dates (`date_basis: local_ledger` in the output).
 
 ASSUMED LEDGER LAYOUT (confirm against the Phase B exporter): `scheduling_ledger.json` is an object
 `{"state": {"coverageStart": "YYYY-MM-DD"|null, "prunedThrough": ...|null}, "rows": [...]}` where each row is either a
@@ -43,6 +50,8 @@ I32 = (-2**31, 2**31 - 1)
 MAX_HW = 2**53 - 2
 MAX_MS = 9_999_999_999_999
 ROW_BOUND = {"shadow_concept": 682, "shadow_capture": 683}
+KINDS = {"session_start", "answered_attempt", "queue_decision", "allowance_decision", "overflow", "shadow_concept",
+         "shadow_capture"}
 PAYLOAD_BOUND = 384
 O6_DATES, O6_ROWS, O6_EL = 28, 200, 30
 ID = re.compile(r"[a-z0-9]{1,6}\Z")
@@ -197,7 +206,7 @@ def check(d: str) -> dict:
     logs = {r["id"]: r for r in (_load(d, "review_log.json", []) or [])}
     ledger = _load(d, "scheduling_ledger.json")
     fv = man.get("formatVersion")
-    out["format_version"] = fv
+    out["format_version"] = fv if isinstance(fv, int) and not isinstance(fv, bool) else "invalid" if fv is not None else None
     complete_after = None
     manifest_ok = isinstance(fv, int) and fv >= 10 and isinstance(man.get("eventsTruncated"), bool)
     if manifest_ok:
@@ -213,15 +222,17 @@ def check(d: str) -> dict:
     if not manifest_ok:
         F["manifest"] += 1
     out["manifest_ok"] = manifest_ok
-    out["events_truncated"] = man.get("eventsTruncated")
+    out["events_truncated"] = man.get("eventsTruncated") if isinstance(man.get("eventsTruncated"), bool) else None
 
-    by_kind = Counter(e.get("kind") for e in events)
+    # Only the app's kinds (SchedulingEventKind) are named; anything else is counted as "other".
+    by_kind = Counter(e.get("kind") if e.get("kind") in KINDS else "other" for e in events)
     out["events"] = len(events)
-    out["by_kind"] = dict(sorted(by_kind.items(), key=lambda kv: str(kv[0])))
+    out["by_kind"] = dict(sorted(by_kind.items()))
     concept_by_log: dict = defaultdict(list)
     attempt_by_log: dict = {}
     per_session: dict = defaultdict(list)
     sizes = defaultdict(int)
+    invalid_rows: set = set()
     for e in events:
         k = e.get("kind")
         if e.get("sessionId") is not None:
@@ -236,6 +247,9 @@ def check(d: str) -> dict:
                 F[c] += 1
             if e.get("payloadVersion") != 2:
                 F[k + ".payload_version"] += 1
+                errs = errs + ["version"]
+            if errs:
+                invalid_rows.add(id(e))
         if k == "shadow_concept":
             concept_by_log[e.get("reviewLogId")].append(e)
         elif k == "answered_attempt" and e.get("reviewLogId") is not None:
@@ -259,6 +273,7 @@ def check(d: str) -> dict:
     if pair_bad:
         F["sequence.pair"] += pair_bad
     order_bad = 0
+    capture_of = {}      # session -> its single valid capture, admitted after session_start and before any answer
     for sid, rows in per_session.items():
         rows = sorted(rows, key=lambda r: r.get("seq", 0))
         kinds = [r.get("kind") for r in rows]
@@ -268,6 +283,10 @@ def check(d: str) -> dict:
                 order_bad += 1
             elif any(k in ("answered_attempt", "shadow_concept") for k in kinds[:ci]):
                 order_bad += 1
+            elif id(rows[ci]) not in invalid_rows:
+                capture_of[sid] = rows[ci]["payload"]
+        elif "shadow_concept" in kinds:
+            F["sequence.capture_missing"] += 1
     if order_bad:
         F["sequence.session"] += order_bad
 
@@ -298,17 +317,14 @@ def check(d: str) -> dict:
             return False
         return not (_count(r.get("of")) or r.get("zc") or _count(r.get("late")))
 
-    capture_of = {}
-    for sid, rows in per_session.items():
-        for r in rows:
-            if r.get("kind") == "shadow_capture":
-                capture_of[sid] = r.get("payload") or {}
     strata: dict = defaultdict(lambda: defaultdict(list))
     ck_days: dict = defaultdict(set)
     for lid, rows in concept_by_log.items():
         for r in rows:
-            p = r.get("payload") or {}
-            cap = capture_of.get(r.get("sessionId"), {})
+            cap = capture_of.get(r.get("sessionId"))
+            if cap is None or id(r) in invalid_rows:     # failures above; never evaluable or named
+                continue
+            p = r["payload"]
             S = (cap.get("src"), cap.get("dm"), p.get("pv"), p.get("mv"), cap.get("fz"), cap.get("fc"))
             day = _day(r["localDate"])
             if p.get("rs") == "ck":
@@ -333,7 +349,10 @@ def check(d: str) -> dict:
             for k in (-1, 0, 1):
                 covered_days[DOMAIN[r["stack"]]][u + dt.timedelta(days=k)][0] += 1
     status = "fail"
-    for S, by_day in strata.items():
+    # Strata are named by ordinal plus validated fields; the source itself is never printed. The ordinal follows a
+    # sort of the full key, so two sources with equal dm/pv/mv/fz/fc stay separate.
+    for n, S in enumerate(sorted(strata, key=lambda s: tuple("" if x is None else str(x) for x in s)), 1):
+        by_day = strata[S]
         q = []
         for D in sorted(by_day):
             window = [D + dt.timedelta(days=k) for k in range(-23, 2)]
@@ -350,7 +369,7 @@ def check(d: str) -> dict:
             best = max(best, run)
         o6a = len(q) >= O6_DATES and rows_q >= O6_ROWS and el_q >= O6_EL
         o6b = best >= O6_DATES and rows_q >= O6_ROWS and el_q >= O6_EL
-        name = "%s|%s|%s|%s" % (S[1], S[2], S[3], "known_source" if S[0] else "null_source")
+        name = "s%d|%s|%s|%s|%s|%s|%s" % (n, S[1], S[2], S[3], S[4], S[5], "known_source" if S[0] else "null_source")
         out["qualification"][name] = {"evaluable_dates": len(by_day), "qualifying_dates": len(q),
                                       "longest_run": best, "evaluable_rows": rows_q, "el_rows": el_q,
                                       "o6a_upper_bound": o6a, "o6b_upper_bound": o6b}
@@ -358,12 +377,21 @@ def check(d: str) -> dict:
             status = "pass_upper_bound"
     if not strata or not manifest_ok:
         status = "inconclusive"
+    elif F:
+        status = "fail"          # a failed check is never an upper-bound pass
+    elif status != "pass_upper_bound" and complete_after is not None:
+        status = "inconclusive"  # truncation removed the windows that could have qualified
     out["qualification_status"] = status
+    # C2 decisions use UTC dates (#165); the ledger and this grouping use the exported local dates. Until the
+    # Phase B ledger defines the UTC mapping, a pass is an upper bound on that basis, not an acceptance.
+    out["date_basis"] = "local_ledger"
     out["failures"] = dict(F)
     return out
 
 
 def main(argv=None) -> int:
+    """Exit 0: no check failures (status pass_upper_bound or fail); 1: check failures; 3: inconclusive without check
+    failures (missing/unrecognised ledger, no evaluable rows, truncation); 2: usage error."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("export_dir")
     ap.add_argument("--json", action="store_true")
@@ -374,7 +402,7 @@ def main(argv=None) -> int:
     else:
         for k, v in r.items():
             print("%s: %s" % (k, v))
-    return 1 if r["failures"] else 0
+    return 1 if r["failures"] else 3 if r["qualification_status"] == "inconclusive" else 0
 
 
 if __name__ == "__main__":

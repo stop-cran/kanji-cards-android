@@ -248,7 +248,8 @@ def decide(row: dict, day_of=None) -> dict:
         if any(h[2] == 1 and D - 21 <= day_of(h[1]) <= D for h in hist):
             return "if"
         if grammar:
-            if row.get("prompt") not in ("choose", "type") or any(not h[4] for h in hist):
+            if row.get("prompt") not in ("choose", "type") or any(not h[4] or h[3] not in ("choose", "type")
+                                                                    for h in hist):
                 return "tu"
             typed = [h for h in hist if h[3] == "type"]
             if typed and typed[-1][2] != 3:

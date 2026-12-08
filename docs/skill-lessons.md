@@ -36,3 +36,89 @@ Entry fields:
 - **Decision**: accepted by the owner.
 - **Outcome**: applied in the same change; the default route was executed literally on the synthetic fixture.
 - **Later effect**: unknown.
+
+## 2026-12-09 learning-timeline-experiment: independent review of 902d23d (five facets)
+
+Five read-only nested reviews of commit 902d23d: A and B broad (methodology and engine), C usability (literal
+execution by an agent), D accuracy (each skill claim against code and tests, with synthetic probes), E privacy.
+Each applied fix below has a regression test that failed before the fix. Decision for all applied entries:
+accepted by the owner ("please implement necessary changes"). Outcome: applied in the commit that adds this
+entry. Later effect: unknown.
+
+### A/B methodology and engine
+
+- **Observed → expected → proposed**: paired results reported only arm means, so a few extreme seeds could carry a
+  verdict; the c2 shadow noninterference check compared aggregates of one seed; allowance rounding was half-even
+  (Python `round`) where the app rounds half up; sessions could start before the previous one ended; observed gaps
+  lost the last introduction before the window; out-of-scope Counter reviews were served. Expected: an
+  app-equivalent baseline and per-seed evidence. Applied: `paired` reports sign counts and the relative change of
+  means, per-seed byte identity of shadow runs, half-up rounding, a monotonic session clock, the pre-window
+  introduction, scoped decks; engine version `ltsim-3` in the CLI header.
+- **Evidence**: tests `test_paired_reports_sign_counts_and_relative_change_of_means`,
+  `test_shadow_identity_is_checked_per_seed`, `test_full_day_allowance_rounds_half_up_like_kotlin`,
+  `test_sessions_never_start_before_the_previous_one_ended`,
+  `test_observed_gap_uses_the_last_introduction_before_the_window`,
+  `test_out_of_scope_counter_reviews_are_not_served` (`tools/test_learning_timeline.py`).
+- **Caveat**: these fixes shift a real-world baseline (clock, rounding, Reading charges, cutoff, Words levels,
+  nominal horizon). Results from earlier engine versions are not comparable; the skill now says so.
+
+### B zone sensitivity
+
+- **Observed → expected → proposed**: on the synthetic fixture, P2's `grammar.held_share` delta is +0.367 at UTC
+  offset 0 and 0 at +540, and `single_section_days` changes too: the release hour and local days depend on the
+  zone, which the export does not contain. Expected: the zone is an explicit, disclosed input. Applied: the default
+  route requires `--tz` or the true offset on private runs and quotes this example.
+- **Evidence**: default route on the fixture at both offsets (exit 0; re-run after all fixes, same values).
+
+### C usability (literal execution)
+
+- **Observed → expected → proposed**: an agent following the skill literally found no default route, inline JSON
+  mangled by PowerShell, a `python -` driver hanging with `jobs > 1`, a "no advance" sensitivity that repeated the
+  default (byte-identical output), and a guardrail whose relative change depended on the method (Grammar lapse
+  +5.02 % by arm means versus +6.44 % by the mean of per-seed changes; counters.intro equal in 20/20 seeds,
+  gap_mean lower in 15/20). Expected: one runnable route and unambiguous rules. Applied: a pre-registration
+  template, the default route with `@file` policies, the `jobs=1` rule for stdin drivers, sensitivities named by
+  their actual override (`"advance": true`), guardrails on the difference of arm means, an ordered verdict rubric.
+- **Evidence**: synthetic fixture runs (20 seeds); `SKILL.md` "Default route" and "Procedure" steps 4–5.
+
+### D accuracy
+
+- **Observed → expected → proposed**: 15 findings, reproduced with synthetic probes. Applied:
+  - simulator: activity requires `0 ≤ today − last ≤ 7` (a future session counted as active); `held_empty`
+    excludes answer-cap-0 sessions; `backlog_end`/`due_next28` at the nominal horizon; `merged` materializes and
+    validates nested defaults, rejects unknown `protect` sections and `applied` without `fuzz` (an unfuzzed
+    applied run moved a due by 25 days while reporting `dc` 24);
+  - exporter: one Reading text in two modes charges once; sessions after the last answer are ignored; an unknown
+    Words stack raises before content is read; Words levels use the authored `kanji` list;
+  - `c2_jvm_xcheck.py`: runs the candidate's own merged policy (`--policy`), prints it and the evaluator revision,
+    compares fields strictly (missing ≠ null, boolean ≠ number) and exits 2, not 1, when the run itself fails.
+    The strict rerun exposed a real defect in the Python reference: a history row with an invalid prompt type must
+    yield `tu` (spec §5.2). Fixed; seeds 0–4, both arms, zone `+09:00` and `null`: 329 rows, 0 mismatches;
+  - `c2_export_check.py`: requires captures, never passes with check failures, numbers strata `s1..sN` so distinct
+    sources no longer overwrite each other, and reports truncation that prevents qualification as inconclusive;
+  - skill text: M1/M2/M3 apply to older reviews only; definitions of `deferred_*`, `intro_total`, `lapse_exp`,
+    `single_section_days`, `backlog_mean`, `rep_est` (depends on `evidence`) and `↔` (item ID, not sentence); the
+    extra-practice deferral exception; export-format and telemetry-adapter status; an ordered rubric.
+- **Evidence**: tests `test_sessions_after_the_cutoff_are_not_activity`,
+  `test_held_empty_counts_only_sessions_that_would_have_answered`, `test_end_metrics_use_the_nominal_horizon`,
+  `test_merged_records_nested_defaults_and_rejects_unsound_combinations`,
+  `test_reading_texts_in_two_modes_charge_once`, `test_word_level_fallback_uses_the_authored_kanji_list`,
+  `test_unknown_word_stack_raises_without_word_content`, `test_history_without_a_valid_prompt_type_is_unknown`,
+  `test_compare_requires_present_fields_of_the_same_type`, `test_unreadable_inputs_exit_2_not_1`,
+  `test_main_runs_and_reports_the_given_policy`, `test_concept_rows_need_one_valid_capture`,
+  `test_failures_never_pass`, `test_distinct_sources_are_distinct_strata_without_naming_them`,
+  `test_truncation_that_prevents_qualification_is_inconclusive`.
+- **Decision pending (owner)**: C2 decisions use UTC dates, but qualification (model and export checker) still
+  groups by the ledger's local dates. The skill and the checker (`date_basis: local_ledger`) disclose this
+  approximation; switching qualification to UTC windows needs an owner decision and a ledger mapping.
+
+### E privacy
+
+- **Observed → expected → proposed**: the export checker could echo unvalidated payload values and arbitrary
+  `kind` strings; the JVM cross-check could relay child-process output; the tools could overwrite files or write
+  derived worlds inside the repository; tracebacks can quote item IDs. Expected: output that is safe to quote by
+  construction. Applied: whitelisted kinds and validated fields only, no child output on JVM failure,
+  `--overwrite`/`--allow-repo-output` guards, and a skill rule to summarise rather than paste tracebacks.
+- **Evidence**: tests `test_unvalidated_values_are_not_echoed`,
+  `test_payload_and_sequence_violations_are_codes_not_values`, `test_jvm_failure_does_not_echo_child_output`,
+  `test_outputs_refuse_overwrites_and_the_repository`.

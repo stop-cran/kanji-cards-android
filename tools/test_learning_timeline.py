@@ -27,6 +27,8 @@ def dump(data, path: str) -> None:
 
 def write_fixture(root: str) -> tuple[str, str]:
     """A tiny made-up content tree and export covering all four allowance sections."""
+    if os.path.isdir(root) and os.listdir(root):
+        raise SystemExit("refusing to write the fixture into the non-empty directory %s" % root)
     content, export = os.path.join(root, "content"), os.path.join(root, "export")
     for d in ("kanji", "words", "grammar", "counters"):
         os.makedirs(os.path.join(content, d), exist_ok=True)
@@ -359,6 +361,267 @@ class LearningTimelineTest(unittest.TestCase):
         dump(settings, os.path.join(export, "settings.json"))
         with self.assertRaises(ValueError):
             build_world(export, content, window_days=14, utc_offset_min=0)
+
+    def test_exporter_refuses_unknown_grammar_scopes(self):
+        export, content = write_fixture(os.path.join(self.tmp.name, "badgrammar"))
+        with open(os.path.join(export, "settings.json"), encoding="utf-8") as f:
+            settings = json.load(f)
+        settings["grammarNew:" + REPO] = "n9"
+        dump(settings, os.path.join(export, "settings.json"))
+        with self.assertRaises(ValueError):
+            build_world(export, content, window_days=14, utc_offset_min=0)
+
+    def test_shadow_identity_is_checked_per_seed(self):
+        import learning_timeline_sim as S
+        self.assertIsNone(S.shadow_mismatches(self.world, merged({}), 2))
+        shadow = merged({"c7d0": {"arm": "shadow", "legacy_verified": True}, "fuzz": True})
+        self.assertEqual(S.shadow_mismatches(self.world, shadow, 2), [])
+        real = S._schedule
+        S._schedule = lambda args: json.dumps(sorted(args[1])) + str(args[2])
+        try:
+            self.assertEqual(S.shadow_mismatches(self.world, shadow, 2), [0, 1])
+        finally:
+            S._schedule = real
+
+    # ----- accuracy review D on 902d23d (docs/skill-lessons.md) -----
+    def test_reading_texts_in_two_modes_charge_once(self):
+        def edit(export, _):
+            path = os.path.join(export, "review_log.json")
+            with open(path, encoding="utf-8") as f:
+                log = json.load(f)
+            t = max(r["atMs"] for r in log) - 3_600_000
+            for i, mode in enumerate(("ReadOpen", "ReadClosed")):
+                log.append(dict(id=len(log) + 1, sourceId=REPO, stack="reading-texts", kanji="text-1", mode=mode,
+                                reading="", grade=3, atMs=t + i, sessionId=0, previousReadingStarted=0))
+            dump(log, path)
+        self.assertEqual(len(self.variant("reading2", edit)["external_intros"]), len(self.world["external_intros"]) + 1)
+
+    def test_sessions_after_the_cutoff_are_not_activity(self):
+        def edit(export, _):
+            path = os.path.join(export, "study_sessions.json")
+            with open(path, encoding="utf-8") as f:
+                sessions = json.load(f)
+            last = max(s["startedAtMs"] for s in sessions)
+            sessions.append(dict(sourceId=REPO, stack="counters", mode="CounterChoose", extra=False, answered=0,
+                                 startedAtMs=last + 4 * DAY_MS, endReason="Abandoned"))
+            dump(sessions, path)
+        self.assertEqual(self.variant("future", edit)["last_session_day"], self.world["last_session_day"])
+        sim = Sim(self.world, {"allowance": {"policy": "P2", "d0": 2}}, 0)
+        now = self.world["start_ms"] + 30 * DAY_MS
+        now -= (sim.hour(now) - 10) * 3_600_000
+        today = sim.day(now)
+        sim.section_intro_day = {"kanji": today, "grammar": today - 3}
+        sim.last_session_day = {"kanji": today, "grammar": today + 4}
+        self.assertEqual(sim.held("kanji", now, 10), 0)
+        sim.last_session_day["grammar"] = today - 1
+        self.assertGreater(sim.held("kanji", now, 10), 0)
+
+    def test_held_empty_counts_only_sessions_that_would_have_answered(self):
+        def held_empty(world):
+            sim = Sim(world, {"allowance": {"policy": "P2"}}, 0)
+            sim.held = lambda section, now, total: 99
+            return sum(v for k, v in metrics(sim.run()).items() if k.endswith(".held_empty"))
+        self.assertGreater(held_empty(self.world), 0)
+        silent = copy.deepcopy(self.world)
+        for s in silent["sessions"]:
+            s["answered"] = 0
+        self.assertEqual(held_empty(silent), 0)
+
+    def test_merged_records_nested_defaults_and_rejects_unsound_combinations(self):
+        p = merged({"deferral": {"section": "counters", "hours": 48}, "c7d0": {"arm": "shadow"}})
+        self.assertEqual(p["deferral"], {"section": "counters", "hours": 48, "override": 0.5, "max_late_days": None})
+        self.assertEqual(p["c7d0"], {"arm": "shadow", "legacy_verified": False})
+        with self.assertRaises(ValueError):
+            merged({"c7d0": {"arm": "applied"}})          # dc is a fuzzed delta: applying it needs fuzz
+        self.assertEqual(merged({"c7d0": {"arm": "applied"}, "fuzz": True})["c7d0"]["arm"], "applied")
+        with self.assertRaises(ValueError):
+            merged({"allowance": {"policy": "P2", "protect": ["listening"]}})
+        with self.assertRaises(ValueError):
+            merged({"deferral": {"hours": 48}})
+
+    def test_word_level_fallback_uses_the_authored_kanji_list(self):
+        def edit(export, content):
+            with open(os.path.join(content, "words", "w9.md"), "w", encoding="utf-8") as f:
+                f.write("---\nword: 山\nkanji: [一]\ntags: [noun]\n---\nbody\n")
+            with open(os.path.join(content, "words", "w8.md"), "w", encoding="utf-8") as f:
+                f.write("---\nword: 一\ntags: [noun]\n---\nbody\n")
+        ids = {it["id"] for d in self.variant("wordlevel", edit)["decks"] if d["id"] == "words-n5:WordJpEn" for it in d["items"]}
+        self.assertIn("w9", ids)          # authored 一 (N5), although the written 山 is N4
+        self.assertNotIn("w8", ids)       # no authored kanji and no jlpt: only in words-all
+
+    def test_unknown_word_stack_raises_without_word_content(self):
+        def edit(export, content):
+            for f in os.listdir(os.path.join(content, "words")):
+                os.remove(os.path.join(content, "words", f))
+            path = os.path.join(export, "settings.json")
+            with open(path, encoding="utf-8") as f:
+                settings = json.load(f)
+            settings["wordStack"] = "words-unknown"
+            dump(settings, path)
+        with self.assertRaises(ValueError):
+            self.variant("nowords", edit)
+
+    def test_end_metrics_use_the_nominal_horizon(self):
+        sim = self.run_sim()
+        horizon = self.world["start_ms"] + 2 * self.world["cycle_days"] * DAY_MS
+        self.assertEqual(sim.horizon, horizon)
+        sim.end = horizon - 2 * DAY_MS
+        keys = [k for k, x in sim.state.items() if sim.section_of_key.get(k[0]) == "kanji" and x and x.get("phase", "New") != "New"]
+        for i, k in enumerate(keys):
+            sim.state[k] = dict(sim.state[k], due=horizon + (27.5 if i == 0 else 40) * DAY_MS)
+        self.assertEqual(metrics(sim)["kanji.due_next28"], 1)
+        self.assertEqual(metrics(sim)["kanji.backlog_end"], 0)
+
+    # ----- review findings on 902d23d (docs/skill-lessons.md) -----
+    def variant(self, name: str, edit) -> dict:
+        export, content = write_fixture(os.path.join(self.tmp.name, name))
+        edit(export, content)
+        return build_world(export, content, window_days=14, utc_offset_min=0)
+
+    def test_empty_quiz_readings_mean_no_reading_questions(self):
+        def edit(_, content):
+            with open(os.path.join(content, "kanji", "k4e8c.md"), "w", encoding="utf-8") as f:
+                f.write("---\nkanji: 二\ntags: [jlpt-n5]\nonyomi: [に]\nquizOnyomi: []\nkunyomi: [ふた.つ]\n---\nbody\n")
+        w = self.variant("emptyquiz", edit)
+        ids = {it["id"] for d in w["decks"] if d["mode"] == "KanjiReadings" for it in d["items"] if it["key"].endswith("KanjiOn")}
+        self.assertNotIn("二/に", ids)
+        self.assertIn("一/いち", ids)
+
+    def test_every_new_reading_charges_the_allowance(self):
+        def edit(_, content):
+            with open(os.path.join(content, "kanji", "k4e8c.md"), "w", encoding="utf-8") as f:
+                f.write("---\nkanji: 二\ntags: [jlpt-n5]\nonyomi: [に, じ]\nkunyomi: [ふた.つ]\n---\nbody\n")
+        w = self.variant("tworeadings", edit)
+        on = [it for d in w["decks"] if d["id"] == "jlpt-n5:KanjiReadings" for it in d["items"] if it["id"].startswith("二/")]
+        self.assertEqual(len(on), 3)
+        self.assertEqual(len({it["charge"] for it in on}), 3)
+        self.assertTrue(all(it["charge"] for it in on))
+
+    def test_week_plan_defaults_to_the_app_default(self):
+        def edit(export, _):
+            path = os.path.join(export, "settings.json")
+            with open(path, encoding="utf-8") as f:
+                s = json.load(f)
+            del s["weekPlan"]
+            dump(s, path)
+        self.assertEqual(self.variant("noweek", edit)["allowance"]["week"], "FFFFFLL")
+
+    def test_out_of_scope_counter_reviews_are_not_served(self):
+        def edit(export, content):
+            dump(dict(id="hai", level=4, counter="杯", cards=[dict(id="hai-0", text="{}", en="cups")]),
+                 os.path.join(content, "counters", "hai.json"))
+            path = os.path.join(export, "review_state.json")
+            with open(path, encoding="utf-8") as f:
+                st = json.load(f)
+            st.append(dict(sourceId=REPO, stack="counters", kanji="hai-0", mode="CounterChoose", reading="", phase="Review",
+                           stability=3.0, difficulty=5.0, reps=2, lapses=0, lastReviewMs=T0, dueMs=T0 + DAY_MS))
+            dump(st, path)
+        w = self.variant("counterscope", edit)
+        sim = Sim(w, None, 0)
+        deck = next(d for d in w["decks"] if d["id"] == "counters:CounterChoose")
+        seen, fresh = sim.split(deck)
+        self.assertNotIn("hai-0", {it["id"] for it in seen + fresh})
+        self.assertTrue({it["id"] for it in seen} & {"hon-0", "hon-1", "hon-2", "hon-3"})
+
+    def test_counter_labels_distinguish_cards(self):
+        for d in self.world["decks"]:
+            if d["section"] == "counters":
+                labels = [it["label"] for it in d["items"]]
+                self.assertEqual(len(labels), len(set(labels)), d["id"])
+
+    def test_world_records_provenance(self):
+        self.assertEqual(self.world["provenance"], dict(content_commit=None, export_format=None, events_truncated=None))
+        w = self.variant("manifest", lambda export, _: dump(dict(formatVersion=10, eventsTruncated=False),
+                                                            os.path.join(export, "export_manifest.json")))
+        self.assertEqual(w["provenance"]["export_format"], 10)
+        self.assertIs(w["provenance"]["events_truncated"], False)
+
+    def test_full_day_allowance_rounds_half_up_like_kotlin(self):
+        sim = Sim(copy.deepcopy(self.world), None, 0)
+        sim.w["allowance"] = dict(base=5, week="FFFFFFF", min_capacity=40)
+        sim.due_count = lambda now: 60
+        sim.capacity = lambda today: 40
+        self.assertEqual(sim.allowance(self.world["start_ms"] + DAY_MS)[0], 3)     # 5 × 0.5 = 2.5 → 3
+
+    def test_unknown_policies_are_rejected(self):
+        for bad in ({"allowance": {"policy": "P3"}}, {"alowance": {"policy": "P2"}}, {"c7d0": {"arm": "aplied"}},
+                    {"answers": "M4"}, {"attendance": "A3"}):
+            with self.assertRaises(ValueError, msg=bad):
+                merged(bad)
+        merged({"allowance": {"policy": "P2", "share": 0.1}, "c7d0": {"arm": "applied"}, "fuzz": True, "answers": "M3"})
+
+    def test_paired_reports_sign_counts_and_relative_change_of_means(self):
+        from learning_timeline_sim import paired
+        d = paired([{"x": 1}, {"x": 2}, {"x": 3}, {"x": 0}], [{"x": 1}, {"x": 1}, {"x": 5}, {"x": 0}])["x"]
+        self.assertEqual((d["up"], d["down"], d["same"]), (1, 1, 2))
+        self.assertAlmostEqual(d["rel"], (6 / 4 - 7 / 4) / (7 / 4))
+        self.assertIsNone(paired([{"x": 1}], [{"x": 0}])["x"]["rel"])
+
+    def test_sessions_never_start_before_the_previous_one_ended(self):
+        w = copy.deepcopy(self.world)
+        w["sessions"] = sorted(w["sessions"] + [dict(s) for s in w["sessions"]], key=lambda s: s["t"])
+        sim = Sim(w, None, 0).run()
+        ts = [r["t"] for r in sim.records]
+        self.assertEqual(ts, sorted(ts))
+        self.assertGreaterEqual(sim.end, ts[-1])
+
+    def test_answers_after_midnight_belong_to_the_next_day(self):
+        w = copy.deepcopy(self.world)
+        s = max(w["sessions"], key=lambda s: s["answered"] or 0)
+        s["t"] = (s["t"] // DAY_MS + 1) * DAY_MS - 30_000          # offset 0: 23:59:30 local
+        sim = Sim(w, None, 0).run()
+        crossing = [r for r in sim.records if r["t"] % DAY_MS < 60_000]
+        self.assertTrue(crossing, "no answer crossed midnight")
+        for r in sim.records:
+            self.assertEqual(r["day"], sim.day(r["t"]))
+        for x in sim.sessions:
+            self.assertEqual(x["charged"], sum(r["charged"] for r in x["recs"]))
+
+    def test_observed_gap_uses_the_last_introduction_before_the_window(self):
+        start = T0 + 40 * DAY_MS
+        lo = start - 28 * DAY_MS
+        deck = dict(id="counters:CounterChoose", section="counters",
+                    items=[dict(key="counters|CounterChoose", id=i, charge="C|" + i) for i in "ab"])
+        w = dict(start_ms=start, cycle_days=28, utc_offset_min=0, decks=[deck],
+                 history=[dict(t=lo - 5 * DAY_MS, key="counters|CounterChoose", item="a", ok=True),
+                          dict(t=lo + 10 * DAY_MS, key="counters|CounterChoose", item="b", ok=True)],
+                 sessions=[dict(t=lo + 2 * DAY_MS, deck=deck["id"]), dict(t=lo + 10 * DAY_MS, deck=deck["id"])],
+                 last_intro_day={"counters": (lo + 10 * DAY_MS) // DAY_MS})
+        self.assertEqual(observed(w)["counters.gap_mean"], 3.5)
+
+    def test_outputs_refuse_overwrites_and_the_repository(self):
+        from learning_timeline_sim import guard_output
+        here = os.path.dirname(os.path.abspath(__file__))
+        with self.assertRaises(SystemExit):
+            guard_output(os.path.join(here, "world-private.json"))
+        guard_output(os.path.join(here, "world-private.json"), allow_repo=True)
+        existing = os.path.join(self.tmp.name, "existing.json")
+        dump({}, existing)
+        with self.assertRaises(SystemExit):
+            guard_output(existing)
+        guard_output(existing, overwrite=True)
+        guard_output(os.path.join(self.tmp.name, "new.json"))
+        busy = os.path.join(self.tmp.name, "busy")
+        os.makedirs(busy)
+        dump({}, os.path.join(busy, "keep.json"))
+        with self.assertRaises(SystemExit):
+            write_fixture(busy)
+
+    def test_clis_label_modelled_output_and_print_every_non_ok_fit(self):
+        import contextlib
+        import io
+        import learning_timeline_export
+        import learning_timeline_sim
+        export, content = write_fixture(os.path.join(self.tmp.name, "cli"))
+        out = os.path.join(self.tmp.name, "cli", "world.json")
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            learning_timeline_export.main([export, content, out, "--window-days", "14", "--utc-offset-min", "0"])
+            learning_timeline_sim.main([out, "--seeds", "1"])
+        text = buf.getvalue()
+        self.assertRegex(text, r"grammar: sparse \(n=\d+\)")
+        self.assertIn("content commit: none", text)
+        self.assertIn("## P0 MODELLED", text)
 
 
 if __name__ == "__main__":

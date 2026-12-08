@@ -153,6 +153,14 @@ class Status(unittest.TestCase):
         for kw, want in cases:
             self.assertEqual(c.decide(ev_row(e, **kw))["rs"], want, kw)
 
+    def test_history_without_a_valid_prompt_type_is_unknown(self):
+        # C2-POLICIES §5.2: an invalid promptType anywhere in the target history is `tu`, even with detailOk
+        # (found by the strict JVM cross-check on 6779d23).
+        T = 1000 * DAY + 12 * 3_600_000
+        for pt in (None, "listen"):
+            hist = [["Grammar", T - 9 * DAY, 3, pt, True], ["Grammar", T - 5 * DAY, 3, "choose", True]]
+            self.assertEqual(c.decide(ev_row(self.established(), targetHistory=hist))["rs"], "tu", pt)
+
     def test_payload_nulls_follow_reason_rows(self):
         gr = c.decide(ev_row(self.established(), grade=2))
         self.assertEqual((gr["rs"], gr["a"], gr["fa"], gr["dc"], gr["da"]), ("gr", None, None, 0, 0))
