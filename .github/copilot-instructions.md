@@ -91,8 +91,11 @@ One GitHub issue per work item (file it, get an independent review of the plan, 
 unit tests, check the UI on the emulator, update `docs/DESIGN.md`, commit with the Co-authored-by trailer, push, close the issue with the
 commit. Say plainly what was not tested on a real device. Release build: `assembleRelease`.
 
-Code review: use read-only reviewers on the uncommitted diff, one per feature so each has a bounded scope, and give each the intent plus
-the neighbouring implementation to compare against. Adjudicate findings yourself: a reviewer's claim about direction or sign semantics
+Code review: give each feature at least one bounded read-only review. Select all applicable specialist profiles using
+[the review-facet routing table](agents/README.md); use its handoff/report contract, including intent, a fixed diff snapshot
+and neighbouring implementation. Record facet selection, coverage gaps and adjudication on the issue. Review the uncommitted
+snapshot, then confirm the commit contains that same reviewed content; changes require renewed review.
+Adjudicate findings yourself: a reviewer's claim about direction or sign semantics
 (left/right, clockwise, up/down on a y-down screen) must be checked against a concrete example before acting. If the claim is only
 ambiguous wording, reword the user-facing text instead of flipping the logic.
 
@@ -101,7 +104,8 @@ its gates pass. Do not leave it on a branch "pending a merge decision": unmerged
 Before the gates, rebase the branch onto the current `main`, signed as stop-cran. Any later change to the head, including a
 rebase, reruns gates 2-4.
 1. The issue plan was reviewed independently and the outcome was posted.
-2. The diff got the read-only code review above. Every finding is fixed or rejected with a stated reason.
+2. The diff got the read-only facet review above (generic fallback where no facet applies). Every finding is fixed or rejected
+   with a stated reason; missing review inputs are reported, not counted as a clean review.
 3. The prescribed validation passed: the full local CI command, the native/emulator checks the change calls for, and the
    corpus-dependent tests (`RealContentTest`, `RareHanTest`) with a sibling `learning-japanese` checkout. Without that checkout
    they skip silently, so a local green run is not CI parity. Docs-only changes skip this step.

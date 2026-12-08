@@ -23,6 +23,14 @@ usage, confusable kanji and word families, kept in a GitHub repo that the app pu
 6. **Never trust simulated tuning alone.** Matcher thresholds were first tuned on simulated hands; real exported drawings are fixtures
    (`RealDrawingsTest`). Prefer adding real fixtures over adjusting numbers blindly.
 
+### Review ownership
+
+The merge-policy code-review gate uses bounded read-only reviewers selected by changed behavior,
+including cross-cutting effects. The [facet profiles and routing contract](../.github/agents/README.md)
+own selection and handoff details; the maintainer adjudicates findings and records decisions on the
+work item's issue. Profiles point to existing behavioral authorities instead of maintaining a second
+set of invariants. Specialist review does not replace execution evidence or the other merge gates.
+
 ### Local crash reports
 
 The main process installs a synchronous uncaught-exception handler in `Application.attachBaseContext`, before providers and normal
