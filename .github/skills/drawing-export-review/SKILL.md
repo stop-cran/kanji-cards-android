@@ -5,27 +5,30 @@ description: Review a learner's exported Kana drawings (Kanji records are triage
 
 # Drawing export review
 
-Use this when a learner reports that drawing grading felt wrong or unhelpful (too strict, too lax, unclear feedback),
-when changing `core/draw` tolerances or kana references, or when the export format changes (#168, #174). Read
-`docs/DESIGN.md` section 6 first: it owns the schema, grading rules and their rationale.
-
 ## Goal, deliverable and boundaries
 
 - Goal: decide, per reported symptom, whether the matcher's verdict was right, and if not, what minimal change to the
   tolerance, reference or feedback fixes it without making another case too lax.
 - Deliverable: an issue comment with aggregates (counts per target/issue type, before/after verdicts, named synthetic
   cases) plus a proposed change; private overlays are shown to the owner only on request.
+  The helper replays **Kana only**; Kanji require separate content-reference investigation and are reported as a coverage gap.
 - Boundaries: raw learner drawings, renders and replay output are private. They never enter the repository, issues,
   PRs, commits or fixtures without the owner's (stop-cran) explicit approval. Synthetic drawings may be committed.
+
+The numbered route below is a default, not an exhaustive list of permitted actions. A missing instruction is not a
+prohibition: deviate within the boundaries when needed, and report what changed and why.
+Use it for disputed grading, tolerance/reference/feedback changes, or export-format changes (#168, #174).
+Read `docs/DESIGN.md` section 6 first; it owns the schema, grading rules and rationale.
 
 ## 1. Locate and unpack
 
 1. The export is a ZIP from Settings > Handwriting data > Export saved drawings (`kanji-drawings-<date>.zip`). It is
-   usually on the phone (`Internal storage\Download`, Windows MTP: `Shell.Application` `NameSpace(17)`, the item whose
-   Type is `Mobile Phone`, first storage, `Download`) or already in `%USERPROFILE%\Downloads`. Ask if neither has it.
+   usually on the phone (`Internal storage\Download`) or already in `%USERPROFILE%\Downloads`.
+   Copy it from the phone's Download folder; ask the owner if it is unavailable.
 2. Copy it into the session's private `files/` directory (outside the Git work tree). Never unzip into the repository.
-3. One JSON per attempt. Count records by `kana` present/absent, `kana.trace`, `kana.mode`, `outcome` and target before
-   reading any drawing, so you know what the export can and cannot say.
+3. One JSON per attempt. Before inspecting individual drawings, read the replay's `EXPORT INVENTORY`
+   (Kana context, trace, mode, outcome and target counts, before eligibility filtering). With `ONLY` unset it covers
+   the full export; malformed JSON/records are named separately. These are basic diagnostics, not a complete schema validator.
 
 ## 2. Triage records against the schema
 
@@ -38,30 +41,56 @@ Schema (DESIGN section 6, `app/.../data/DrawingLog.kt`): legacy `kanji` holds th
 - `kana.trace = true` is tracing over a guide, not unaided handwriting: exclude it from tolerance evidence and fixtures.
 - An empty `reference` means a missing asset, not a perfect drawing: report it as a data problem.
 - A saved verdict is what the app said at the time, not ground truth. Compare it with a replay through current code.
-- Unknown fields or values mean the export is newer than your reader: update the reader, not the data.
+- Unknown fields or values can mean a newer export or malformed input: investigate/update the reader, not the data.
 
 ## 3. Replay and render
 
 Replay every non-trace Kana record and the committed synthetic set through the current matcher
-(`$env:JAVA_HOME` = the JDK 17 path, see `docs/PLAN.md`):
+(JDK 17; Python 3.9+ with Pillow for rendering). Set `$exportZip` to the actual copied filename:
 
 ```powershell
-[Console]::OutputEncoding=[Text.Encoding]::UTF8; $env:JAVA_TOOL_OPTIONS='-Dfile.encoding=UTF-8'
+$jdk17 = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -Filter 'jdk-17*' |
+    Sort-Object Name -Descending | Select-Object -First 1
+if (-not $jdk17) { throw 'Set JAVA_HOME to an installed JDK 17 before continuing' }
+$env:JAVA_HOME = $jdk17.FullName
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$env:JAVA_TOOL_OPTIONS = '-Dfile.encoding=UTF-8'
+python -c "import sys; assert sys.version_info >= (3, 9); import PIL; print(PIL.__version__)"
+$privateDir = Join-Path $env:TEMP ("drawing-review-" + [guid]::NewGuid())
+$exportZip = Join-Path $env:USERPROFILE 'Downloads\kanji-drawings-YYYYMMDD-HHMMSS.zip'
 .\gradlew.bat -PcoreOnly -I .github\skills\drawing-export-review\scripts\replay.init.gradle :core:drawingReplay `
-    -PreplayOut=<private dir> -PreplayExport=<private dir>\kanji-drawings-<date>.zip -q
-python .github\skills\drawing-export-review\scripts\render_overlay.py <private dir> <private dir>\sheet.png <id> <id> ...
+    "-PreplayOut=$privateDir" "-PreplayExport=$exportZip" -q
+Get-Content (Join-Path $privateDir 'replay.txt') -Encoding UTF8
+$ids = @('が-ok-1') # Replace with actual labels from replay.txt.
+python .github\skills\drawing-export-review\scripts\render_overlay.py "$privateDir" (Join-Path $privateDir 'sheet.png') @ids
 ```
 
+If the import preflight reports missing Pillow, install it with
+`python -m pip install -r .github\skills\drawing-export-review\scripts\requirements.txt`, then retry.
+For another JDK location, set `JAVA_HOME` explicitly instead of the discovery lines.
+
 - `replay.txt` lists, per drawing, the saved issues, the legacy whole-drawing verdict and the component verdict
-  (`matchComponents`), and flags a captured `reference` that differs from the current `KanaReference.compose`. It ends
-  with skip and note counts by reason (trace, Kanji target, no `kana` field but a Kana target (replayed, trace unknown),
-  missing or empty captured reference, reference differs, no current reference). `$env:ONLY='id1,id2'` narrows the run
-  (export ids are ZIP entry file names including `.json`; counts cover only the selected ids); clear it afterwards
-  (`Remove-Item Env:ONLY`). The task refuses an output directory inside this work tree.
-- `overlay.json` holds the exact reference and the raw (not regularised) drawn strokes mapped through `MatchResult.fit`,
+  (`matchComponents`), and flags a captured `reference` that differs from the current `KanaReference.compose`.
+  Both replay verdicts are **matcher-only**, not `DrawGrader` outcomes: ML Kit and the recognition gate are not replayed.
+- Skipped: trace attempts, no Kana reference (Kanji or unknown target), unsupported Kana context and malformed records.
+  Replayed with a note: no Kana context (trace unknown), missing/empty captured reference, or reference mismatch.
+  Unknown top-level/Kana keys and unknown outcomes produce warnings; review them before drawing conclusions.
+- `ONLY` narrows the run: `$env:ONLY='id1,id2'`. Export IDs are ZIP entry basenames including `.json`; synthetic IDs
+  and renderer IDs are labels at the start of `replay.txt` entries. Counts cover only selected IDs; unknown IDs warn.
+  Clear the filter afterwards with `Remove-Item Env:ONLY`. Omit renderer IDs to render all (avoid for large exports).
+- Replay output must be an absolute directory outside **every Git work tree**, including other checkouts.
+  Replay and renderer refuse existing output files; choose a fresh run directory/PNG, never weaken the refusal.
+- `overlay.json` holds the **current composed reference, not the captured historical reference**, and raw
+  (not regularised) drawn strokes mapped through `MatchResult.fit`,
   which for kana is the main glyph's own base frame. The renderer draws the reference in grey and numbered, coloured
   drawn strokes with start dots. It approximates the app's aligned overlay on Mistakes (which shows regularised strokes);
   judge Placement verdicts in this glyph frame, where a misplaced mark or small kana stays visibly off.
+  A reference mismatch means this overlay cannot establish how the original reference graded the sample.
+  Overlay coordinates are rounded to 0.1 reference units; matcher inputs are not rounded.
+  Typed current issues (0-based indexes), matcher clean states and reference provenance accompany each overlay.
+  `replay.txt` ends with clean-state cross-tabs and issue-occurrence totals; issues are not rejected-drawing counts.
+  The renderer wraps complete verdicts and IDs; outlying strokes expand the view uniformly with an explicit label,
+  keeping the reference box visible rather than cropping a placement error or fitting it away.
 - Kanji records are skipped by the replay (their reference comes from the content repository). Replaying them with the
   captured `reference`, as `RealDrawingsTest` does, is a follow-up.
 - Look at the images yourself before concluding. Describe a position by an unambiguous reference ("the end of stroke 2
@@ -113,9 +142,15 @@ direction is covered too:
   repository instructions, an emulator check of the answer screen (Mistakes outcome) on API 35 and API 29, and the
   review facets the change touches (core logic, `review-localization` for strings, `review-ui-state` for the screen).
 
+For an export-field change: update `DrawingLog`'s writer and replay's reader/known-key list together, keep an old
+record without the field parsing in `DrawingLogTest` and `ReplayChecks`, add a new-record round-trip case,
+document the meaning/default in DESIGN section 6, and review whether the field reveals additional private data.
+Do not make an optional field required in old records.
+
 ## Invariants
 
-- Grading uses raw points and the exact reference; display jitter, brush smoothing and the aligned overlay are display only.
+- Pass raw points and the unjittered reference into the matcher. Matcher regularisation is part of grading;
+  brush smoothing, jitter and overlay fitting are display only.
 - Export changes are additive: never rename or repurpose a field (`kanji` stays the target for Kana too); new fields are
   nullable with defaults so old exports still parse. Update DESIGN section 6 and this skill with every schema change.
 - Kana trace attempts never become unaided evidence or fixtures; voiced-mark reference strokes are kept.
@@ -129,4 +164,26 @@ direction is covered too:
 ## Lessons
 
 Problems found while using this skill go to `docs/skill-lessons.md` (observed, expected, proposed, evidence anchor,
-owner decision, outcome).
+owner decision and reason, applied/pending outcome, and `later_effect`). The repository owner decides proposals;
+the log is discoverable from `.github/copilot-instructions.md`. If you cannot write there, hand the entry to the
+owner and say **not saved**.
+
+## Failures and report
+
+| Observation | Action |
+| --- | --- |
+| Correct privacy/overwrite refusal | Choose a fresh private destination; do not weaken the guard. |
+| Malformed record or unknown schema warning | Keep its ID/reason in the private report; update the reader before using that record as evidence. |
+| Missing asset or unsupported context | Report the coverage gap, not a clean verdict. |
+| Unknown command/runtime failure | Preserve the command, exit status and observation; do not invent a cause or report success. |
+
+The issue report separates verified results from hypotheses, names unperformed checks and deviations with reasons,
+and gives observed -> expected -> proposed for each discrepancy. Anchor private details in the private replay rows/IDs;
+public comments contain aggregates and code/test anchors only. Check all reported counts and examples against artifacts.
+
+Adapter checks: `python -m unittest discover -s .github\skills\drawing-export-review\scripts -p test_tools.py`
+(also run in CI). `ReplayGuardTest` covers relative paths and another Git checkout.
+`ReplayChecks` compares a synthetic record with `StrokeMatcher.matchComponents` and checks legacy/trace/malformed/
+unknown-field/unknown-ID handling and overwrite refusal. `RenderTest` checks output boundaries and caption widths.
+Asset loading mirrors `KanaStudyViewModel.loadReferences` (including dropping empty glyphs); this is not Android
+asset-loader, ML Kit, historical-reference, full-schema or on-device renderer parity.

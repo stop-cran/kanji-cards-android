@@ -12,6 +12,85 @@ Entry fields:
 - **Outcome**: commit and test for an applied change; otherwise the current state.
 - **Later effect**: what changed in later runs, or `unknown` until observed.
 
+## 2026-12-08 drawing-export-review: output guard checked a different path
+
+- **Observed -> expected -> proposed**: three independent skill reviews reproduced relative replay paths writing
+  inside the checkout. The guard and JavaExec resolved the same string against different working directories.
+  Expected: privacy refusal before any write. Proposed: require an absolute path, resolve it once (including existing
+  junctions), reject ancestors containing `.git`, pass that exact path to the writer, and test the original failure.
+- **Evidence**: reviewed commit `4ae825106a08567ae2e1a6041fd8e61923d004e3`,
+  `scripts/replay.init.gradle`; `ReplayGuardTest.test_relative_output_is_refused_before_writing` failed there because
+  the task exited 0 and wrote 111 synthetic replays to `core/build`, then passed with the fix. No private input was used.
+- **Decision**: confirmed Major; fix under the owner's instruction to reconcile reviews before merging.
+  Protect other Git checkouts too; a synthetic temporary Git checkout verifies that previously unverified route.
+- **Outcome**: applied in the skill's init script and renderer; `ReplayGuardTest` and `RenderTest` cover refusal.
+- **Later effect**: both independent delta reviews of tree `201ae6c` found the original privacy fix sound;
+  reviewer B independently ran all six adapter checks successfully from a disposable archive.
+
+## 2026-12-08 drawing-export-review: commands and prerequisites
+
+- **Observed -> expected -> proposed**: angle-bracket examples were invalid PowerShell, paths were unquoted, and
+  the renderer's Python/Pillow requirements and JDK discovery were missing. Expected a usable Windows route.
+  Proposed: quoted variables, a real synthetic ID, JDK discovery, import preflight and dependency instructions.
+- **Evidence**: clarity review of `SKILL.md` replay example at `4ae8251`; PowerShell parser errors and successful
+  quoted-variable replay; renderer imports Pillow.
+- **Decision**: confirmed Minor; apply under the owner's review-reconciliation instruction.
+- **Outcome**: applied in `SKILL.md`; renderer requirements declared in `scripts/requirements.txt`.
+- **Later effect**: delta reviews of tree `201ae6c` found the revised commands/prerequisites clear; reviewer B
+  independently ran the adapter/renderer checks successfully. Phone acquisition was not exercised.
+
+## 2026-12-08 drawing-export-review: reference and matcher scope
+
+- **Observed -> expected -> proposed**: "exact reference" did not distinguish current from captured references;
+  "raw points" could forbid the matcher's own regularisation. Matcher verdicts could be mistaken for saved
+  `DrawGrader` outcomes. Expected precise evidence limits. Proposed explicit provenance and preprocessing language.
+- **Evidence**: `Replay.kt` composes current references and calls the matcher, not ML Kit; DESIGN section 6.
+- **Decision**: confirmed Minor; clarify without changing grading under the owner's reconciliation instruction.
+- **Outcome**: applied in `SKILL.md` and typed overlay provenance; `ReplayChecks` compares against the core matcher.
+  Historical-reference, ML Kit and native-renderer parity remain unclaimed.
+- **Later effect**: delta reviews of tree `201ae6c` confirmed the clarified provenance and scope distinctions.
+
+## 2026-12-08 drawing-export-review: inventory, schema failures and adapter drift
+
+- **Observed -> expected -> proposed**: inventory/aggregate reporting needed ad hoc code; missing strokes aborted
+  the run without an ID, unknown fields/filters went unnoticed, and the adapter was not compiled in CI.
+  Expected repeatable basic triage and explicit exclusions, not silent clean evidence.
+  Proposed inventory/cross-tabs, typed current issues, named malformed records and warnings, core-parity checks in CI.
+- **Evidence**: usage-value and methodology probes of `Replay.kt` at `4ae8251`; `ReplayChecks` synthetic ZIP cases.
+- **Decision**: confirmed Minor; apply bounded diagnostic checks under the owner's reconciliation instruction.
+  A complete schema validator and Kanji replay remain deferred, explicitly outside the helper's supported scope.
+- **Outcome**: applied in replay and CI; `ReplayChecks` covers trace, legacy, malformed, unknown fields/IDs and core
+  verdict parity. Asset loading drops empty glyphs like the app; no Android asset-loader parity is claimed.
+- **Later effect**: delta reviews of tree `201ae6c` found two remaining Minor edges: unknown synthetic-only filters
+  did not warn, and a duplicate ZIP basename entered aggregate totals before rejection. Both were fixed with
+  `ReplayChecks` regressions: unknown-only and mixed synthetic selections, and a duplicate basename contributing
+  no additional matcher-comparison row/count. The follow-up found that rejected records still inflated
+  "replayed" note counts; notes now increment only after successful replay, with exact count assertions.
+
+## 2026-12-08 drawing-export-review: overwritten outputs and unreadable sheets
+
+- **Observed -> expected -> proposed**: replay/PNG files were silently replaced; captions and outlying geometry
+  overlapped neighbouring tiles. Expected a fresh output and attributable, complete comparisons.
+  Proposed overwrite refusal, measured caption wrapping, independent tiles and a labelled expanded view.
+- **Evidence**: all three reviews of renderer/replay at `4ae8251`; `RenderTest` long-ID/feedback and refusal cases.
+- **Decision**: confirmed Minor; apply under the owner's reconciliation instruction.
+- **Outcome**: exclusive file creation, preflight refusal, complete wrapped verdicts and uniformly expanded outlier
+  views applied. The drawn/reference relationship is preserved; placement errors are not fitted away.
+- **Later effect**: reviewer B independently passed overwrite/caption tests on tree `201ae6c`; native/image
+  equivalence remains unclaimed.
+
+## 2026-12-08 drawing-export-review: route, run report and durable feedback
+
+- **Observed -> expected -> proposed**: no default-route/deviation statement, failure/report contract, owner decision
+  pointer or `later_effect` field. Expected a reusable handoff rather than author-session knowledge.
+  Proposed short route, report/failure and feedback clauses; simplify MTP prose rather than invent a new transfer tool.
+- **Evidence**: methodology/clarity review of `SKILL.md` at `4ae8251`; this log's field contract.
+- **Decision**: confirmed Minor; apply under the owner's reconciliation instruction.
+- **Outcome**: applied in the skill. Unknown failures remain observations; correct refusals require changed inputs,
+  not weakened guards. Reports keep private record IDs/rows out of public comments.
+- **Later effect**: delta review A read this log through the documented instruction/skill route and verified the
+  decision, application and later-effect fields; no Major report/feedback contract defect remained.
+
 ## 2026-12-08 learning-timeline-experiment: stale JVM zone instruction
 
 - **Observed → expected → proposed**: the skill said to pass `UTC` as the JVM zone "until the JVM evaluator also

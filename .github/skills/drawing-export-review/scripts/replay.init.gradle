@@ -1,8 +1,8 @@
 // Gradle init script: adds :core:drawingReplay, which replays exported/synthetic drawings through the current matcher.
 // Usage (from the repository root):
 //   .\gradlew.bat -PcoreOnly -I .github\skills\drawing-export-review\scripts\replay.init.gradle :core:drawingReplay `
-//       -PreplayOut=<private dir> [-PreplayExport=<export.zip>] [-PreplaySynthetic=<drawings.json>]
-// The output directory must be outside the Git work tree: replay output can contain a learner's drawings.
+//       "-PreplayOut=C:\private\new-run" ["-PreplayExport=C:\private\export.zip"]
+// The output directory must be absolute and outside every Git work tree; existing outputs are never replaced.
 gradle.projectsEvaluated {
     def root = gradle.rootProject
     def p = root.project(':core')
@@ -18,15 +18,36 @@ gradle.projectsEvaluated {
         def out = root.findProperty('replayOut')
         def synthetic = root.findProperty('replaySynthetic') ?: new File(p.projectDir, 'src/test/resources/kana-synthetic/drawings.json').absolutePath
         doFirst {
-            if (out == null) throw new GradleException('Pass -PreplayOut=<directory outside this work tree>')
-            def o = new File(out).canonicalFile
-            def r = root.projectDir.canonicalFile
-            if (o.path == r.path || o.path.startsWith(r.path + File.separator)) {
-                throw new GradleException("Refusing to write replay output inside this work tree: $o")
+            if (out == null || !new File(out).isAbsolute()) {
+                throw new GradleException('Pass -PreplayOut as an absolute directory outside every Git work tree')
             }
-            o.mkdirs()
+            def o = new File(out).canonicalFile
+            def ancestor = o
+            while (!ancestor.exists()) ancestor = ancestor.parentFile
+            // Resolve existing junctions/symlinks before checking ancestors, including linked Git worktrees.
+            def real = ancestor.toPath().toRealPath().toFile()
+            o = real.toPath().resolve(ancestor.toPath().relativize(o.toPath())).normalize().toFile()
+            for (def directory = o; directory != null; directory = directory.parentFile) {
+                if (new File(directory, '.git').exists()) {
+                    throw new GradleException("Refusing to write replay output inside a Git work tree: $o")
+                }
+            }
+            ['replay.txt', 'overlay.json'].each { name ->
+                if (new File(o, name).exists()) throw new GradleException("Refusing to overwrite $name in $o")
+            }
+            if (!o.isDirectory() && !o.mkdirs()) throw new GradleException("Cannot create replay directory: $o")
+            setArgs([
+                new File(root.projectDir, 'app/src/main/assets/kana-strokes.json').absolutePath,
+                root.file(synthetic).absolutePath,
+                root.findProperty('replayExport') ? root.file(root.property('replayExport')).absolutePath : '',
+                o.absolutePath
+            ])
         }
-        args new File(root.projectDir, 'app/src/main/assets/kana-strokes.json').absolutePath,
-            synthetic, root.findProperty('replayExport') ?: '', out ?: ''
+    }
+    p.tasks.register('drawingReplayCheck', JavaExec) {
+        dependsOn ss.classesTaskName
+        classpath = ss.runtimeClasspath
+        mainClass.set('ReplayChecks')
+        args new File(root.projectDir, 'app/src/main/assets/kana-strokes.json').absolutePath
     }
 }

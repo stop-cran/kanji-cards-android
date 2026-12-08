@@ -534,6 +534,8 @@ and do not leave the blocker unreported. Content-repository work follows that re
 
 ## Tooling gotchas (Windows / PowerShell)
 
+- Drawing replay must validate and write the same absolute private output path: Gradle init scripts and JavaExec resolve
+  relative paths against different working directories. The skill's guard and synthetic regression tests enforce this.
 - Run Gradle with `$env:JAVA_HOME` set explicitly; new shells don't inherit it.
 - Non-ASCII output from Python/PowerShell needs `$env:PYTHONIOENCODING='utf-8'`.
 - `uiautomator dump` can print `ERROR: null root node returned by UiTestAutomationBridge` yet exit successfully and leave old XML behind.
