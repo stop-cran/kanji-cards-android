@@ -955,8 +955,14 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   indexes against the saved 1-based `refStroke`/`drawnStroke`. Issues also save `part` (a `StrokePart`) and `component` (a
   `ComponentKind`, for `Placement`); both are additive and null in older records. Captured verdicts are diagnostic evidence,
   not proof they were correct.
-  The diagnostic replay is matcher-only (no ML Kit gate), using the current composed reference rather than reconstructing
-  the historical verdict. Its output path is absolute, resolved once and rejected under any Git work tree, including
+  The diagnostic replay uses the current composed Kana reference (matcher-only). Kanji use the captured reference,
+  falling back to current content only when the capture is absent/null; an explicitly empty capture is an ungraded
+  missing-asset gap. Kanji replay calls DrawGrader with saved nullable/empty candidates, not a fresh ML Kit run.
+  Optional LookalikeGate replay is an explicitly labelled all-content-strokes experiment, not accepted-card membership
+  or the historical cache: orphaned/unpublished references may participate. Verify a competitor's accepted-card
+  membership before attributing a new rejection to production grading. Current order variants apply only when that
+  reference matches the chosen one. These limitations accompany the outcome aggregates.
+  Its output path is absolute, resolved once and rejected under any Git work tree, including
   linked checkouts; replay and PNG outputs refuse overwrites. Synthetic adapter/guard/render checks run in CI.
 
 - Drawing keeps the selected brush family (Dot, Chisel, Soft, Ink) from Settings. One subtle randomized look is fixed for each drawing

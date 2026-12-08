@@ -534,6 +534,8 @@ and do not leave the blocker unreported. Content-repository work follows that re
 
 ## Tooling gotchas (Windows / PowerShell)
 
+- Drawing replay's Kanji gate uses current content, not a historical cache; record the content commit and reference
+  provenance before claiming parity. The skill documents the mode/gate switches and aggregate report contract (#177).
 - Drawing replay must validate and write the same absolute private output path: Gradle init scripts and JavaExec resolve
   relative paths against different working directories. The skill's guard and synthetic regression tests enforce this.
 - Run Gradle with `$env:JAVA_HOME` set explicitly; new shells don't inherit it.

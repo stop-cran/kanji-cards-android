@@ -1,6 +1,6 @@
 ---
 name: drawing-export-review
-description: Review a learner's exported Kana drawings (Kanji records are triaged but not replayed), replay them through the current matcher, render fitted overlays, triage records against the export schema, generate synthetic hands, and tune drawing grading, feedback or references without leaking private handwriting.
+description: Review exported Kana and Kanji drawings through the current matcher, optionally replay Kanji grading with saved candidates and LookalikeGate, render fitted overlays, triage the export schema, and balance private evidence with synthetic hands without leaking handwriting.
 ---
 
 # Drawing export review
@@ -11,7 +11,7 @@ description: Review a learner's exported Kana drawings (Kanji records are triage
   tolerance, reference or feedback fixes it without making another case too lax.
 - Deliverable: an issue comment with aggregates (counts per target/issue type, before/after verdicts, named synthetic
   cases) plus a proposed change; private overlays are shown to the owner only on request.
-  The helper replays **Kana only**; Kanji require separate content-reference investigation and are reported as a coverage gap.
+  The helper replays Kana and Kanji; distinguish matcher verdicts from saved-candidate grading and gate coverage.
 - Boundaries: raw learner drawings, renders and replay output are private. They never enter the repository, issues,
   PRs, commits or fixtures without the owner's (stop-cran) explicit approval. Synthetic drawings may be committed.
 
@@ -37,15 +37,19 @@ Schema (DESIGN section 6, `app/.../data/DrawingLog.kt`): legacy `kanji` holds th
 #174 `part`, `component`), `candidates`, and in newer records the exact unjittered `reference` (`referenceBox` = 109),
 `matcher` counts/fit cost and `kana` (script, kana, mode, trace). All new fields are additive and nullable.
 
-- Older records lack `reference`/`kana`: say so and replay them against the current reference instead of guessing.
+- Older records may lack `reference` or `kana`: report each absence. Use the reference-selection rules below rather
+  than guessing historical geometry or whether a context-free Kana attempt was traced.
 - `kana.trace = true` is tracing over a guide, not unaided handwriting: exclude it from tolerance evidence and fixtures.
 - An empty `reference` means a missing asset, not a perfect drawing: report it as a data problem.
 - A saved verdict is what the app said at the time, not ground truth. Compare it with a replay through current code.
 - Unknown fields or values can mean a newer export or malformed input: investigate/update the reader, not the data.
+- For Kanji, a nonempty captured reference takes priority; an absent/null reference falls back to the current content
+  repository's `strokes/<target>.json`. An explicitly empty captured reference is a missing-asset gap: it is not graded
+  and does not fall back. Kana retains current composed-reference replay, noting historical differences.
 
 ## 3. Replay and render
 
-Replay every non-trace Kana record and the committed synthetic set through the current matcher
+Replay every non-trace Kana and Kanji record and the applicable synthetic set through the current matcher
 (JDK 17; Python 3.9+ with Pillow for rendering). Set `$exportZip` to the actual copied filename:
 
 ```powershell
@@ -59,7 +63,7 @@ python -c "import sys; assert sys.version_info >= (3, 9); import PIL; print(PIL.
 $privateDir = Join-Path $env:TEMP ("drawing-review-" + [guid]::NewGuid())
 $exportZip = Join-Path $env:USERPROFILE 'Downloads\kanji-drawings-YYYYMMDD-HHMMSS.zip'
 .\gradlew.bat -PcoreOnly -I .github\skills\drawing-export-review\scripts\replay.init.gradle :core:drawingReplay `
-    "-PreplayOut=$privateDir" "-PreplayExport=$exportZip" -q
+    "-PreplayOut=$privateDir" "-PreplayExport=$exportZip" "-PreplayMode=all" -q
 Get-Content (Join-Path $privateDir 'replay.txt') -Encoding UTF8
 $ids = @('が-ok-1') # Replace with actual labels from replay.txt.
 python .github\skills\drawing-export-review\scripts\render_overlay.py "$privateDir" (Join-Path $privateDir 'sheet.png') @ids
@@ -69,30 +73,46 @@ If the import preflight reports missing Pillow, install it with
 `python -m pip install -r .github\skills\drawing-export-review\scripts\requirements.txt`, then retry.
 For another JDK location, set `JAVA_HOME` explicitly instead of the discovery lines.
 
-- `replay.txt` lists, per drawing, the saved issues, the legacy whole-drawing verdict and the component verdict
+- `replayMode` is `all` (default), `kana`, or `kanji`. All modes inventory selected export records before filtering.
+  `replayContent` defaults to the sibling `..\learning-japanese` repository; pass `-PreplayContent=<path>` for another
+  checkout. Record its commit and whether its strokes/card inventory matches the captured source. Missing content is
+  allowed for captured-only replay without the gate; missing legacy references are counted as coverage gaps.
+  An existing content path must have a valid strokes directory: content/configuration errors fail the run before
+  record processing, rather than being misreported as malformed learner records.
+- For Kana, `replay.txt` lists the saved issues, the legacy whole-drawing verdict and the component verdict
   (`matchComponents`), and flags a captured `reference` that differs from the current `KanaReference.compose`.
-  Both replay verdicts are **matcher-only**, not `DrawGrader` outcomes: ML Kit and the recognition gate are not replayed.
-- Skipped: trace attempts, no Kana reference (Kanji or unknown target), unsupported Kana context and malformed records.
+  Both Kana verdicts are **matcher-only**, not `DrawGrader` outcomes.
+- Kanji use `StrokeMatcher.match` and `DrawGrader.outcome` with the saved candidates (absent/null means recognizer
+  unavailable; `[]` means no recognized candidate). This does not rerun ML Kit. Add `-PreplayGate=true` to run
+  `LookalikeGate` against the current content strokes pool; the default is false and every outcome labels that omission.
+  Gate replay requires a nonempty content strokes directory. This is an **all-strokes experiment**, not production
+  accepted-card membership: orphaned/unpublished stroke files can participate although the app would not consider them.
+  The pool is also not the captured historical cache. Do not attribute a new rejection to production grading until
+  the competing reference's accepted-card membership is verified. Current content order variants apply only when its reference matches the
+  chosen reference; reference mismatches warn and do not borrow its variants. Order variants were not exported.
+- Skipped: trace attempts, unknown targets, mode-filtered records, unsupported Kana context and malformed records.
+  Only a single Han code point without Kana context enters Kanji replay.
   Replayed with a note: no Kana context (trace unknown), missing/empty captured reference, or reference mismatch.
+  The empty-reference replay exception applies only to Kana; Kanji empty references are ungraded gaps as above.
   Unknown top-level/Kana keys and unknown outcomes produce warnings; review them before drawing conclusions.
 - `ONLY` narrows the run: `$env:ONLY='id1,id2'`. Export IDs are ZIP entry basenames including `.json`; synthetic IDs
   and renderer IDs are labels at the start of `replay.txt` entries. Counts cover only selected IDs; unknown IDs warn.
   Clear the filter afterwards with `Remove-Item Env:ONLY`. Omit renderer IDs to render all (avoid for large exports).
 - Replay output must be an absolute directory outside **every Git work tree**, including other checkouts.
   Replay and renderer refuse existing output files; choose a fresh run directory/PNG, never weaken the refusal.
-- `overlay.json` holds the **current composed reference, not the captured historical reference**, and raw
+- `overlay.json` holds the chosen Kanji reference or **current composed Kana reference**, and raw
   (not regularised) drawn strokes mapped through `MatchResult.fit`,
   which for kana is the main glyph's own base frame. The renderer draws the reference in grey and numbered, coloured
   drawn strokes with start dots. It approximates the app's aligned overlay on Mistakes (which shows regularised strokes);
   judge Placement verdicts in this glyph frame, where a misplaced mark or small kana stays visibly off.
-  A reference mismatch means this overlay cannot establish how the original reference graded the sample.
+  A Kana reference mismatch means its overlay cannot establish how the original reference graded the sample.
   Overlay coordinates are rounded to 0.1 reference units; matcher inputs are not rounded.
-  Typed current issues (0-based indexes), matcher clean states and reference provenance accompany each overlay.
-  `replay.txt` ends with clean-state cross-tabs and issue-occurrence totals; issues are not rejected-drawing counts.
+  Typed current issues (0-based indexes), matcher clean states and reference provenance accompany each overlay;
+  Kanji also include the replayed outcome, gate state, explicit experimental pool label and stroke lookalike.
+  `replay.txt` ends with Kana clean-state cross-tabs, Kanji saved-to-current outcome counts, reference-source counts and
+  issue-occurrence totals; issues are not rejected-drawing counts.
   The renderer wraps complete verdicts and IDs; outlying strokes expand the view uniformly with an explicit label,
   keeping the reference box visible rather than cropping a placement error or fitting it away.
-- Kanji records are skipped by the replay (their reference comes from the content repository). Replaying them with the
-  captured `reference`, as `RealDrawingsTest` does, is a follow-up.
 - Look at the images yourself before concluding. Describe a position by an unambiguous reference ("the end of stroke 2
   sits right of the loop"), and check direction claims (left/right, up/down on a y-down screen) on a concrete point.
 
@@ -117,6 +137,8 @@ top-right" (exceptions such as ぐ and で follow from the reference marks), not
 Private drawings cover what one learner did, mostly cases that felt too strict. Before tuning, make sure the opposite
 direction is covered too:
 
+For **Kana**, use an isolated human-knowledge route:
+
 1. Spawn an isolated subagent (nested session) with only: the target list, the format defined by
    `core/src/test/resources/kana-synthetic/README.md` (the authority: 300x300 y-down canvas, `expect` = acceptable or
    mistake, a `mistake` tag required on every mistake), and the instruction to use general
@@ -130,7 +152,21 @@ direction is covered too:
    `KNOWN_GAPS` (verdict disagreements) and `MISNAMED` (flagged with the wrong issue) follow the rule in DESIGN
    section 6: each is exactly its set of failing cases, and matcher changes never add entries.
 
+For **Kanji**, use programmatic perturbations of vendored public references (the #176 route), not learner drawings:
+vendor only the needed reference strokes with their source commit/license, commit a deterministic generator, and
+name each perturbation and expected verdict/issue. Include natural variation and deliberate wrong order/direction,
+joined/broken/missing/extra strokes and lookalikes. Render and inspect the generated sheets; perturbations alone are
+not independent proof of readable handwriting. Run the synthetic test suite that owns that set.
+To replay a Kanji set through this adapter, pass `-PreplaySynthetic=<file>` with a JSON array of
+`id`, `target`, `expect`, optional `mistake`, `strokes` (raw x/y points), and optional `reference` (109-unit points);
+otherwise the target's current content reference is used. This is the adapter format, not a promise that every
+generator emits it directly. With gate replay, use a content checkout containing the relevant comparison references.
+
 ## 6. Change, then re-measure
+
+- During analysis/review, run matcher/tolerance/reference experiments only in a disposable scratch copy, never in the
+  review worktree. Keep learner data and derived output outside that scratch Git tree too. An approved implementation
+  is a separate step: bring back only the intentional code/reference changes, never private artifacts.
 
 - Change one mechanism at a time; rerun the replay and the synthetic test after each. Record before/after counts of
   private verdicts (aggregates only) and of synthetic passes/known gaps. A change that fixes private cases but adds known
@@ -138,9 +174,12 @@ direction is covered too:
 - Pure logic lives in `core/draw` (`StrokeMatcher`, `ComponentMatcher`, `MarkJudge`, `ShapeDiagnosis`, `DrawGrader`);
   references in `core/kana/KanaReference` and `app/src/main/assets/kana-strokes.json`; app wording in EN/RU
   `strings.xml` and `DrawScreen.StrokeIssueText`; export fields in `DrawingLog`.
-- Run `.\gradlew.bat detekt -PcoreOnly` and `:core:test` while iterating, then the full CI command from the
+- For runtime grading/reference/feedback changes, run `.\gradlew.bat detekt -PcoreOnly` and `:core:test` while iterating, then the full CI command from the
   repository instructions, an emulator check of the answer screen (Mistakes outcome) on API 35 and API 29, and the
   review facets the change touches (core logic, `review-localization` for strings, `review-ui-state` for the screen).
+- For diagnostic adapter/report/renderer or skill-only maintenance, run the adapter checks below and the repository's
+  applicable CI gates; it does not by itself require answer-screen/device checks. Report those as not applicable,
+  not passed. Any production grading or UI change still uses the runtime route above.
 
 For an export-field change: update `DrawingLog`'s writer and replay's reader/known-key list together, keep an old
 record without the field parsing in `DrawingLogTest` and `ReplayChecks`, add a new-record round-trip case,
@@ -180,10 +219,17 @@ owner and say **not saved**.
 The issue report separates verified results from hypotheses, names unperformed checks and deviations with reasons,
 and gives observed -> expected -> proposed for each discrepancy. Anchor private details in the private replay rows/IDs;
 public comments contain aggregates and code/test anchors only. Check all reported counts and examples against artifacts.
+Use this aggregate report shape: export/selected/replayed/skipped counts (with trace and missing-reference counts),
+reference-source counts and content commit, mode/gate/candidate limitations, saved -> current outcome counts (Kanji)
+or clean-state cross-tabs (Kana), issue occurrences (not rejected drawings), and named synthetic cases with
+pass/known-gap counts before -> after. State which regrades were already pinned, which are new, and which remain
+unexplained; do not make a parity claim from a total alone. Keep IDs, raw candidates, per-record rows and overlays private.
 
 Adapter checks: `python -m unittest discover -s .github\skills\drawing-export-review\scripts -p test_tools.py`
 (also run in CI). `ReplayGuardTest` covers relative paths and another Git checkout.
-`ReplayChecks` compares a synthetic record with `StrokeMatcher.matchComponents` and checks legacy/trace/malformed/
-unknown-field/unknown-ID handling and overwrite refusal. `RenderTest` checks output boundaries and caption widths.
+`ReplayChecks` compares synthetic records with `StrokeMatcher.matchComponents`, `StrokeMatcher.match`,
+`DrawGrader.outcome` and `LookalikeGate`, including null/empty candidates, captured/content/missing references,
+gate-only rejection, legacy/trace/malformed/unknown-field/unknown-ID handling and overwrite refusal.
+`RenderTest` checks output boundaries, caption widths and an empty-extra gate-only record.
 Asset loading mirrors `KanaStudyViewModel.loadReferences` (including dropping empty glyphs); this is not Android
-asset-loader, ML Kit, historical-reference, full-schema or on-device renderer parity.
+asset-loader, fresh ML Kit, historical gate-pool/order-variant, full-schema or on-device renderer parity.

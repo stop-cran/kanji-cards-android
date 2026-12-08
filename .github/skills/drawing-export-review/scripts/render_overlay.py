@@ -70,7 +70,8 @@ def main():
         bottom = max(109, *(p[1] for p in points))
         s = 262 / max(right - left, bottom - top)
         ox, oy = 20 - left * s, 20 - top * s
-        captions = caption_lines(f"{i} [{e['target']}] {e['extra'].splitlines()[0]}", f, w - 24)
+        extra = e["extra"].splitlines()
+        captions = caption_lines(f"{i} [{e['target']}] {extra[0] if extra else ''}", f, w - 24)
         if left < 0 or top < 0 or right > 109 or bottom > 109:
             captions += ["Expanded view; reference box shown"]
         verdicts = caption_lines(e["verdict"], f, w - 24)

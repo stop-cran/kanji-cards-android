@@ -12,6 +12,40 @@ Entry fields:
 - **Outcome**: commit and test for an applied change; otherwise the current state.
 - **Later effect**: what changed in later runs, or `unknown` until observed.
 
+## 2026-12-08 drawing-export-review: Kanji replay coverage (#177)
+
+- **Observed -> expected -> proposed**: Kanji analysis required a private ad hoc harness while the reusable adapter
+  skipped those records. Expected captured-reference or disclosed current-content replay, with saved candidates and
+  optional LookalikeGate, not a matcher-only verdict presented as app parity. Proposed a Kanji mode and outcome aggregates.
+- **Evidence**: #177; `scripts/replay-src/Replay.kt` and `ReplayChecks.kt` under the skill; `RealDrawingsTest`.
+- **Decision**: accepted by the owner through the coordinator; make the repeated analysis reusable without changing grading.
+- **Outcome**: implemented with captured/current provenance, explicit missing-asset gaps, nullable/empty-candidate
+  parity tests and gate-only rejection. Private validation replayed 1,093 Kanji records; all six changed outcomes
+  individually match existing `RealDrawingsTest` anchors. Historical gate pools and order variants remain unavailable.
+- **Later effect**: unknown until a subsequent use; #176 is the next consumer.
+
+## 2026-12-08 drawing-export-review: empty renderer annotation (#177)
+
+- **Observed -> expected -> proposed**: `extra.splitlines()[0]` raised IndexError when an otherwise renderable record
+  had no annotation (including gate-only rejection). Expected a complete tile without optional annotation.
+  Proposed handling the empty list and an end-to-end rendering regression.
+- **Evidence**: `RenderTest.test_empty_extra_renders_gate_only_verdict` reaches IndexError against the original renderer.
+- **Decision**: accepted by the owner; fix the defective helper rather than require fabricated annotations.
+- **Outcome**: applied in `scripts/render_overlay.py` with the regression in `scripts/test_tools.py`.
+- **Later effect**: unknown until a subsequent use.
+
+## 2026-12-08 drawing-export-review: synthetic routes and experiment isolation (#177)
+
+- **Observed -> expected -> proposed**: the skill described only isolated Kana generation; Kanji used programmatic
+  perturbations of vendored references. Analysis also temporarily edited the review worktree's matcher (reverted).
+  Expected both evidence routes to be explicit and experimental edits isolated from the reviewed snapshot.
+  Proposed a Kanji route, scratch-copy-only experiments and an aggregate report contract.
+- **Evidence**: #177 records the incidents; SKILL sections 5, 6 and Failures and report contain the revised route.
+- **Decision**: accepted by the owner to keep analysis separate from approved implementation and make reports repeatable.
+- **Outcome**: instructions applied, including adapter-only versus runtime/device validation and synthetic evidence limits.
+  Scratch-copy isolation is an operator boundary, not a tool-enforced sandbox.
+- **Later effect**: unknown until a subsequent use.
+
 ## 2026-12-08 drawing-export-review: output guard checked a different path
 
 - **Observed -> expected -> proposed**: three independent skill reviews reproduced relative replay paths writing
@@ -25,7 +59,8 @@ Entry fields:
   Protect other Git checkouts too; a synthetic temporary Git checkout verifies that previously unverified route.
 - **Outcome**: applied in the skill's init script and renderer; `ReplayGuardTest` and `RenderTest` cover refusal.
 - **Later effect**: both independent delta reviews of tree `201ae6c` found the original privacy fix sound;
-  reviewer B independently ran all six adapter checks successfully from a disposable archive.
+  reviewer B independently ran all six adapter checks successfully from a disposable archive. #177 reran the expanded
+  seven-case adapter suite, including relative/own/other-worktree and overwrite refusals, successfully.
 
 ## 2026-12-08 drawing-export-review: commands and prerequisites
 
@@ -49,6 +84,8 @@ Entry fields:
 - **Outcome**: applied in `SKILL.md` and typed overlay provenance; `ReplayChecks` compares against the core matcher.
   Historical-reference, ML Kit and native-renderer parity remain unclaimed.
 - **Later effect**: delta reviews of tree `201ae6c` confirmed the clarified provenance and scope distinctions.
+  #177 extends Kanji replay but explicitly labels its all-strokes gate experiment: accepted-card membership and
+  historical cache/order-variant parity remain unclaimed.
 
 ## 2026-12-08 drawing-export-review: inventory, schema failures and adapter drift
 

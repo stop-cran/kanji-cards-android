@@ -40,7 +40,10 @@ gradle.projectsEvaluated {
                 new File(root.projectDir, 'app/src/main/assets/kana-strokes.json').absolutePath,
                 root.file(synthetic).absolutePath,
                 root.findProperty('replayExport') ? root.file(root.property('replayExport')).absolutePath : '',
-                o.absolutePath
+                o.absolutePath,
+                (root.findProperty('replayMode') ?: 'all').toString(),
+                root.file(root.findProperty('replayContent') ?: '../learning-japanese').absolutePath,
+                (root.findProperty('replayGate') ?: 'false').toString()
             ])
         }
     }

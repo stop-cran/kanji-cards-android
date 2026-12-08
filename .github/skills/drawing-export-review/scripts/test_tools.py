@@ -97,6 +97,19 @@ class RenderTest(unittest.TestCase):
             self.assertLessEqual(len(lines), 2)
             self.assertTrue(all(font.getlength(line) <= 280 for line in lines))
 
+    def test_empty_extra_renders_gate_only_verdict(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            entry = {"target": "noon", "ref": [[[0, 0], [100, 100]]],
+                     "drawn": [[[0, 0], [100, 100]]], "verdict": "NotRecognized (lookalike)",
+                     "extra": ""}
+            (root / "overlay.json").write_text(json.dumps({"gate-only": entry}), encoding="utf-8")
+            with patch.object(sys, "argv", ["render_overlay.py", str(root), str(root / "sheet.png")]):
+                self.renderer.main()
+            with self.renderer.Image.open(root / "sheet.png") as image:
+                self.assertEqual(image.format, "PNG")
+                self.assertGreater(image.height, 302)
+
 
 if __name__ == "__main__":
     unittest.main()
