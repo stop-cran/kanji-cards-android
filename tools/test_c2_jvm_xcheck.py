@@ -101,6 +101,22 @@ class C2JvmXcheckTest(unittest.TestCase):
                 self.assertEqual(X.main([world, "--android", d, "--policy", "[1, 2]"]), 2)
             self.assertNotIn("Traceback", buf.getvalue())
 
+    def test_non_object_jvm_rows_exit_2_without_a_traceback(self):
+        with tempfile.TemporaryDirectory() as d:
+            world = os.path.join(d, "w.json")
+            with open(world, "w", encoding="utf-8") as f:
+                json.dump(self.world, f)
+            original = X.run_jvm
+            for row in (None, [1], "x"):
+                X.run_jvm = lambda android, rows, work, row=row: [row for _ in rows]
+                try:
+                    buf = io.StringIO()
+                    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(buf):
+                        self.assertEqual(X.main([world, "--android", d, "--allow-repo-output"]), 2, row)
+                finally:
+                    X.run_jvm = original
+                self.assertNotIn("Traceback", buf.getvalue())
+
     def test_existing_work_files_are_not_overwritten(self):
         with tempfile.TemporaryDirectory() as d:
             world = os.path.join(d, "w.json")

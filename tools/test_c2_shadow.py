@@ -51,6 +51,51 @@ class Cli(unittest.TestCase):
                 self.assertNotIn("PRIVATE", buf.getvalue())
                 self.assertFalse(os.path.exists(out))
 
+    def test_a_failed_write_leaves_no_partial_output(self):
+        import builtins
+        import contextlib
+        import io
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            inp = os.path.join(d, "rows.jsonl")
+            with open(inp, "w", encoding="utf-8") as f:
+                import json
+                f.write(json.dumps(ev_row([], nk=5)) + "\n")
+            out = os.path.join(d, "out.jsonl")
+            real_open = builtins.open
+
+            class Failing:
+                def __init__(self, f):
+                    self.f = f
+                def __enter__(self):
+                    return self
+                def __exit__(self, *e):
+                    self.f.close()
+                def write(self, data):
+                    self.f.write(data[:10])
+                    raise OSError("PRIVATE disk full")
+
+            def fake_open(path, mode="r", *a, **k):
+                f = real_open(path, mode, *a, **k)
+                return Failing(f) if path == out else f
+            builtins.open = fake_open
+            try:
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    self.assertEqual(c.main(["--in", inp, "--out", out]), 2)
+            finally:
+                builtins.open = real_open
+            self.assertFalse(os.path.exists(out))
+            self.assertNotIn("PRIVATE", buf.getvalue())
+            # an existing destination is never removed
+            with open(out, "w", encoding="utf-8") as f:
+                f.write("keep\n")
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                c.main(["--in", inp, "--out", out])
+            with open(out, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "keep\n")
+
 
 class Arithmetic(unittest.TestCase):
     def test_seed_and_fuzz_vectors(self):

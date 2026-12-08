@@ -450,6 +450,11 @@ class ExportCheckTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertIn("input.ledger", out)
             self.assertNotIn("PRIVATE", out)
+        for name in ("scheduling_ledger.json", "scheduling_events.json", "review_log.json", "export_manifest.json"):
+            b = build()
+            b[name] = None      # a present file holding JSON null (the _cli helper writes it)
+            code, out, _ = self._cli(b)
+            self.assertEqual((code, "input.shape" in out), (1, True), name)
         b = build()
         b["scheduling_ledger.json"] = ["PRIVATE"]
         code, out, _ = self._cli(b)

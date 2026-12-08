@@ -288,10 +288,21 @@ def main(argv: list[str] | None = None) -> int:
     try:
         with open(a.inp, encoding="utf-8") as f:
             rows = [decide(json.loads(line)) for line in f if line.strip()]
-        with open(a.out, "x", encoding="utf-8", newline="\n") as g:
-            for row in rows:
-                g.write(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n")
+        data = "".join(json.dumps(row, sort_keys=True, ensure_ascii=False) + "\n" for row in rows).encode("utf-8")
     except Exception as e:      # messages can quote private paths or row values: print the type only
+        print(f"FAILED: {type(e).__name__}")
+        return 2
+    created = False
+    try:
+        with open(a.out, "xb") as g:
+            created = True
+            g.write(data)
+    except Exception as e:
+        if created:
+            try:
+                os.remove(a.out)        # only the file this run created; never leave a partial file behind
+            except OSError:
+                pass
         print(f"FAILED: {type(e).__name__}")
         return 2
     return 0

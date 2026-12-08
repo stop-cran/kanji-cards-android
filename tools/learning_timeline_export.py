@@ -451,6 +451,7 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
     history, paid, daily, last_intro, last_sess = [], set(), Counter(), {}, {}
     externals, firsts, intro_events = [], set(), []
     charged_today = unserved = 0
+    window_days_seen = set()     # local study days of the same instant window as `unserved`
     for r in log:
         if r["stack"] in KANA_STACKS:
             continue
@@ -458,8 +459,10 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
         iid = item_id(r)
         if r["mode"] != "Listening":
             daily[day(r["atMs"])] += 1
-            if key not in known_keys and t0 - window_days * DAY_MS < r["atMs"]:
-                unserved += 1       # answers of sections the model never serves still count in the app's capacity
+            if t0 - window_days * DAY_MS < r["atMs"]:
+                window_days_seen.add(day(r["atMs"]))
+                if key not in known_keys:
+                    unserved += 1       # answers of sections the model never serves still count in the app's capacity
         first = (key, iid) not in firsts
         firsts.add((key, iid))
         if r["stack"] in EXTERNAL_STACKS:
@@ -501,7 +504,7 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
         # (ReviewDao.dueCount: every non-New, non-Listening state of the source). They are never answered here.
         backlog_dues.append(s["dueMs"])
     backlog_dues.sort()
-    active_days = sum(1 for d, n in daily.items() if n > 0 and day(t0 - window_days * DAY_MS) < d <= day(t0))
+    active_days = len(window_days_seen)
     planned = []
     for s in sessions:
         did = "%s:%s" % ("grammar" if s["stack"] == "grammar" else "counters" if s["stack"] == "counters" else s["stack"], s["mode"])
@@ -522,7 +525,7 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
                 history=history, paid_charges=sorted(paid), last_intro_day=last_intro, last_session_day=last_sess,
                 sessions=planned, external_intros=externals, answers=fit_answers(log, prompt_type), charged_today=charged_today,
                 counter_group=COUNTER_GROUP_NOTE, backlog_dues=backlog_dues,
-                  unserved_daily=round(unserved / active_days, 3) if active_days else 0.0,     # per study day, as capacity uses it
+                  unserved_daily=unserved / active_days if active_days else 0.0,     # per study day, as capacity uses it
                 intro_events=intro_events, provenance=provenance(export_dir, content_dir))
 
 

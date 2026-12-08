@@ -147,7 +147,8 @@ for more jobs.
     `ReadingOpenBook`; Listening excluded, as in the app's `dueCount` call) are kept as `backlog_dues`, so they
     count in the shared backlog factor. The model never answers them, so their count is held at most at its value at
     the export cutoff (an assumption: the learner keeps that section's backlog steady), and the unrounded mean
-    answers of unserved sections per study day of the window (days with any non-Listening answer; `unserved_daily`)
+    answers of unserved sections per study day of the window (local days holding a non-Listening answer after the
+    same window instant; `unserved_daily`)
     are added to later simulated study days' capacity, as the app's capacity counts them. Rest days stay at zero
     and out of the median, as in `Pacing.capacity`. The metric `ext_backlog_days` counts days on which this external
     backlog alone lowered the rounded allowance total (Off days never count); when it is positive, a comparison
@@ -228,7 +229,7 @@ values, unknown `protect` sections and unsound combinations raise, and so do inv
 `fuzz`, `legacy_verified`) must be booleans, numbers finite, `share` in (0, 1], `release_hour` an integer 0–23,
 counts (`E`, `D`, `floor`, `cycles`) integers in range, `deferral.section` an allowance section with positive
 `hours` and `override`; under `P0` the only allowance key is `policy`. Record the merged
-policy (the CLI prints it after `##`), not the input. Duplicate policy names are rejected.
+policy (the CLI prints it after `##`), not the input. Policy names that are equal ignoring case are rejected (their timeline files would alias on Windows).
 
 - `allowance`: `{"policy": "P0"}` current; `P1` soft hold-back; `P2` deficit priority with `share`,
   `release_hour`, `d0`. Before `release_hour` (local time), an ordinary session in section S holds, for every
@@ -341,10 +342,10 @@ policy (the CLI prints it after `##`), not the input. Duplicate policy names are
   a checkout (for example a temporary `git worktree add --detach`) of the evaluator commit under test. It prints
   counts, failing fields, the first mismatching row index and the reason distribution only, so its output is safe
   to quote; exit 0 = no mismatch, 1 = mismatches, 2 = the run failed (unreadable world or policy, a world the
-  simulator cannot replay, Gradle or JVM failure, a missing or non-fresh `--work` directory or checkout; the error
+  simulator cannot replay, Gradle or JVM failure, a missing or non-fresh `--work` directory or checkout; JVM output rows that are not objects; the error
   names only its exception type or a fixed message, never a path or value). Run it with a non-UTC zone and with
   `null` to show the result does not depend on `zone`. `c2_shadow.py` exits 2 with only the exception type when its
-  input is unreadable or a row is malformed, writing no output; it refuses an existing `--out` (including the input), and
+  input is unreadable, a row is malformed or the output cannot be written, leaving no output file; it refuses an existing `--out` (including the input), and
   `c2_jvm_xcheck.py --work DIR` refuses existing `c2_in.jsonl`/`c2_out.jsonl` and repository paths; use a fresh
   private directory.
   `test_c2_jvm_xcheck` covers capture, conversion and the comparison rules without a JVM; the end-to-end
@@ -369,7 +370,7 @@ policy (the CLI prints it after `##`), not the input. Duplicate policy names are
   instants fall on different UTC dates or name different sessions, events (of any kind) without a valid instant, and
   inverted ledger gaps are check failures, as are ledger date rows whose optional `ls`/`lb`/`tl` are not counts.
   An unreadable or wrongly shaped file prints only `input failure:` with a fixed code (`input.unreadable`,
-  `input.shape`, `input.ledger` for a present ledger of another shape, `input.ledger_state` unless both
+  `input.shape`, also for a present file holding JSON null, `input.ledger` for a present ledger of another shape, `input.ledger_state` unless both
   `coverageStart` and `prunedThrough` are present and each is null or an ISO date, or `input.malformed` plus an
   exception type name), never a value, traceback or path, and exits 1. Run it on synthetic emulator exports first;
   on a learner export, keep the export private and quote only the aggregates. The ledger layout it reads

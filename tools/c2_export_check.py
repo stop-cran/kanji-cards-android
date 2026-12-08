@@ -25,7 +25,7 @@ is therefore an upper bound labelled `replay_unchecked`. Concept rows of a sessi
 and rows failing their own checks, are counted as failures and are never evaluable; any failure makes the status
 `fail`. Only validated values (app event kinds, integer format version, checked stratum fields) are printed; anything
 else is reported as `other`/`invalid`. Exit codes: 0 no check failures (status pass_upper_bound or fail), 1 check
-failures, 3 inconclusive (no recognised ledger, no evaluable rows, or truncation that removed every window which
+failures or malformed input, 3 inconclusive (no ledger file, no evaluable rows, or truncation that removed every window which
 could have qualified), 2 usage. Strata are printed as ordinals `s1..sN` with `pv`/`mv` ordinals (`p1`, `m1`,
 `null_mv`) and the fixed enum fields; the source is only `known_source`/`null_source`, and two sources stay separate
 strata. Since the UTC switch (#165 comment
@@ -189,8 +189,8 @@ def _load(d: str, name: str, default=None, shape=None):
             v = json.load(f)
     except (OSError, ValueError):
         raise InputError("input.unreadable") from None
-    if v is not None and shape is not None and not shape(v):
-        raise InputError("input.shape")
+    if v is None or (shape is not None and not shape(v)):
+        raise InputError("input.shape")       # a present file holding JSON null is malformed, never "missing"
     return v
 
 

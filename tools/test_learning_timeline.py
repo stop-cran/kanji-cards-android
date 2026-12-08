@@ -910,6 +910,28 @@ class LearningTimelineTest(unittest.TestCase):
         from learning_timeline_export import counter_kana_only
         self.assertFalse(counter_kana_only("ほん\u0085"))
         self.assertTrue(counter_kana_only("ほ ん\u3000"))
+    # ----- re-review on d8b9301 (docs/skill-lessons.md) -----
+    def test_unserved_daily_uses_the_same_window_for_days_and_answers(self):
+        def edit(export, content):
+            path = os.path.join(export, "review_log.json")
+            with open(path, encoding="utf-8") as f:
+                log = json.load(f)
+            last = max(log, key=lambda r: r["atMs"])
+            if last["stack"] in ("hiragana", "katakana") or last["mode"] == "Listening":
+                self.skipTest("fixture cutoff row is not a modelled answer")
+            reading = dict(last, id=last["id"] + 1, stack="reading-texts", kanji="t1", mode="ReadingOpenBook",
+                           reading="", atMs=last["atMs"] - 14 * DAY_MS + 1000, sessionId=None)
+            dump([reading, last], path)
+        w = self.variant("unserved-boundary", edit)
+        self.assertEqual(w["unserved_daily"], 0.5)      # one unserved answer over two study days, boundary day included
+
+    def test_policy_names_differing_only_in_case_are_rejected(self):
+        import learning_timeline_sim
+        out = os.path.join(self.tmp.name, "caseworld.json")
+        dump(self.world, out)
+        with self.assertRaises(SystemExit):
+            learning_timeline_sim.main([out, "--seeds", "1", "--policy", "A={}", "--policy", "a={}"])
+
     def test_never_introducing_section_is_flagged(self):
         w = copy.deepcopy(self.world)
         for d in w["decks"]:

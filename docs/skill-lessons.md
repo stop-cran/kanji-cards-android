@@ -262,3 +262,28 @@ shadow-comparison and never-introducing tests, which were not shown to fail firs
   totals and skips Off days; whitespace follows Kotlin `Char.isWhitespace`.
 - **Evidence**: `tools/test_learning_timeline.py` (`test_unserved_answers_never_lower_capacity`,
   `test_ext_backlog_days_count_only_a_changed_allowance`, `test_counter_reading_whitespace_follows_kotlin`).
+## Re-review of d8b9301 (PR #167)
+
+### C2 tools
+
+- **Observed → expected → proposed**: a present input file holding JSON `null` read as a missing file (ledger exit 3,
+  events or review log empty); JVM output rows that were not objects escaped the redacted boundary with a traceback;
+  `c2_shadow` wrote rows one by one, so a failed write left a partial output file; the export checker's docstring
+  still said exit 3 covers an unrecognised ledger. Applied: a present `null` file is `input.shape`, exit 1;
+  non-object JVM rows exit 2 with a fixed message; `c2_shadow` encodes everything first and removes only a file it
+  created when the write fails; docstring aligned.
+- **Evidence**: `tools/test_c2_export_check.py` (`test_malformed_input_prints_only_a_code`),
+  `tools/test_c2_jvm_xcheck.py` (`test_non_object_jvm_rows_exit_2_without_a_traceback`),
+  `tools/test_c2_shadow.py` (`test_a_failed_write_leaves_no_partial_output`).
+
+### Timeline simulator and exporter
+
+- **Observed → expected → proposed**: `unserved_daily` counted answers after the window instant but excluded the
+  whole boundary local day from its study-day denominator, so one boundary-day answer over two study days gave 1.0
+  instead of 0.5; it was still rounded to three decimals despite the docs; policy names differing only in case
+  aliased one timeline file on Windows. Applied: the denominator is the set of local days of the same
+  instant-filtered non-Listening answers, the mean is unrounded, and names are compared case-insensitively.
+- **Evidence**: `tools/test_learning_timeline.py` (`test_unserved_daily_uses_the_same_window_for_days_and_answers`,
+  `test_policy_names_differing_only_in_case_are_rejected`).
+- **Not changed**: the exporter and simulator CLIs still let exception messages (scope names, paths) reach the
+  terminal; SKILL.md tells operators not to repost tracebacks. Hardening them like the C2 tools is optional.

@@ -81,6 +81,8 @@ def compare(python_out: list, jvm_out: list) -> dict:
     """Compare decision fields row by row; return counts only."""
     if len(python_out) != len(jvm_out):
         raise ValueError(f"row count differs: python {len(python_out)}, jvm {len(jvm_out)}")
+    if not all(isinstance(r, dict) for r in jvm_out):
+        raise ValueError("JVM output rows are not JSON objects")
     mismatched, fields, reasons = 0, Counter(), Counter()
     first = None
     for i, (py, jv) in enumerate(zip(python_out, jvm_out)):

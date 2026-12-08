@@ -1233,7 +1233,7 @@ def main(argv: list[str] | None = None) -> int:
         raw = f.read()
     world = json.loads(raw.decode("utf-8"))
     pols = [parse_policy(s) for s in a.policy] or [("P0", {})]
-    names = [n for n, _ in pols]
+    names = [n.casefold() for n, _ in pols]      # case-insensitive: timeline files alias on Windows
     if len(set(names)) != len(names):
         raise SystemExit("duplicate policy names: %r" % sorted({n for n in names if names.count(n) > 1}))
     for name, pol in pols:
