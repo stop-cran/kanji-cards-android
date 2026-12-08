@@ -129,6 +129,7 @@ object ReplayChecks {
                 "bad-box.json" to JsonObject(sample(reference) + ("referenceBox" to JsonPrimitive(300))),
                 "mismatch.json" to sample(reference, captured = alternative),
                 "unknown.json" to JsonObject(sample(reference, captured = null) + ("kanji" to JsonPrimitive("漢"))),
+                "filtered-kana.json" to JsonObject(sample(reference) + ("kanji" to JsonPrimitive("が"))),
             )
             ZipOutputStream(archive.outputStream()).use { zip ->
                 records.forEach { (name, value) ->
@@ -137,7 +138,9 @@ object ReplayChecks {
                     zip.closeEntry()
                 }
             }
-            val synthetic = File(directory, "kanji-synthetic.json").apply { writeText("[]") }
+            val synthetic = File(directory, "kanji-synthetic.json").apply {
+                writeText("""[{"id":"filtered-synthetic","target":"が","expect":"acceptable","strokes":$reference}]""")
+            }
             fun run(name: String, contentPath: String = content.path, gate: String = "false"): Pair<JsonObject, String> {
                 val output = File(directory, name).apply { mkdir() }
                 runReplay(arrayOf(glyphs, synthetic.path, archive.path, output.path, "kanji", contentPath, gate), null)
@@ -161,6 +164,7 @@ object ReplayChecks {
             check("Kanji empty captured reference (missing asset): 1" in report)
             check("Kanji no reference: 1" in report)
             check("MALFORMED bad-reference.json" in report && "MALFORMED bad-box.json" in report)
+            check("synthetic mode filter: 1" in report && "export mode filter: 1" in report)
             check("captured reference differs from current content" in report)
             val (capturedOnly, _) = run("captured-only", File(directory, "absent").path)
             check("captured.json" in capturedOnly && "fallback.json" !in capturedOnly)

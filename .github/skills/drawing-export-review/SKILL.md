@@ -111,6 +111,8 @@ For another JDK location, set `JAVA_HOME` explicitly instead of the discovery li
   Kanji also include the replayed outcome, gate state, explicit experimental pool label and stroke lookalike.
   `replay.txt` ends with Kana clean-state cross-tabs, Kanji saved-to-current outcome counts, reference-source counts and
   issue-occurrence totals; issues are not rejected-drawing counts.
+  Skipped/noted totals are labelled `synthetic` or `export`: the default Kana synthetic set is filtered in Kanji-only
+  runs and must not inflate excluded-export counts.
   The renderer wraps complete verdicts and IDs; outlying strokes expand the view uniformly with an explicit label,
   keeping the reference box visible rather than cropping a placement error or fitting it away.
 - Look at the images yourself before concluding. Describe a position by an unambiguous reference ("the end of stroke 2

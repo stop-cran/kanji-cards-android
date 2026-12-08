@@ -95,7 +95,11 @@ fun runReplay(args: Array<String>, only: List<String>? =
     })
     val skipped = sortedMapOf<String, Int>()
     val comparisons = sortedMapOf<String, Int>()
-    fun skip(reason: String) { skipped[reason] = (skipped[reason] ?: 0) + 1 }
+    var origin = "synthetic"
+    fun skip(reason: String) {
+        val key = "$origin $reason"
+        skipped[key] = (skipped[key] ?: 0) + 1
+    }
     fun compare(key: String) { comparisons[key] = (comparisons[key] ?: 0) + 1 }
     fun emit(label: String, target: String, reference: List<Stroke>, raw: List<Stroke>, current: MatchResult,
              note: String, provenance: String, fields: JsonObject) {
@@ -218,6 +222,7 @@ fun runReplay(args: Array<String>, only: List<String>? =
         )
     }
     if (args[2].isNotEmpty()) {
+        origin = "export"
         out.appendLine("=== EXPORT")
         ZipFile(args[2]).use { z ->
             z.entries().asSequence().filter { it.name.endsWith(".json") }.sortedBy { it.name }.forEach { e ->

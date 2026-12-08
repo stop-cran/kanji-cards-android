@@ -22,6 +22,8 @@ Entry fields:
 - **Outcome**: implemented with captured/current provenance, explicit missing-asset gaps, nullable/empty-candidate
   parity tests and gate-only rejection. Private validation replayed 1,093 Kanji records; all six changed outcomes
   individually match existing `RealDrawingsTest` anchors. Historical gate pools and order variants remain unavailable.
+  Independent output review verified all transitions and exposed ambiguous filter totals: 111 synthetic and 45 export
+  exclusions had been combined. Skipped/noted totals now name their origin, with a mixed-origin regression.
 - **Later effect**: unknown until a subsequent use; #176 is the next consumer.
 
 ## 2026-12-08 drawing-export-review: empty renderer annotation (#177)
