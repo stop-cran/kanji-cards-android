@@ -1235,7 +1235,7 @@ def main(argv: list[str] | None = None) -> int:
     pols = [parse_policy(s) for s in a.policy] or [("P0", {})]
     names = [n.casefold() for n, _ in pols]      # case-insensitive: timeline files alias on Windows
     if len(set(names)) != len(names):
-        raise SystemExit("duplicate policy names: %r" % sorted({n for n in names if names.count(n) > 1}))
+        raise SystemExit("duplicate policy names: %r" % [n for (n, _), k in zip(pols, names) if names.count(k) > 1])
     for name, pol in pols:
         merged(pol)                      # reject a misspelt policy before any run
         if a.timeline:

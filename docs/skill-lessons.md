@@ -262,6 +262,7 @@ shadow-comparison and never-introducing tests, which were not shown to fail firs
   totals and skips Off days; whitespace follows Kotlin `Char.isWhitespace`.
 - **Evidence**: `tools/test_learning_timeline.py` (`test_unserved_answers_never_lower_capacity`,
   `test_ext_backlog_days_count_only_a_changed_allowance`, `test_counter_reading_whitespace_follows_kotlin`).
+
 ## Re-review of d8b9301 (PR #167)
 
 ### C2 tools
