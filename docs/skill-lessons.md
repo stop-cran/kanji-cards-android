@@ -1,0 +1,290 @@
+# Skill lessons
+
+Durable log of problems found while using the repository skills in `.github/skills/`. Append one entry per
+finding; never put private learner data here (aggregates and file anchors only). The repository owner decides.
+
+Entry fields:
+
+- **Skill**: the skill name.
+- **Observed → expected → proposed**: what happened, what should have happened, the proposed change.
+- **Evidence**: file:line, command with exit status, or commit.
+- **Decision**: owner decision and reason (`accepted`, `rejected`, `deferred`, or `pending`).
+- **Outcome**: commit and test for an applied change; otherwise the current state.
+- **Later effect**: what changed in later runs, or `unknown` until observed.
+
+## 2026-12-08 learning-timeline-experiment: stale JVM zone instruction
+
+- **Observed → expected → proposed**: the skill said to pass `UTC` as the JVM zone "until the JVM evaluator also
+  uses UTC dates", but the evaluator already did (commit 6779d23), so the instruction would hide a zone regression.
+  It should say both evaluators ignore `zone` and show this with a non-UTC zone and `null`. Proposed: a reusable,
+  data-free cross-check tool and an updated instruction.
+- **Evidence**: `SKILL.md` "c7d0 reference evaluator" section before this change; JVM test
+  `datesAreUtcAndZoneIsIgnoredIncludingNull` at 6779d23.
+- **Decision**: accepted by the owner ("please implement necessary changes").
+- **Outcome**: applied with `tools/c2_jvm_xcheck.py` and `tools/test_c2_jvm_xcheck.py`. Its first end-to-end
+  run found a converter defect (unmapped rows were sent with `mv = null`, so the JVM reported `v` where the
+  reference reported `u`); fixed, with the regression test `test_unmapped_rows_keep_a_known_mapping_version`.
+- **Later effect**: unknown.
+
+## 2026-12-08 learning-timeline-experiment: route and feedback destination missing
+
+- **Observed → expected → proposed**: the runnable route started after extensive reference material, and the skill
+  named no place for findings or decisions. Following the repository's skill methodology, it should state its goal,
+  deliverable, boundaries and default route first, then define failure handling and the run report. Proposed: add
+  those sections and this log.
+- **Evidence**: `SKILL.md` "Procedure" section, previously the first actionable section.
+- **Decision**: accepted by the owner.
+- **Outcome**: applied in the same change; the default route was executed literally on the synthetic fixture.
+- **Later effect**: unknown.
+
+## 2026-12-09 learning-timeline-experiment: independent review of 902d23d (five facets)
+
+Five read-only nested reviews of commit 902d23d: A and B broad (methodology and engine), C usability (literal
+execution by an agent), D accuracy (each skill claim against code and tests, with synthetic probes), E privacy.
+Each applied fix below has a regression test that failed before the fix. Decision for all applied entries:
+accepted by the owner ("please implement necessary changes"). Outcome: applied in the commit that adds this
+entry. Later effect: unknown.
+
+### A/B methodology and engine
+
+- **Observed → expected → proposed**: paired results reported only arm means, so a few extreme seeds could carry a
+  verdict; the c2 shadow noninterference check compared aggregates of one seed; allowance rounding was half-even
+  (Python `round`) where the app rounds half up; sessions could start before the previous one ended; observed gaps
+  lost the last introduction before the window; out-of-scope Counter reviews were served. Expected: an
+  app-equivalent baseline and per-seed evidence. Applied: `paired` reports sign counts and the relative change of
+  means, per-seed byte identity of shadow runs, half-up rounding, a monotonic session clock, the pre-window
+  introduction, scoped decks; engine version `ltsim-3` in the CLI header.
+- **Evidence**: tests `test_paired_reports_sign_counts_and_relative_change_of_means`,
+  `test_shadow_identity_is_checked_per_seed`, `test_full_day_allowance_rounds_half_up_like_kotlin`,
+  `test_sessions_never_start_before_the_previous_one_ended`,
+  `test_observed_gap_uses_the_last_introduction_before_the_window`,
+  `test_out_of_scope_counter_reviews_are_not_served` (`tools/test_learning_timeline.py`).
+- **Caveat**: these fixes shift a real-world baseline (clock, rounding, Reading charges, cutoff, Words levels,
+  nominal horizon). Results from earlier engine versions are not comparable; the skill now says so.
+
+### B zone sensitivity
+
+- **Observed → expected → proposed**: on the synthetic fixture, P2's `grammar.held_share` delta is +0.367 at UTC
+  offset 0 and 0 at +540, and `single_section_days` changes too: the release hour and local days depend on the
+  zone, which the export does not contain. Expected: the zone is an explicit, disclosed input. Applied: the default
+  route requires `--tz` or the true offset on private runs and quotes this example.
+- **Evidence**: default route on the fixture at both offsets (exit 0; re-run after all fixes, same values).
+
+### C usability (literal execution)
+
+- **Observed → expected → proposed**: an agent following the skill literally found no default route, inline JSON
+  mangled by PowerShell, a `python -` driver hanging with `jobs > 1`, a "no advance" sensitivity that repeated the
+  default (byte-identical output), and a guardrail whose relative change depended on the method (Grammar lapse
+  +5.02 % by arm means versus +6.44 % by the mean of per-seed changes; counters.intro equal in 20/20 seeds,
+  gap_mean lower in 15/20). Expected: one runnable route and unambiguous rules. Applied: a pre-registration
+  template, the default route with `@file` policies, the `jobs=1` rule for stdin drivers, sensitivities named by
+  their actual override (`"advance": true`), guardrails on the difference of arm means, an ordered verdict rubric.
+- **Evidence**: synthetic fixture runs (20 seeds); `SKILL.md` "Default route" and "Procedure" steps 4–5.
+
+### D accuracy
+
+- **Observed → expected → proposed**: 15 findings, reproduced with synthetic probes. Applied:
+  - simulator: activity requires `0 ≤ today − last ≤ 7` (a future session counted as active); `held_empty`
+    excludes answer-cap-0 sessions; `backlog_end`/`due_next28` at the nominal horizon; `merged` materializes and
+    validates nested defaults, rejects unknown `protect` sections and `applied` without `fuzz` (an unfuzzed
+    applied run moved a due by 25 days while reporting `dc` 24);
+  - exporter: one Reading text in two modes charges once; sessions after the last answer are ignored; an unknown
+    Words stack raises before content is read; Words levels use the authored `kanji` list;
+  - `c2_jvm_xcheck.py`: runs the candidate's own merged policy (`--policy`), prints it and the evaluator revision,
+    compares fields strictly (missing ≠ null, boolean ≠ number) and exits 2, not 1, when the run itself fails.
+    The strict rerun exposed a real defect in the Python reference: a history row with an invalid prompt type must
+    yield `tu` (spec §5.2). Fixed; seeds 0–4, both arms, zone `+09:00` and `null`: 329 rows, 0 mismatches;
+  - `c2_export_check.py`: requires captures, never passes with check failures, numbers strata `s1..sN` so distinct
+    sources no longer overwrite each other, and reports truncation that prevents qualification as inconclusive;
+  - skill text: M1/M2/M3 apply to older reviews only; definitions of `deferred_*`, `intro_total`, `lapse_exp`,
+    `single_section_days`, `backlog_mean`, `rep_est` (depends on `evidence`) and `↔` (item ID, not sentence); the
+    extra-practice deferral exception; export-format and telemetry-adapter status; an ordered rubric.
+- **Evidence**: tests `test_sessions_after_the_cutoff_are_not_activity`,
+  `test_held_empty_counts_only_sessions_that_would_have_answered`, `test_end_metrics_use_the_nominal_horizon`,
+  `test_merged_records_nested_defaults_and_rejects_unsound_combinations`,
+  `test_reading_texts_in_two_modes_charge_once`, `test_word_level_fallback_uses_the_authored_kanji_list`,
+  `test_unknown_word_stack_raises_without_word_content`, `test_history_without_a_valid_prompt_type_is_unknown`,
+  `test_compare_requires_present_fields_of_the_same_type`, `test_unreadable_inputs_exit_2_not_1`,
+  `test_main_runs_and_reports_the_given_policy`, `test_concept_rows_need_one_valid_capture`,
+  `test_failures_never_pass`, `test_distinct_sources_are_distinct_strata_without_naming_them`,
+  `test_truncation_that_prevents_qualification_is_inconclusive`.
+- **Owner decision (2026-12-09, accepted: "Also agree with the decision")**: qualification uses UTC dates like C2
+  decisions. Outcome: the simulator groups c7d0 qualification by the UTC day of each answer; `c2_export_check.py`
+  groups by the UTC date of `atMs` (`date_basis: utc`), requires clean local ledger dates [D-24, D+2] for a UTC
+  date D (conservative for zones within ±14 h; one blocked local date now blocks 27 instead of 25 candidate dates),
+  and counts rows without a valid instant as failures. Tests: `test_c7d0_qualification_groups_by_utc_day_of_the_answer`,
+  `test_qualification_groups_by_utc_date_of_the_instant`, `test_midnight_crossing_answer_lands_on_its_utc_date`,
+  `test_row_without_a_valid_instant_is_a_failure_not_a_date`, `test_overflow_or_zone_change_blocks_window`.
+
+### E privacy
+
+- **Observed → expected → proposed**: the export checker could echo unvalidated payload values and arbitrary
+  `kind` strings; the JVM cross-check could relay child-process output; the tools could overwrite files or write
+  derived worlds inside the repository; tracebacks can quote item IDs. Expected: output that is safe to quote by
+  construction. Applied: whitelisted kinds and validated fields only, no child output on JVM failure,
+  `--overwrite`/`--allow-repo-output` guards, and a skill rule to summarise rather than paste tracebacks.
+- **Evidence**: tests `test_unvalidated_values_are_not_echoed`,
+  `test_payload_and_sequence_violations_are_codes_not_values`, `test_jvm_failure_does_not_echo_child_output`,
+  `test_outputs_refuse_overwrites_and_the_repository`.
+
+## 2026-12-09 learning-timeline-experiment: final pre-merge review of b5b519f
+
+Two read-only nested reviews of commit b5b519f with synthetic probes: the C2 tools, and the timeline simulator with
+its exporter. Decision: accepted by the owner ("please reconcile all remaining reviews, continue review cycles until
+the PR is ready for merge"). Outcome: applied in the commit that adds this entry; each item has a regression test,
+and those for the simulator and exporter failed against b5b519f's code (except the guard, duplicate-name, probe,
+shadow-comparison and never-introducing tests, which were not shown to fail first). Later effect: unknown.
+
+### C2 tools
+
+- **Observed → expected → proposed**: `c2_export_check.py` passed a ledger without counts or with duplicate dates,
+  counted a duplicate concept row on another UTC date, attributed Grammar captures to Counters or another source,
+  pooled coverage of two sources, skipped invalid instants and unbound (`sessionId` null) rows, compared the UTC
+  truncation cutoff with a local ledger date, echoed `mv` values in stratum names and accepted booleans or floats
+  as integers; `c2_shadow.py --in X --out X` truncated its input; `c2_jvm_xcheck.py` echoed paths and overwrote
+  `--work` files. Expected: missing or ambiguous evidence is never clean, and output is safe to quote. Applied:
+  complete ledger schema, duplicates block every touched date, source/domain/`mv` attribution, per-(source, domain)
+  coverage, all instants validated, unbound rows fail, truncation against the UTC window, ordinal names, exact
+  integer types, refusal of existing outputs, fixed error codes.
+- **Evidence**: `tools/test_c2_export_check.py` (`test_incomplete_ledger_rows_are_failures_not_clean_dates`,
+  `test_duplicate_concept_row_is_a_failure_and_blocks_every_date_it_touches`,
+  `test_capture_must_match_its_review_and_concept`, `test_coverage_is_isolated_per_source`,
+  `test_every_covered_instant_is_validated`, `test_unbound_concept_and_attempt_rows_are_failures`,
+  `test_truncation_cutoff_is_compared_with_the_utc_window`,
+  `test_valid_payload_values_are_not_echoed_in_strata_names`, `test_numeric_fields_need_exact_types`),
+  `test_c2_shadow.test_output_never_replaces_its_input_or_an_existing_file`,
+  `test_c2_jvm_xcheck.test_existing_work_files_are_not_overwritten`.
+
+### Timeline simulator and exporter
+
+- **Observed → expected → proposed**: a junction into the work tree passed the output guard (privacy blocker);
+  the cutoff day's earlier introductions did not consume its allowance; a delayed session ran before an earlier
+  external charge; retention probes used states after later answers; concept evidence stayed cached past its
+  21-day window; Hard answers were replayed as Good; excluded items (kana-only `WordReading`, deleted counters)
+  returned as active reviews; the Counters group was silently All; a never-introducing section reported gap 0;
+  C2 qualification ignored D+1; the shadow comparison also removed an applied c7d0 arm; nested policy keys were
+  not validated; duplicate policy names overwrote timelines; timelines omitted confirmations; scopes were checked
+  after malformed content; DST transitions were found to the hour; world bytes depended on `PYTHONHASHSEED`.
+  Expected: an app-equivalent, chronological and reproducible model. Applied: engine version `ltsim-4` with each
+  fix; `counter_group` disclosed in the world; `never_intro` metric and gaps from the first simulated day.
+- **Evidence**: `tools/test_learning_timeline.py` (`test_guard_follows_junctions_into_the_work_tree`,
+  `test_cutoff_day_charges_consume_the_first_days_allowance`, `test_external_charges_precede_a_delayed_session`,
+  `test_fallback_keeps_excluded_states_out_of_active_decks`, `test_world_discloses_the_assumed_counter_group`,
+  `test_evidence_expires_by_instant_within_a_day`, `test_probes_use_the_state_at_the_probe_instant`,
+  `test_shadow_comparison_keeps_an_applied_c7d0_arm`, `test_nested_policy_keys_and_values_are_validated`,
+  `test_hard_grades_use_fsrs_hard_factors`, `test_never_introducing_section_is_flagged`,
+  `test_exact_dst_transition_instant` (needs `tzdata`), `test_duplicate_policy_names_are_rejected`,
+  `test_timelines_list_unrecorded_confirmations`, `test_scopes_are_validated_before_content_is_read`,
+  `test_world_bytes_do_not_depend_on_the_hash_seed`).
+- **Caveat**: ltsim-4 changes baselines (Hard grades, cutoff-day charges, event order); earlier results are not
+  comparable. The Counters group remains an assumption until the export records it.
+## Re-review of 761d30c (PR #167)
+
+### C2 export checker and JVM cross-check
+
+- **Observed → expected → proposed**: duplicate review ids collapsed silently; bool/float values passed as integer
+  ids, sequences, grades and `truncatedBeforeId`; a concept row's instant was never compared with its attempt and
+  review; a covered review with a non-string `sourceId` blocked nothing; duplicate events and inverted ledger gaps
+  were accepted; review sessions were not compared; `c2_jvm_xcheck` printed paths and exited 1 for work-directory
+  and launch failures. Expected: each is a check failure, and launch failures exit 2 without paths. Applied as such;
+  the skill's exit-code text now says a manifest failure is a check failure (exit 1).
+- **Evidence**: `tools/test_c2_export_check.py` (duplicate ids, exact integer types, instant and session mismatches,
+  non-string source, duplicate events, inverted gap), `tools/test_c2_jvm_xcheck.py`
+  (`test_existing_work_files_are_not_overwritten`, `test_missing_work_or_android_exits_2_without_paths`).
+
+### Timeline simulator and exporter
+
+- **Observed → expected → proposed**: a hard-linked existing output let `--overwrite` write into the repository
+  (privacy blocker); Reading (`ReadingOpenBook`) dues, which the app's `ReviewDao.dueCount` counts, were dropped
+  from the shared backlog; the Counter fallback revived mode-ineligible states (all-kana `CounterReading`); nested
+  policy values (unknown deferral section, negative share or evidence, string flags) were accepted. Applied:
+  multi-link targets are refused; unserved sections' dues are kept as `backlog_dues` (engine `ltsim-5`); a missing
+  Counter state is never served; `merged` validates values.
+- **Evidence**: `tools/test_learning_timeline.py` (`test_guard_refuses_hard_linked_outputs`,
+  `test_unserved_section_states_count_in_the_shared_backlog`, `test_fallback_skips_mode_ineligible_counter_reviews`,
+  `test_nested_policy_values_are_validated`).
+- **Caveat**: ltsim-5 changes baselines for learners with Reading backlog; `backlog_dues` are never answered in the
+  model, so that backlog is an upper bound, identical across arms.
+
+## Re-review of d015fe9 (PR #167)
+
+### C2 export checker
+
+- **Observed → expected → proposed**: an invalid `answered_attempt` (or `session_start`/`shadow_capture`) instant
+  still qualified, because the date comparison skipped `None`; malformed input (an invalid `coverageStart`, a file
+  replaced by a directory, non-object rows, a list `sessionId`) crashed with tracebacks that quoted values or paths.
+  Expected: check failures and code-only output. Applied: every event's instant is validated (`<kind>.at_ms`); file
+  loads and shapes raise fixed `input.*` codes; `main` prints only the code or exception type and exits 1.
+- **Evidence**: `tools/test_c2_export_check.py` (`test_invalid_event_instants_never_qualify`,
+  `test_malformed_input_prints_only_a_code`).
+
+### Timeline simulator and exporter
+
+- **Observed → expected → proposed**: the never-answered Reading backlog grew until the backlog factor was zero in
+  every arm, and simulated capacity lost Reading answers, so comparisons read "no difference"; answers of deleted or
+  mode-ineligible Counter cards lost their charges and last-introduction dates; `CounterReading` eligibility lacked
+  the app's NFKC normalisation; P0 accepted unvalidated hold parameters. Applied (engine `ltsim-6`): the external
+  backlog is held at its cutoff count, `unserved_daily` joins capacity, `ext_backlog_days` flags days the external
+  backlog alone lowered the factor (inconclusive when positive); charges come from log identities; NFKC kana check;
+  P0 rejects other allowance keys.
+- **Evidence**: `tools/test_learning_timeline.py` (`test_unserved_backlog_is_held_at_its_cutoff_count`,
+  `test_unserved_answers_count_in_later_capacity`, `test_answers_of_deleted_counters_still_charge`,
+  `test_counter_reading_normalizes_kana_like_the_app`, `test_p0_rejects_hold_parameters`).
+- **Caveat**: holding the external backlog at its cutoff count is an assumption; it is disclosed and flagged rather
+  than modelled.
+
+## Re-review of 9a37497 (PR #167)
+
+### C2 tools
+
+- **Observed → expected → proposed**: a falsy or missing `prunedThrough` read as "no pruning" and still gave
+  `pass_upper_bound`; a present but malformed ledger (bad state date, string row, invalid date, list) exited 3 as
+  "missing" although the docs promised `input failure:` and exit 1; ledger `ls`/`lb`/`tl` were never type-checked;
+  `c2_jvm_xcheck` replayed the world outside its redacted boundary (a traceback quoted the world `format`; a list
+  `--policy` gave a TypeError traceback, exit 1); `c2_shadow` printed input paths and row values in tracebacks.
+  Applied: both ledger state keys are required and each is null or an ISO date (`input.ledger_state`); a present
+  ledger of another shape is `input.ledger`, exit 1; exit 3 is only for a missing ledger file; a non-directory
+  EXPORT_DIR is a usage error (exit 2); `ls`/`lb`/`tl` must be counts (`ledger.row`); `c2_jvm_xcheck` and
+  `c2_shadow` print only exception types and exit 2, and `c2_shadow` writes no output on failure.
+- **Evidence**: `tools/test_c2_export_check.py` (`test_malformed_input_prints_only_a_code`),
+  `tools/test_c2_jvm_xcheck.py` (`test_unreplayable_world_exits_2_with_the_type_only`),
+  `tools/test_c2_shadow.py` (`test_io_and_row_errors_print_the_type_only`).
+- **Open**: whether lossy-session or target dates (`ls`/`lb`/`tl`) should block qualification is not specified;
+  they are type-checked only.
+
+### Timeline simulator and exporter
+
+- **Observed → expected → proposed**: unserved answers were added to every simulated day, so rest days entered the
+  capacity median and lowered it; the exporter divided them by calendar days and rounded half-to-even to an
+  integer, so a light Reading habit vanished; `ext_backlog_days` flagged Off days and days whose rounded total did
+  not change; the kana check stripped U+0085, which Kotlin does not treat as whitespace. Applied (engine
+  `ltsim-7`): unrounded answers per study day, added only to simulated study days; the metric compares rounded
+  totals and skips Off days; whitespace follows Kotlin `Char.isWhitespace`.
+- **Evidence**: `tools/test_learning_timeline.py` (`test_unserved_answers_never_lower_capacity`,
+  `test_ext_backlog_days_count_only_a_changed_allowance`, `test_counter_reading_whitespace_follows_kotlin`).
+
+## Re-review of d8b9301 (PR #167)
+
+### C2 tools
+
+- **Observed → expected → proposed**: a present input file holding JSON `null` read as a missing file (ledger exit 3,
+  events or review log empty); JVM output rows that were not objects escaped the redacted boundary with a traceback;
+  `c2_shadow` wrote rows one by one, so a failed write left a partial output file; the export checker's docstring
+  still said exit 3 covers an unrecognised ledger. Applied: a present `null` file is `input.shape`, exit 1;
+  non-object JVM rows exit 2 with a fixed message; `c2_shadow` encodes everything first and removes only a file it
+  created when the write fails; docstring aligned.
+- **Evidence**: `tools/test_c2_export_check.py` (`test_malformed_input_prints_only_a_code`),
+  `tools/test_c2_jvm_xcheck.py` (`test_non_object_jvm_rows_exit_2_without_a_traceback`),
+  `tools/test_c2_shadow.py` (`test_a_failed_write_leaves_no_partial_output`).
+
+### Timeline simulator and exporter
+
+- **Observed → expected → proposed**: `unserved_daily` counted answers after the window instant but excluded the
+  whole boundary local day from its study-day denominator, so one boundary-day answer over two study days gave 1.0
+  instead of 0.5; it was still rounded to three decimals despite the docs; policy names differing only in case
+  aliased one timeline file on Windows. Applied: the denominator is the set of local days of the same
+  instant-filtered non-Listening answers, the mean is unrounded, and names are compared case-insensitively.
+- **Evidence**: `tools/test_learning_timeline.py` (`test_unserved_daily_uses_the_same_window_for_days_and_answers`,
+  `test_policy_names_differing_only_in_case_are_rejected`).
+- **Not changed**: the exporter and simulator CLIs still let exception messages (scope names, paths) reach the
+  terminal; SKILL.md tells operators not to repost tracebacks. Hardening them like the C2 tools is optional.

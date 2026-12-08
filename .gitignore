@@ -21,3 +21,4 @@ Thumbs.db
 local.properties.bak
 /app/release/
 /app/debug/
+__pycache__/
