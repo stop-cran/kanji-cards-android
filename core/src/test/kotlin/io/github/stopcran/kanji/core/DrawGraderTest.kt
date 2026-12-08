@@ -42,7 +42,10 @@ class DrawGraderTest {
 
     @Test
     fun strokeLookalikeRejectsAnOtherwiseCleanDrawing() {
-        assertEquals(DrawOutcome.NotRecognized, DrawGrader.outcome(listOf("日"), "日", clean, strokeLookalike = "目"))
+        assertEquals(DrawOutcome.NotRecognized, DrawGrader.outcome(listOf("目", "日"), "日", clean, strokeLookalike = "目"))
+        assertEquals(DrawOutcome.NotRecognized, DrawGrader.outcome(null, "日", clean, strokeLookalike = "目"))
+        assertEquals(DrawOutcome.Clean, DrawGrader.outcome(listOf("日", "目"), "日", clean, strokeLookalike = "目"))
+        assertEquals(DrawOutcome.Mistakes, DrawGrader.outcome(listOf("日", "目"), "日", mistakes, strokeLookalike = "目"))
     }
 
     @Test
@@ -66,6 +69,10 @@ class DrawGraderTest {
     fun describesIssuesWithOneBasedNumbers() {
         assertTrue(StrokeIssue(IssueType.Joined, 0, 0).describe().contains("1 and 2"))
         assertTrue(StrokeIssue(IssueType.Reversed, 2, 2).describe().contains("Stroke 3"))
+        assertEquals(
+            "Stroke 3 was drawn out of sequence with the other strokes",
+            StrokeIssue(IssueType.WrongOrder, 2, 2).describe(),
+        )
     }
 
     @Test

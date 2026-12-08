@@ -3,7 +3,6 @@ package io.github.stopcran.kanji.core
 import io.github.stopcran.kanji.core.content.StrokeData
 import io.github.stopcran.kanji.core.draw.IssueType
 import io.github.stopcran.kanji.core.draw.LookalikeGate
-import io.github.stopcran.kanji.core.draw.ShapeFault
 import io.github.stopcran.kanji.core.draw.Pt
 import io.github.stopcran.kanji.core.draw.Stroke
 import io.github.stopcran.kanji.core.draw.StrokeMatcher
@@ -15,7 +14,6 @@ import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.double
 import org.junit.Assume.assumeTrue
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.io.File
 
@@ -59,13 +57,12 @@ class RealDrawingsTest {
     }
 
     @Test
-    fun lowInnerBarsOfYuAreDescribedAsPositionNotShape() {
+    fun lowInnerBarsOfYuKeepTheirCorrectPartners() {
         val f = File("src/test/resources/drawings").listFiles { x -> x.name.startsWith(LOW_BARS_YU) }!!.single()
         val o = json.parseToJsonElement(f.readText()).jsonObject
         val drawn = o["strokes"]!!.jsonArray.map { s -> s.jsonArray.map { p -> Pt(p.jsonArray[0].jsonPrimitive.double, p.jsonArray[1].jsonPrimitive.double) } }
-        val shape = StrokeMatcher().match(reference("有"), drawn).issues.single { it.type == IssueType.WrongShape }
-        assertEquals(4, shape.refIndex)
-        assertTrue("${shape.faults}", ShapeFault.TooLow in shape.faults)
+        val match = StrokeMatcher().match(reference("有"), drawn)
+        assertTrue("Correct pairing keeps both inner bars within the existing tolerance: ${match.issues}", match.clean)
     }
 
     private companion object {

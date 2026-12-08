@@ -212,7 +212,8 @@ internal fun StrokeIssueText(issue: StrokeIssue) {
     val drawn = (issue.drawnIndex ?: 0) + 1
     val text = when (issue.type) {
         IssueType.Reversed -> stringResource(R.string.draw_stroke_reversed, ref)
-        IssueType.WrongOrder -> stringResource(R.string.draw_stroke_wrong_order, ref, drawn)
+        IssueType.WrongOrder -> if (ref == drawn) stringResource(R.string.draw_stroke_wrong_sequence, ref)
+            else stringResource(R.string.draw_stroke_wrong_order, ref, drawn)
         IssueType.WrongShape -> when {
             issue.faults.isEmpty() -> stringResource(R.string.draw_stroke_wrong_shape, ref)
             issue.part != null -> stringResource(R.string.draw_stroke_part_faults, stringResource(strokePartLabel(issue.part!!)), ref, faultList(issue))

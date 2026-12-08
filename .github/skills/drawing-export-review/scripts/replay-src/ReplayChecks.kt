@@ -124,6 +124,9 @@ object ReplayChecks {
                 "null-candidates.json" to sample(reversed),
                 "empty-candidates.json" to sample(reversed, candidates = JsonArray(emptyList())),
                 "gate.json" to sample(alternative),
+                "gate-target-first.json" to sample(alternative, candidates = JsonArray(listOf("日", "目").map(::JsonPrimitive))),
+                "gate-target-lower.json" to sample(alternative, candidates = JsonArray(listOf("目", "日").map(::JsonPrimitive))),
+                "gate-empty.json" to sample(alternative, candidates = JsonArray(emptyList())),
                 "empty-reference.json" to sample(reference, captured = JsonArray(emptyList())),
                 "bad-reference.json" to sample(reference, captured = JsonPrimitive("bad")),
                 "bad-box.json" to JsonObject(sample(reference) + ("referenceBox" to JsonPrimitive(300))),
@@ -176,6 +179,14 @@ object ReplayChecks {
             check(gated.getValue("gate.json").jsonObject.getValue("strokeLookalike").jsonPrimitive.content == expected)
             check(gated.getValue("gate.json").jsonObject.getValue("outcome").jsonPrimitive.content ==
                 DrawGrader.outcome(null, "日", match, strokeLookalike = expected).name)
+            val top = gated.getValue("gate-target-first.json").jsonObject
+            check(top.getValue("outcome").jsonPrimitive.content == "Clean")
+            check(top.getValue("strokeLookalike") == JsonNull)
+            for (id in listOf("gate-target-lower.json", "gate-empty.json")) {
+                val row = gated.getValue(id).jsonObject
+                check(row.getValue("strokeLookalike").jsonPrimitive.content == expected)
+                check(row.getValue("outcome").jsonPrimitive.content == "NotRecognized")
+            }
             check(field("gate.json", "outcome") == "Clean")
             // The synthetic checkout deliberately has no accepted cards: this is an all-strokes experiment.
             check("experimental, not accepted-card membership" in gatedReport)

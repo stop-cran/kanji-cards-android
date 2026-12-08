@@ -977,6 +977,19 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   fits the drawing clearly better (`LookalikeGate`; catches 牛 for 午, where only a crossing-vs-attachment relation differs). Otherwise, when not
   recognised, the recogniser's top-1 candidate, if a single Han character other than the target, is shown as "That looks like X (meaning)" with a link to
   its article when it has a card. The per-stroke issue list and red flags are shown only for the Mistakes outcome.
+  The geometric gate never overrides the target as the recogniser's top-1 candidate; lower-ranked target candidates,
+  unavailable recognition and empty candidate lists retain the gate. `DrawGrader` also enforces that precedence.
+- **Stroke assignment (#176):** one-to-one pairing minimizes a rectangular Hungarian objective, never stroke-index distance
+  or order. Each unmatched drawn/reference endpoint costs `matchLimit / 2`; candidates outside `matchLimit` are forbidden.
+  A single-stroke edge pays its minimum forward/reverse geometric distance plus 0.03 for reversal and 0.03 for an
+  incompatible chord orientation or length ratio (the same decisions used by classification). These penalties choose
+  partners only: shape thresholds and reported `fitCost` still use the original geometric distances.
+  Joined/Broken candidates retain `joinPenalty`; each consumes three endpoints and pays 1.5 times its cost.
+  Starting with the exact single-stroke optimum, deterministic best-improving structural insertions re-solve the residual
+  assignment with accepted structural links fixed. This is not a globally optimal hyperedge cover: mutually beneficial
+  structural combinations that need a non-improving intermediate move are not searched. Order is checked only afterwards,
+  and ordinary stroke-order issues never name identical reference/drawn numbers. Defensive sequence wording in EN/RU
+  also handles identity-number issues from component-level sequence checks without claiming "number N as number N".
 - Shape matching uses regularised strokes (Douglas-Peucker at 2% of drawing size, resampled to 24 points), so tiny kinks are ignored. Small
   details, including a tiny hook, are removed and not counted. Hook detection deliberately uses the Douglas-Peucker-simplified but
   **not resampled** points (resampling would erase the corners); never feed `regularize()` output into `endHook`.
@@ -985,7 +998,7 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
 - `WrongShape` carries `faults` (`ShapeDiagnosis.kt`): the drawn stroke, as fitted to the reference box, is compared with its reference for
   position (6+ units), length (ratio < 0.75 or > 1.35), angle (15°+, worded per stroke orientation) and curvature. Position along the stroke's own axis is
   suppressed when the length is off (a shorter stroke shifts its centre). The message then reads e.g. "Stroke 5 is drawn too low"; with no fault it falls back to the generic text.
-  Note a pair made from leftover strokes can name the neighbouring stroke (both inner bars of 有 drawn low pair ref 5 with drawn 6).
+  Unmatched equal-count leftovers still get generic shape diagnostics; do not infer recognition from an unmatched pair.
 - Accepted alternative orders come from `orderVariants` in the strokes file. The app already applies them; the authored data is what is missing (issue #2).
 - The displayed "correct strokes" are jittered for display only; grading always uses the unmodified reference and the raw points.
 - Short strokes (dots, ticks) get a looser shape limit; hands vary most there.
@@ -1016,6 +1029,11 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   acceptable drawing flagged, or a mistake passed clean), and `MISNAMED` exactly the flagged mistakes without their
   `EXPECTED` issue (wrong attribution). Matcher or tolerance changes must not add entries to either; newly generated
   synthetic cases or expectations may add entries only with their adjudication recorded on the issue.
+- **Synthetic Kanji coverage (#176):** `core/src/test/resources/kanji-synthetic` vendors attributed, pinned public KanjiVG
+  references and a deterministic generator for 22 component-variation, dot, transform, order, structural and lookalike
+  cases. `KanjiSyntheticMatchTest` requires every verdict and named issue with no exception lists and no sibling corpus.
+  Separate assignment tests compare small sparse matrices against exhaustive search, including a greedy three-cycle trap.
+  Public synthetic drawings are not learner fixtures or proof of ML Kit accuracy.
 
 ### Voice input (opt-in, on-device only)
 

@@ -663,6 +663,7 @@
     <string name="drawing_title">Drawing</string>
     <string name="draw_stroke_reversed">Stroke %1$d was drawn in the wrong direction.</string>
     <string name="draw_stroke_wrong_order">Stroke %1$d was drawn out of order (you drew it as number %2$d).</string>
+    <string name="draw_stroke_wrong_sequence">Stroke %1$d was drawn out of sequence with the other strokes.</string>
     <string name="draw_stroke_wrong_shape">Stroke %1$d has the wrong shape, position or length.</string>
     <string name="draw_stroke_shape_faults">Stroke %1$d differs in these ways: %2$s.</string>
     <string name="draw_stroke_joined">Strokes %1$d and %2$d were joined into one.</string>

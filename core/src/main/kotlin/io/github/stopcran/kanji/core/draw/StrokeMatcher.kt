@@ -11,6 +11,7 @@ typealias Stroke = List<Pt>
 
 /** Drawn and reference chords closer than 60 degrees to perpendicular (either way) are not the same stroke. */
 private const val LEAN_COS = 0.5
+private const val ASSIGNMENT_FAULT_COST = 0.03
 
 internal fun Stroke.length(): Double {
     var s = 0.0
@@ -242,48 +243,93 @@ class StrokeMatcher(internal val cfg: MatcherConfig = MatcherConfig()) {
         val n = cfg.samples
         val refR = reference.map { it.resample(n) }
         val drR = drawn.map { it.resample(n) }
+        val reverse = drR.map { it.reversed() }
+        val joined = reference.zipWithNext { a, b -> (a + b).resample(n) }
+        val split = drawn.zipWithNext { a, b -> (a + b).resample(n) }
         val refLen = reference.map { it.length() }
         val drLen = drawn.map { it.length() }
         val cands = ArrayList<Link>()
 
         for (d in drawn.indices) for (r in reference.indices) {
             val fwd = meanDist(drR[d], refR[r]) / cfg.box
-            val rev = meanDist(drR[d].reversed(), refR[r]) / cfg.box
+            val rev = meanDist(reverse[d], refR[r]) / cfg.box
             val cost = min(fwd, rev)
             if (cost >= cfg.matchLimit) continue
-            val reversed = (rev < fwd * 0.7 && fwd - rev > 0.015) || (chordCosine(drawn[d], reference[r]) < -0.3 && refLen[r] > 10.0)
+            val cosine = chordCosine(drawn[d], reference[r])
+            val reversed = (rev < fwd * 0.7 && fwd - rev > 0.015) || (cosine < -0.3 && refLen[r] > 10.0)
             val ratio = drLen[d] / max(refLen[r], 1e-6)
             // A dot or stroke leaning the other way is a different stroke, even when it is short and so close in distance.
-            val leaning = refLen[r] > 10.0 && abs(chordCosine(drawn[d], reference[r])) < LEAN_COS
+            val leaning = refLen[r] > 10.0 && abs(cosine) < LEAN_COS
             val badLength = leaning || refLen[r] > cfg.shortStroke && (ratio < cfg.minLengthRatio || ratio > cfg.maxLengthRatio)
             cands += Link.One(d, r, cost, reversed, badLength, shapeLimitFor(refLen[r]))
         }
         for (d in drawn.indices) for (r in 0 until reference.size - 1) {
-            val c = meanDist(drR[d], (reference[r] + reference[r + 1]).resample(n)) / cfg.box + cfg.joinPenalty
+            val c = meanDist(drR[d], joined[r]) / cfg.box + cfg.joinPenalty
             if (c < cfg.matchLimit) cands += Link.Join(d, r, c)
         }
         for (d in 0 until drawn.size - 1) for (r in reference.indices) {
-            val c = meanDist((drawn[d] + drawn[d + 1]).resample(n), refR[r]) / cfg.box + cfg.joinPenalty
+            val c = meanDist(split[d], refR[r]) / cfg.box + cfg.joinPenalty
             if (c < cfg.matchLimit) cands += Link.Split(d, r, c)
         }
 
-        val usedD = BooleanArray(drawn.size)
-        val usedR = BooleanArray(reference.size)
-        val chosen = ArrayList<Link>()
-        for (l in cands.sortedBy { it.cost }) {
-            val ds: List<Int>
-            val rs: List<Int>
-            when (l) {
-                is Link.One -> { ds = listOf(l.d); rs = listOf(l.r) }
-                is Link.Join -> { ds = listOf(l.d); rs = listOf(l.r, l.r + 1) }
-                is Link.Split -> { ds = listOf(l.d, l.d + 1); rs = listOf(l.r) }
-            }
-            if (ds.any { usedD[it] } || rs.any { usedR[it] }) continue
-            ds.forEach { usedD[it] = true }
-            rs.forEach { usedR[it] = true }
-            chosen += l
+        return assign(cands, drawn.size, reference.size)
+    }
+
+    private fun assignmentCost(link: Link): Double = link.cost + when (link) {
+        is Link.One -> (if (link.reversed) ASSIGNMENT_FAULT_COST else 0.0) + (if (link.badLength) ASSIGNMENT_FAULT_COST else 0.0)
+        else -> 0.0
+    }
+
+    /**
+     * Exact one-to-one assignment, then best improving Join/Split moves with the residual assignment re-solved.
+     * Structural links consume three endpoints and pay 1.5 times their cost (including joinPenalty).
+     * This is a local structural optimum, not an exponential globally optimal hyperedge cover.
+     */
+    private fun assign(candidates: List<Link>, drawnCount: Int, refCount: Int): List<Link> {
+        val singles = Array(drawnCount) { arrayOfNulls<Link.One>(refCount) }
+        candidates.filterIsInstance<Link.One>().forEach { singles[it.d][it.r] = it }
+        val edgeCosts = singles.map { row -> row.map { it?.let(::assignmentCost) } }
+        val unmatched = cfg.matchLimit / 2
+        fun solve(fixed: List<Link>): List<Link> {
+            val usedD = fixed.flatMap(::drawnOf).toSet()
+            val usedR = fixed.flatMap(::refsOf).toSet()
+            val ds = (0 until drawnCount).filterNot { it in usedD }
+            val rs = (0 until refCount).filterNot { it in usedR }
+            val costs = ds.map { d -> rs.map { r -> edgeCosts[d][r] } }
+            return fixed + strokeAssignment(costs, rs.size, unmatched).map { (d, r) -> requireNotNull(singles[ds[d]][rs[r]]) }
         }
-        return chosen
+        fun objective(links: List<Link>): Double {
+            val used = links.sumOf { drawnOf(it).size + refsOf(it).size }
+            return links.sumOf { assignmentCost(it) * (drawnOf(it).size + refsOf(it).size) / 2 } +
+                (drawnCount + refCount - used) * unmatched
+        }
+        val fixed = ArrayList<Link>()
+        var chosen = solve(fixed)
+        var score = objective(chosen)
+        val structural = candidates.filter { it !is Link.One }
+        while (true) {
+            var best: Link? = null
+            var bestLinks = chosen
+            var bestScore = score
+            val usedD = fixed.flatMap(::drawnOf).toSet()
+            val usedR = fixed.flatMap(::refsOf).toSet()
+            for (link in structural) {
+                if (drawnOf(link).any { it in usedD } || refsOf(link).any { it in usedR }) continue
+                // Nonnegative residual costs cannot improve an already better complete solution.
+                if (assignmentCost(link) * 1.5 >= bestScore) continue
+                val proposed = solve(fixed + link)
+                val cost = objective(proposed)
+                if (cost < bestScore - 1e-12) {
+                    best = link
+                    bestLinks = proposed
+                    bestScore = cost
+                }
+            }
+            if (best == null) return chosen
+            fixed += best
+            chosen = bestLinks
+            score = bestScore
+        }
     }
 
     /** Short strokes (dots, ticks) vary a lot in real handwriting, so they get a looser shape limit that tapers off with length. */
@@ -328,10 +374,7 @@ class StrokeMatcher(internal val cfg: MatcherConfig = MatcherConfig()) {
             }
         }
 
-        // Strokes outside the longest increasing run of reference indexes were drawn at the wrong time.
-        val seq = order.sortedBy { it.first }
-        val keep = longestIncreasing(seq.map { it.second })
-        seq.forEachIndexed { i, (d, r) -> if (i !in keep) issues += StrokeIssue(IssueType.WrongOrder, r, d) }
+        issues += orderIssues(order)
 
         val leftD = usedD.indices.filter { !usedD[it] }
         val leftR = usedR.indices.filter { !usedR[it] }
@@ -342,6 +385,14 @@ class StrokeMatcher(internal val cfg: MatcherConfig = MatcherConfig()) {
             leftD.forEach { issues += StrokeIssue(IssueType.Extra, null, it) }
         }
         return MatchResult(issues.sortedWith(compareBy({ it.refIndex ?: Int.MAX_VALUE }, { it.type })), refCount, drawnCount, refCount - leftR.size)
+    }
+
+    private fun orderIssues(order: List<Pair<Int, Int>>): List<StrokeIssue> {
+        val seq = order.sortedBy { it.first }
+        val keep = longestIncreasing(seq.map { it.second })
+        return seq.mapIndexedNotNull { i, (d, r) ->
+            if (i !in keep && d != r) StrokeIssue(IssueType.WrongOrder, r, d) else null
+        }
     }
 
     /** Indexes (into [a]) of one longest strictly increasing subsequence. */

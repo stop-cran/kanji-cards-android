@@ -13,7 +13,14 @@ class LookalikeGate(
     private val absolute: Double = DEFAULT_ABSOLUTE,
 ) {
     /** The better-fitting kanji from [pool] (kanji to reference strokes), or null when the drawing is just the asked one. */
-    fun find(target: String, targetMatch: MatchResult, drawn: List<Stroke>, pool: Iterable<Pair<String, List<Stroke>>>): String? {
+    fun find(
+        target: String,
+        targetMatch: MatchResult,
+        drawn: List<Stroke>,
+        pool: Iterable<Pair<String, List<Stroke>>>,
+        candidates: List<String>? = null,
+    ): String? {
+        if (candidates?.firstOrNull() == target) return null
         if (!targetMatch.clean || targetMatch.drawnStrokes == 0) return null
         var best: String? = null
         var bestCost = minOf(targetMatch.fitCost * relative, targetMatch.fitCost - absolute)

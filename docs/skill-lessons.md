@@ -12,6 +12,18 @@ Entry fields:
 - **Outcome**: commit and test for an applied change; otherwise the current state.
 - **Later effect**: what changed in later runs, or `unknown` until observed.
 
+## 2026-12-08 drawing-export-review: recognizer precedence in gate diagnostics (#176)
+
+- **Observed -> expected -> proposed**: final review found that Kanji replay omitted saved candidates when calling
+  the updated lookalike gate. The grader still protected a target top-1 outcome, but the overlay could name a
+  competitor that live checking suppressed. Expected both grade and diagnostic parity; pass the saved candidates.
+- **Evidence**: `scripts/replay-src/Replay.kt` and `ReplayChecks.checkKanji` under the skill; #176 review outcome.
+- **Decision**: accepted under #176's existing owner-approved target-top-1 requirement; no new grading policy.
+- **Outcome**: applied with synthetic top-1, lower-ranked, null and empty-candidate checks.
+  `:core:drawingReplayCheck` passes; a matcher-clean empty candidate list remains Clean when the gate is disabled.
+- **Later effect**: the final 1,093-record replay retained every outcome and removed one stale competitor diagnostic.
+  Historical gate membership remains unavailable.
+
 ## 2026-12-08 drawing-export-review: Kanji replay coverage (#177)
 
 - **Observed -> expected -> proposed**: Kanji analysis required a private ad hoc harness while the reusable adapter

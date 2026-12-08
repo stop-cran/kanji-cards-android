@@ -137,7 +137,7 @@ fun runReplay(args: Array<String>, only: List<String>? =
         }
         val match = matcher.match(reference, raw, variants)
         val lookalike = if (gate == "true") LookalikeGate(matcher).find(
-            target, match, raw, kanjiReferences.map { (key, value) -> key to value.strokes }
+            target, match, raw, kanjiReferences.map { (key, value) -> key to value.strokes }, candidates
         ) else null
         val current = DrawGrader.outcome(candidates, target, match, strokeLookalike = lookalike)
         compare("Kanji reference $provenance")

@@ -284,7 +284,9 @@ class DrawViewModel(private val app: Services, private val recognizer: InkRecogn
             val match = matcher.match(ref, drawn, orderVariants[q.card.kanji].orEmpty())
             val candidates = if (strokes.isEmpty()) emptyList() else recognizer.candidates(strokes)
             val byStrokes = if (match.clean && match.drawnStrokes > 0) {
-                withContext(Dispatchers.Default) { LookalikeGate(matcher).find(q.card.kanji, match, drawn, pool().filter { it.second.size == ref.size }) }
+                withContext(Dispatchers.Default) {
+                    LookalikeGate(matcher).find(q.card.kanji, match, drawn, pool().filter { it.second.size == ref.size }, candidates)
+                }
             } else null
             val outcome = DrawGrader.outcome(candidates, q.card.kanji, match, strokeLookalike = byStrokes)
             val guess = byStrokes ?: if (outcome == DrawOutcome.NotRecognized && strokes.isNotEmpty()) lookalikeFromCandidates(candidates, q.card.kanji) else null

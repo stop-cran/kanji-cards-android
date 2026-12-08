@@ -10,7 +10,7 @@ object DrawGrader {
      *   is unavailable, i.e. [candidates] is null); if it is, the stroke issues are the mistakes, if not it is rejected.
      */
     fun outcome(candidates: List<String>?, target: String, match: MatchResult, topN: Int = 5, strokeLookalike: String? = null): DrawOutcome {
-        if (strokeLookalike != null) return DrawOutcome.NotRecognized
+        if (strokeLookalike != null && candidates?.firstOrNull() != target) return DrawOutcome.NotRecognized
         if (match.drawnStrokes > 0 && match.clean) return DrawOutcome.Clean
         val recognized = candidates?.take(topN)?.any { it == target } ?: match.recognizable
         return if (recognized && match.drawnStrokes > 0) DrawOutcome.Mistakes else DrawOutcome.NotRecognized
@@ -29,7 +29,8 @@ fun StrokeIssue.describe(): String {
     val listed = faults.joinToString(", ", transform = ShapeFault::phrase).replaceLast(", ", " and ")
     return when (type) {
         IssueType.Reversed -> "Stroke $r was drawn in the wrong direction"
-        IssueType.WrongOrder -> "Stroke $r was drawn out of order (you drew it as number $d)"
+        IssueType.WrongOrder -> if (r == d) "Stroke $r was drawn out of sequence with the other strokes"
+            else "Stroke $r was drawn out of order (you drew it as number $d)"
         IssueType.WrongShape -> shapeText(r, listed)
         IssueType.Joined -> "Strokes $r and ${r?.plus(1)} were joined into one"
         IssueType.Broken -> "Stroke $r was broken into two"

@@ -669,6 +669,7 @@
     <string name="drawing_title">Рисование</string>
     <string name="draw_stroke_reversed">Черта %1$d нарисована в неверном направлении.</string>
     <string name="draw_stroke_wrong_order">Черта %1$d нарисована не по порядку (вы нарисовали её под номером %2$d).</string>
+    <string name="draw_stroke_wrong_sequence">Черта %1$d нарисована с нарушением последовательности относительно других черт.</string>
     <string name="draw_stroke_wrong_shape">Форма, положение или длина черты %1$d неверны.</string>
     <string name="draw_stroke_shape_faults">Черта %1$d отличается следующим: %2$s.</string>
     <string name="draw_stroke_joined">Черты %1$d и %2$d объединены в одну.</string>
