@@ -398,6 +398,60 @@ class ExportCheckTest(unittest.TestCase):
                 with contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(C.main([d]), code)
 
+    def _cli(self, bundle, mutate=None):
+        with tempfile.TemporaryDirectory() as d:
+            for k, v in bundle.items():
+                with open(os.path.join(d, k), "w", encoding="utf-8") as f:
+                    json.dump(v, f)
+            if mutate:
+                mutate(d)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                code = C.main([d])
+            return code, out.getvalue(), d
+
+    def test_invalid_event_instants_never_qualify(self):
+        for kind in ("answered_attempt", "session_start", "shadow_capture"):
+            for bad in (None, "SECRET", -1, True, 1.5):
+                b = build()
+                for e in b["scheduling_events.json"]:
+                    if e["kind"] == kind:
+                        e["atMs"] = bad
+                r = run(b)
+                self.assertTrue(r["failures"].get(kind + ".at_ms"), (kind, bad))
+                self.assertNotEqual(r["qualification_status"], "pass_upper_bound")
+                code, out, _ = self._cli(b)
+                self.assertEqual(code, 1)
+                self.assertNotIn("SECRET", out)
+
+    def test_malformed_input_prints_only_a_code(self):
+        b = build()
+        b["scheduling_ledger.json"]["state"]["coverageStart"] = "SECRET-2026"
+        code, out, _ = self._cli(b)
+        self.assertNotIn("SECRET", out)
+        self.assertNotIn("Traceback", out)
+        self.assertIn(code, (1, 3))
+
+        def to_dir(d):
+            os.remove(os.path.join(d, "review_log.json"))
+            os.mkdir(os.path.join(d, "review_log.json"))
+        code, out, d = self._cli(build(), to_dir)
+        self.assertEqual(code, 1)
+        self.assertIn("input.unreadable", out)
+        self.assertNotIn(d, out)
+
+        b = build()
+        b["review_log.json"].append("SECRET")
+        code, out, _ = self._cli(b)
+        self.assertEqual((code, "input.shape" in out, "SECRET" in out), (1, True, False))
+
+        b = build()
+        next(e for e in b["scheduling_events.json"] if e["kind"] == "answered_attempt")["sessionId"] = ["SECRET"]
+        code, out, _ = self._cli(b)
+        self.assertEqual(code, 1)
+        self.assertNotIn("SECRET", out)
+        self.assertNotIn("Traceback", out)
+
 
 if __name__ == "__main__":
     unittest.main()

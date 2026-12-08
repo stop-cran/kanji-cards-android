@@ -805,6 +805,79 @@ class LearningTimelineTest(unittest.TestCase):
         self.assertEqual(Sim(w, None, 0).due_count(at) - Sim(self.world, None, 0).due_count(at), 80)
         self.assertTrue(all(h["grade"] in (1, 2, 3, 4) for h in self.world["history"]))
 
+    # ----- re-review on d015fe9 (docs/skill-lessons.md) -----
+    def test_unserved_backlog_is_held_at_its_cutoff_count(self):
+        from learning_timeline_sim import metrics
+        def edit(export, content):
+            path = os.path.join(export, "review_state.json")
+            with open(path, encoding="utf-8") as f:
+                st = json.load(f)
+            for i in range(80):
+                due = T0 + 14 * DAY_MS + (1 + i % 10) * DAY_MS       # all due after the cutoff
+                st.append(dict(sourceId=REPO, stack="reading-texts", kanji="text-%d" % i, mode="ReadingOpenBook",
+                               reading="", phase="Review", stability=3.0, difficulty=5.0, reps=2, lapses=0,
+                               lastReviewMs=T0, dueMs=due))
+            dump(st, path)
+        w = self.variant("reading-later", edit)
+        self.assertTrue(all(d > w["start_ms"] for d in w["backlog_dues"]))
+        at = w["start_ms"] + 20 * DAY_MS
+        self.assertEqual(Sim(w, None, 0).due_count(at), Sim(self.world, None, 0).due_count(at))
+        budgets = lambda world: sum(1 for s in Sim(world, None, 0).run().sessions if not s["extra"] and s["remaining"] > 0)
+        self.assertEqual(budgets(w), budgets(self.world))
+        sat = copy.deepcopy(self.world)
+        sat["backlog_dues"] = [sat["start_ms"] - 1] * 200
+        sim = Sim(sat, None, 0).run()
+        self.assertGreater(metrics(sim)["ext_backlog_days"], 0)
+        self.assertEqual(metrics(Sim(self.world, None, 0).run())["ext_backlog_days"], 0)
+
+    def test_unserved_answers_count_in_later_capacity(self):
+        self.assertIn("unserved_daily", self.world)
+        w = copy.deepcopy(self.world)
+        w["unserved_daily"] = 0
+        sim = Sim(w, None, 0).run()
+        day = sim.day(w["start_ms"]) + 20
+        w = copy.deepcopy(w)
+        w["unserved_daily"] = 500
+        more = Sim(w, None, 0).run()
+        self.assertGreater(more.capacity(day), sim.capacity(day))
+
+    def test_answers_of_deleted_counters_still_charge(self):
+        cutoff = []
+        def edit(export, content):
+            path = os.path.join(export, "review_log.json")
+            with open(path, encoding="utf-8") as f:
+                log = json.load(f)
+            last = max(r["atMs"] for r in log)
+            cutoff.append(last)
+            nid = max(r["id"] for r in log)
+            for i in range(4):
+                log.append(dict(log[-1], id=nid + 1 + i, stack="counters", kanji="deleted-%d" % i, mode="CounterChoose",
+                                reading="", grade=3, atMs=last - 1000 + i, sessionId=None))
+            log.sort(key=lambda r: r["atMs"])
+            dump(log, path)
+        w = self.variant("deleted-counters", edit)
+        self.assertEqual(w["charged_today"] - self.world["charged_today"], 4)
+        self.assertEqual(w["last_intro_day"]["counters"], (cutoff[0] - 1000) // DAY_MS)
+        self.assertEqual(observed(w)["counters.intro"] - observed(self.world)["counters.intro"], 4)
+        active = {it["id"] for d in w["decks"] for it in d["items"]}
+        self.assertFalse({"deleted-%d" % i for i in range(4)} & active)
+
+    def test_counter_reading_normalizes_kana_like_the_app(self):
+        def edit(export, content):
+            path = os.path.join(content, "counters", "hon.json")
+            with open(path, encoding="utf-8") as f:
+                hon = json.load(f)
+            hon["cards"][0]["phrase"] = "ｻﾝﾎﾞﾝ"
+            dump(hon, path)
+        w = self.variant("halfwidth", edit)
+        reading = [it["id"] for d in w["decks"] if d["id"] == "counters:CounterReading" for it in d["items"]]
+        self.assertNotIn("hon-0", reading)
+        self.assertIn("hon-1", reading)
+
+    def test_p0_rejects_hold_parameters(self):
+        for extra in ({"share": -1}, {"release_hour": 99}, {"d0": 4}):
+            with self.assertRaises(ValueError, msg=extra):
+                merged({"allowance": dict(policy="P0", **extra)})
     def test_never_introducing_section_is_flagged(self):
         w = copy.deepcopy(self.world)
         for d in w["decks"]:

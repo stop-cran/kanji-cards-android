@@ -205,3 +205,30 @@ shadow-comparison and never-introducing tests, which were not shown to fail firs
   `test_nested_policy_values_are_validated`).
 - **Caveat**: ltsim-5 changes baselines for learners with Reading backlog; `backlog_dues` are never answered in the
   model, so that backlog is an upper bound, identical across arms.
+
+## Re-review of d015fe9 (PR #167)
+
+### C2 export checker
+
+- **Observed → expected → proposed**: an invalid `answered_attempt` (or `session_start`/`shadow_capture`) instant
+  still qualified, because the date comparison skipped `None`; malformed input (an invalid `coverageStart`, a file
+  replaced by a directory, non-object rows, a list `sessionId`) crashed with tracebacks that quoted values or paths.
+  Expected: check failures and code-only output. Applied: every event's instant is validated (`<kind>.at_ms`); file
+  loads and shapes raise fixed `input.*` codes; `main` prints only the code or exception type and exits 1.
+- **Evidence**: `tools/test_c2_export_check.py` (`test_invalid_event_instants_never_qualify`,
+  `test_malformed_input_prints_only_a_code`).
+
+### Timeline simulator and exporter
+
+- **Observed → expected → proposed**: the never-answered Reading backlog grew until the backlog factor was zero in
+  every arm, and simulated capacity lost Reading answers, so comparisons read "no difference"; answers of deleted or
+  mode-ineligible Counter cards lost their charges and last-introduction dates; `CounterReading` eligibility lacked
+  the app's NFKC normalisation; P0 accepted unvalidated hold parameters. Applied (engine `ltsim-6`): the external
+  backlog is held at its cutoff count, `unserved_daily` joins capacity, `ext_backlog_days` flags days the external
+  backlog alone lowered the factor (inconclusive when positive); charges come from log identities; NFKC kana check;
+  P0 rejects other allowance keys.
+- **Evidence**: `tools/test_learning_timeline.py` (`test_unserved_backlog_is_held_at_its_cutoff_count`,
+  `test_unserved_answers_count_in_later_capacity`, `test_answers_of_deleted_counters_still_charge`,
+  `test_counter_reading_normalizes_kana_like_the_app`, `test_p0_rejects_hold_parameters`).
+- **Caveat**: holding the external backlog at its cutoff count is an assumption; it is disclosed and flagged rather
+  than modelled.

@@ -176,12 +176,26 @@ def capture_errors(p: dict) -> list[str]:
     return e
 
 
-def _load(d: str, name: str, default=None):
+class InputError(Exception):
+    """An unreadable or wrongly shaped export file. Its message is a fixed code; it never carries values or paths."""
+
+
+def _load(d: str, name: str, default=None, shape=None):
     path = os.path.join(d, name)
     if not os.path.exists(path):
         return default
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
+    try:
+        with open(path, encoding="utf-8") as f:
+            v = json.load(f)
+    except (OSError, ValueError):
+        raise InputError("input.unreadable") from None
+    if v is not None and shape is not None and not shape(v):
+        raise InputError("input.shape")
+    return v
+
+
+def _rows(v) -> bool:
+    return isinstance(v, list) and all(isinstance(x, dict) for x in v)
 
 
 def _day(s: str) -> dt.date:
@@ -241,10 +255,10 @@ def ledger_index(ledger, F: Counter) -> tuple[dict, list, dict, set]:
 def check(d: str) -> dict:
     out: dict = {"failures": Counter(), "replay_unchecked": True}
     F = out["failures"]
-    man = _load(d, "export_manifest.json", {}) or {}
-    events = _load(d, "scheduling_events.json", []) or []
+    man = _load(d, "export_manifest.json", {}, lambda v: isinstance(v, dict)) or {}
+    events = _load(d, "scheduling_events.json", [], _rows) or []
     logs = {}
-    for r in (_load(d, "review_log.json", []) or []):
+    for r in (_load(d, "review_log.json", [], _rows) or []):
         # Exact integer ids and grades: a bool or float would otherwise alias another review through hashing.
         if not (_int(r.get("id"), 0, 2**63 - 1) and _int(r.get("grade"), 1, 4)):
             F["review_log.field"] += 1
@@ -290,10 +304,15 @@ def check(d: str) -> dict:
         k = e.get("kind")
         # Envelope fields need exact integers (a bool or float aliases another id or passes seq arithmetic).
         if not (_int(e.get("id"), 0, 2**63 - 1) and _int(e.get("seq"), 0, 2**31 - 1)
-                and _int(e.get("reviewLogId"), 0, 2**63 - 1, null=True)):
+                and _int(e.get("reviewLogId"), 0, 2**63 - 1, null=True)
+                and (e.get("sessionId") is None or isinstance(e.get("sessionId"), str))):
             F["event.field"] += 1
             invalid_rows.add(id(e))
             continue
+        if k != "shadow_concept" and _utc(e.get("atMs")) is None:
+            # Every event carries a valid instant (concept rows are counted below); an invalid one never qualifies.
+            F[(k if k in KINDS else "event") + ".at_ms"] += 1
+            invalid_rows.add(id(e))
         sq = (e.get("sessionId"), e["seq"]) if e.get("sessionId") is not None else None
         if e["id"] in seen_ids or sq in seen_seq:
             # Still processed below, so a duplicate concept row also blocks every date it touches.
@@ -411,7 +430,11 @@ def check(d: str) -> dict:
     out["qualification"] = {}
     try:
         dates, gaps, state, bad_dates = ledger_index(ledger, F)
-    except (ValueError, KeyError, TypeError):
+        cs = state.get("coverageStart")
+        pt = state.get("prunedThrough")
+        cs = _day(cs) if cs else None
+        pt = _day(pt) if pt else None
+    except (ValueError, KeyError, TypeError, AttributeError):
         out["ledger"] = "missing_or_unrecognised"
         out["qualification_status"] = "inconclusive"
         out["failures"] = dict(F)
@@ -423,10 +446,6 @@ def check(d: str) -> dict:
                      "lossy_session_start": sum(_count(r.get("ls")) for r in dates.values()),
                      "lossy_branch": sum(_count(r.get("lb")) for r in dates.values()),
                      "target_lossy": sum(_count(r.get("tl")) for r in dates.values())}
-    cs = state.get("coverageStart")
-    pt = state.get("prunedThrough")
-    cs = _day(cs) if cs else None
-    pt = _day(pt) if pt else None
 
     def clean(day: dt.date) -> bool:
         r = dates.get(day)
@@ -517,7 +536,14 @@ def main(argv=None) -> int:
     ap.add_argument("export_dir")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
-    r = check(a.export_dir)
+    try:
+        r = check(a.export_dir)
+    except InputError as e:
+        print("input failure: %s" % e)       # a fixed code only: never a value or a path
+        return 1
+    except Exception as e:      # malformed input the checks did not anticipate: name the type, never its message
+        print("input failure: input.malformed (%s)" % type(e).__name__)
+        return 1
     if a.json:
         print(json.dumps(r, indent=1, sort_keys=True, default=str))
     else:

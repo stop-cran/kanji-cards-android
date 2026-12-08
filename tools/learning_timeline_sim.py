@@ -21,7 +21,7 @@ from typing import Any
 DAY_MS = 86_400_000
 NEVER = -10_000          # "never" day sentinel: a section that never introduced anything has an effectively infinite gap
 WORLD_FORMAT = "learning-timeline-world/1"
-POLICY_VERSION = "ltsim-5"     # ltsim-5: unserved sections' dues in the shared backlog; ltsim-4: Hard/Easy FSRS factors, cutoff-day charges, chronological externals/probes, instant evidence window, D+1 qualification
+POLICY_VERSION = "ltsim-6"     # ltsim-6: unserved backlog held at its cutoff count, unserved answers in capacity, P0 rejects hold keys; ltsim-5: unserved sections' dues in the shared backlog; ltsim-4: Hard/Easy FSRS factors, cutoff-day charges, chronological externals/probes, instant evidence window, D+1 qualification
 # ltsim-3: monotonic session clock, per-answer local day, half-up allowance, scoped counter reviews
 
 try:
@@ -238,7 +238,10 @@ def _check_values(p: dict) -> None:
     for k in ("E", "D"):
         need(_num(p["evidence"][k], 1, integer=True), "evidence.%s=%r" % (k, p["evidence"][k]))
     a = p["allowance"]
-    if a["policy"] != "P0":
+    if a["policy"] == "P0":
+        # P0 ignores every hold parameter: reject them instead of recording values that never ran.
+        need(set(a) == {"policy"}, "allowance keys under P0: %r" % sorted(set(a) - {"policy"}))
+    else:
         need(_num(a["share"], 0, 1, lo_open=True), "allowance.share=%r" % (a["share"],))
         need(_num(a["release_hour"], 0, 23, integer=True), "allowance.release_hour=%r" % (a["release_hour"],))
         need(_num(a["d0"], 0), "allowance.d0=%r" % (a["d0"],))
@@ -338,6 +341,7 @@ class Sim:
         self.charge_day[self.day(world["start_ms"])] += int(world.get("charged_today", 0))
         self.section_intro_day: dict[str, int] = dict(world.get("last_intro_day", {}))
         self.daily_reviews: Counter = Counter({int(k): v for k, v in world.get("daily_reviews", {}).items()})
+        self.ext_limited_days: set = set()
         self.ev = Evidence(self.day)
         self.own: dict[tuple, list] = defaultdict(list)
         self.last_any: dict[tuple, list] = defaultdict(list)   # (section, item) -> [(t, key)] for cross-mode spacing
@@ -485,24 +489,37 @@ class Sim:
         return seen, fresh
 
     # ----- allowance -----
+    def ext_backlog(self, now: float) -> int:
+        """Unserved sections' dues (Reading): held at most at their count at the export cutoff. The model never answers
+        them, so letting later dues accumulate would saturate the backlog factor in every arm; the cap assumes the learner
+        keeps that section at its cutoff backlog."""
+        dues = self.w.get("backlog_dues", [])
+        return min(bisect.bisect_right(dues, now), bisect.bisect_right(dues, self.w["start_ms"]))
+
     def due_count(self, now: float) -> int:
-        return (bisect.bisect_right(self.dues, (now, (chr(0x10FFFF),)))
-                + bisect.bisect_right(self.w.get("backlog_dues", []), now))
+        return bisect.bisect_right(self.dues, (now, (chr(0x10FFFF),))) + self.ext_backlog(now)
 
     def capacity(self, today: int) -> int:
-        act = sorted(v for v in (self.daily_reviews.get(today - i, 0) for i in range(1, 15)) if v > 0)
+        # Simulated days lack the unserved sections' answers that the app's capacity counts: add their observed mean.
+        extra = self.w.get("unserved_daily", 0.0)
+        first = self.day(self.w["start_ms"])
+        act = sorted(v for v in (self.daily_reviews.get(today - i, 0) + (extra if today - i > first else 0)
+                                 for i in range(1, 15)) if v > 0)
         if not act:
             return 40
         n = len(act)
-        med = act[n // 2] if n % 2 else (act[n // 2 - 1] + act[n // 2]) // 2
-        return max(self.w["allowance"].get("min_capacity", 40), med)
+        med = act[n // 2] if n % 2 else (act[n // 2 - 1] + act[n // 2]) / 2
+        return max(self.w["allowance"].get("min_capacity", 40), int(med))
 
     def allowance(self, now: float) -> tuple[int, int]:
         a = self.w["allowance"]
         level = a["week"][self.weekday(now)]
         factor = {"F": 1.0, "L": 0.5, "O": 0.0}[level]
         today = self.day(now)
-        backlog = min(1.0, max(0.0, 2 - self.due_count(now) / self.capacity(today)))
+        due, cap = self.due_count(now), self.capacity(today)
+        backlog = min(1.0, max(0.0, 2 - due / cap))
+        if backlog < min(1.0, max(0.0, 2 - (due - self.ext_backlog(now)) / cap)):
+            self.ext_limited_days.add(today)     # the unmodelled sections' backlog alone lowered the factor
         scaled = a["base"] * factor * backlog
         total = math.ceil(scaled) if level == "L" else math.floor(scaled + 0.5)     # Kotlin roundToInt is half-up
         return total, max(0, total - self.charge_day[today])
@@ -922,6 +939,9 @@ def metrics(sim: Sim) -> dict:
     for s in sessions:
         last_total[s["day"]] = (s["total"], sim.charge_day[s["day"]])
     M["unused_per_day"] = statistics.mean([max(0, t - c) for t, c in last_total.values()]) if last_total else 0.0
+    # Days on which only the unmodelled sections' (Reading) backlog lowered the allowance: a nonzero value makes an
+    # allowance comparison inconclusive (SKILL.md).
+    M["ext_backlog_days"] = len(sim.ext_limited_days)
     M["intro_total"] = sum(r["charged"] for r in recs)
     M["repetitive"] = sum(M.get(s + ".repetitive", 0) for s in REPETITIVE_SECTIONS)
     M["backlog_mean"] = statistics.mean([sum(b.values()) for _, b in sim.backlog_days]) if sim.backlog_days else 0.0
@@ -1057,13 +1077,24 @@ def observed(world: dict, section: str = "counters") -> dict:
             rows.append(dict(sec=sec, day=tz.day(h["t"]), new=new, charged=charged, within=within))
         if sec:
             last_any[(sec, h["item"])].append((h["t"], h["key"]))
+    # Charged introductions come from the exporter's log-derived events when present: they include answers to items no
+    # deck serves any more (deleted Counter cards), which the app still charged (ReviewDao.itemsIntroducedSince).
+    ins = [dict(sec=r["sec"], day=r["day"]) for r in rows if r["charged"]]
+    if world.get("intro_events") is not None:
+        pre = {}
+        ins = []
+        for e in sorted(world["intro_events"], key=lambda e: e["t"]):
+            if e["t"] <= lo:
+                pre[e["section"]] = tz.day(e["t"])
+            else:
+                ins.append(dict(sec=e["section"], day=tz.day(e["t"])))
     days = sorted({tz.day(s["t"]) for s in world["sessions"]})
     M: dict[str, float] = {}
     for sec in sorted(set(deck_sec.values())):
         rs = [r for r in rows if r["sec"] == sec]
-        M[sec + ".intro"] = sum(r["charged"] for r in rs)
+        M[sec + ".intro"] = sum(1 for r in ins if r["sec"] == sec)
         M[sec + ".reviews"] = sum(not r["new"] for r in rs)
-        intro_days = sorted({r["day"] for r in rs if r["charged"]})
+        intro_days = sorted({r["day"] for r in ins if r["sec"] == sec})
         M[sec + ".never_intro"] = int(sec not in pre and not intro_days)
         gaps = []
         for d in days:
@@ -1073,12 +1104,11 @@ def observed(world: dict, section: str = "counters") -> dict:
         M[sec + ".gap_max"] = max(gaps) if gaps else 0
         M[sec + ".stale7_days"] = sum(1 for g in gaps if g >= 7)
     by_day: dict[int, Counter] = defaultdict(Counter)
-    for r in rows:
-        if r["charged"]:
-            by_day[r["day"]][r["sec"]] += 1
+    for r in ins:
+        by_day[r["day"]][r["sec"]] += 1
     M["days_with_intro"] = len(by_day)
     M["single_section_days"] = sum(1 for c in by_day.values() if len(c) == 1)
-    M["intro_total"] = sum(r["charged"] for r in rows)
+    M["intro_total"] = len(ins)
     cr = [r for r in rows if r["sec"] == section]
     for H in (24, 48, 72):
         M["%s.within%d" % (section, H)] = sum(r["within"][H] for r in cr) / max(1, len(cr))

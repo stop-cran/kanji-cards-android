@@ -145,8 +145,14 @@ for more jobs.
     mode-eligible card of every level, so the exclusion is per mode, not by card ID.
   - Non-New states of other repository sections the simulator does not serve (for example Reading's
     `ReadingOpenBook`; Listening excluded, as in the app's `dueCount` call) are kept as `backlog_dues`, so they
-    count in the shared backlog factor. They are never answered in the model, so that backlog only grows over the
-    horizon (an upper bound) and is identical across arms.
+    count in the shared backlog factor. The model never answers them, so their count is held at most at its value at
+    the export cutoff (an assumption: the learner keeps that section's backlog steady), and the mean daily answers of
+    unserved sections over the window (`unserved_daily`) are added to later days' capacity, as the app's capacity
+    counts them. The metric `ext_backlog_days` counts days on which this external backlog alone lowered the backlog
+    factor; when it is positive, a comparison that depends on intake is inconclusive.
+  - Introduction charges and last-introduction dates are derived from each log row's identity (as
+    `ReviewDao.itemsIntroducedSince` groups them), even for items no deck serves any more (deleted or
+    mode-ineligible Counter cards); `--observed` intake counts them too (`intro_events`).
   - History rows carry the logged grade (1..4); answer fits replay it with FSRS-5's Hard/Easy factors (`W[15]`,
     `W[16]`). The cutoff day's earlier charged introductions, external ones included, are in `charged_today` and
     consume that day's allowance in the simulation.
@@ -199,8 +205,9 @@ for more jobs.
   (`POLICY_VERSION`, printed in the CLI header; ltsim-3 changed the session clock, allowance rounding, Reading
   charges, the cutoff and Words levels; ltsim-4 replays Hard grades, seeds the cutoff day's charges, processes
   external charges and probes in time order between answers, expires concept evidence by instant and requires
-  D+1 for C2 qualification; ltsim-5 counts unserved sections' dues in the backlog, so earlier baselines are not
-  comparable).
+  D+1 for C2 qualification; ltsim-5 counts unserved sections' dues in the backlog; ltsim-6 caps that backlog at its
+  cutoff count, adds unserved answers to capacity and charges deleted items from the log, so earlier baselines are
+  not comparable).
 - Event order: external charges and retention probes are processed in time order before each session start and
   before each answer (externals first on ties), so a session delayed by its predecessor sees every earlier charge and
   a probe never sees a later answer. Concept evidence is cached per local day but expires at the instant its oldest
@@ -217,7 +224,7 @@ exactly `E`, `D`, `m` and `addcap`, and `concept` is null or `"C1"`. Unknown key
 values, unknown `protect` sections and unsound combinations raise, and so do invalid values: flags (`advance`,
 `fuzz`, `legacy_verified`) must be booleans, numbers finite, `share` in (0, 1], `release_hour` an integer 0–23,
 counts (`E`, `D`, `floor`, `cycles`) integers in range, `deferral.section` an allowance section with positive
-`hours` and `override`. Record the merged
+`hours` and `override`; under `P0` the only allowance key is `policy`. Record the merged
 policy (the CLI prints it after `##`), not the input. Duplicate policy names are rejected.
 
 - `allowance`: `{"policy": "P0"}` current; `P1` soft hold-back; `P2` deficit priority with `share`,
@@ -354,7 +361,10 @@ policy (the CLI prints it after `##`), not the input. Duplicate policy names are
   failures (never a pass; a manifest failure is a check failure), 3 = inconclusive without check failures (missing
   ledger, no evaluable rows, or truncation that removed the windows that could have qualified), 2 = usage.
   Duplicate review ids, duplicate events, non-integer ids/sequences/grades, rows whose attempt, concept and review
-  instants fall on different UTC dates or name different sessions, and inverted ledger gaps are check failures. Run it on synthetic emulator exports first;
+  instants fall on different UTC dates or name different sessions, events (of any kind) without a valid instant, and
+  inverted ledger gaps are check failures. An unreadable or wrongly shaped file prints only `input failure:` with a
+  fixed code (`input.unreadable`, `input.shape`, or `input.malformed` plus an exception type name), never a value,
+  traceback or path, and exits 1. Run it on synthetic emulator exports first;
   on a learner export, keep the export private and quote only the aggregates. The ledger layout it reads
   (`{state: {coverageStart, prunedThrough}, rows: [...]}`) is documented in its docstring and must match the app's
   `scheduling_ledger.json`; `tools/test_c2_export_check.py` covers it with synthetic exports.

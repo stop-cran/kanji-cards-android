@@ -15,6 +15,7 @@ import math
 import os
 import re
 import subprocess
+import unicodedata
 
 from learning_timeline_sim import (DAY_MS, GUESS_CAP_DAYS, WORLD_FORMAT, TzTable, guard_output, logit, retrievability,
                                    review, sig)
@@ -30,7 +31,40 @@ CAPPED = {"Quiz", "KanjiOn", "KanjiKun", "WordJpEn", "WordEnJp", "WordReading", 
 EXTERNAL_STACKS = {"listening", "reading-texts"}
 KANA_STACKS = {"hiragana", "katakana"}
 IDEOGRAPH = re.compile("[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003134f々]")
-KANA_ONLY = re.compile("[\u3040-\u30ffー\\s]*")
+KANA_ONLY = re.compile("[ぁ-ゟァ-ヿー]+")      # core CounterExpressions.kana, applied to the NFKC written key
+
+
+def counter_kana_only(written: str) -> bool:
+    """Negation of core `CounterExpressions.canRead`: NFKC, whitespace removed, then a non-empty kana match."""
+    key = "".join(ch for ch in unicodedata.normalize("NFKC", written) if not ch.isspace())
+    return bool(KANA_ONLY.fullmatch(key))
+
+
+def section_of_stack(stack: str) -> str | None:
+    """The allowance section a logged stack charges (ReviewDao.itemsIntroducedSince counts every non-Kana stack)."""
+    if stack == KANJI_STACK:
+        return "kanji"
+    if stack.startswith("words-"):
+        return "words"
+    return stack if stack in ("grammar", "counters") else None
+
+
+def log_charge(key: str, iid: str) -> str:
+    """The charge unit of a logged item, in the deck's charge format, derived from the log identity alone, so that
+    answers to items no deck still serves (deleted or mode-ineligible) are charged as `itemsIntroducedSince` does."""
+    stack, mode = key.split("|", 1)
+    if stack == KANJI_STACK and mode in ("KanjiOn", "KanjiKun") and "/" in iid:
+        k, r = iid.split("/", 1)
+        return "R|%s|%s|%s" % (k, mode, r)
+    if stack == KANJI_STACK:
+        return "K|" + iid
+    if stack.startswith("words-"):
+        return "W|%s|%s" % (stack, iid)
+    if stack == "grammar":
+        return "G|" + iid
+    if stack == "counters":
+        return "C|" + iid
+    return "X|%s|%s" % (stack, iid)
 # Concept mapping (owner decision, #165 comment 7489844620): one Counter concept per counter file; a Grammar concept
 # per introduction group, except groups listed here, which split into `<group>#<facetId>`; exercises outside every
 # group are unmapped. This is the simulator's approximation of the reviewed `:core:conceptReview` artifact.
@@ -241,7 +275,7 @@ def build_decks(c: dict, settings: dict, word_stacks: set | None = None) -> tupl
             written = x.get("written") or x.get("phrase", "")
             modes = ("CounterExpression", "CounterReading") if "written" in x else ("CounterReading",)
             for m in modes:
-                if m == "CounterReading" and KANA_ONLY.fullmatch(written):
+                if m == "CounterReading" and counter_kana_only(written):
                     continue
                 per_mode[m].append(dict(key="counters|" + m, id=x["id"], new_ok=ok_level, scoped=ok_level,
                                         label="%s (%s) [%s]" % (written or x["id"], x.get("cue") or x.get("en") or x["id"],
@@ -409,8 +443,8 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
     section_of = {it["key"]: d["section"] for d in decks for it in d["items"]}
     charge_of = {(it["key"], it["id"]): it["charge"] for d in decks for it in d["items"]}
     history, paid, daily, last_intro, last_sess = [], set(), Counter(), {}, {}
-    externals, firsts = [], set()
-    charged_today = 0
+    externals, firsts, intro_events = [], set(), []
+    charged_today = unserved = 0
     for r in log:
         if r["stack"] in KANA_STACKS:
             continue
@@ -418,6 +452,8 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
         iid = item_id(r)
         if r["mode"] != "Listening":
             daily[day(r["atMs"])] += 1
+            if key not in known_keys and t0 - window_days * DAY_MS < r["atMs"]:
+                unserved += 1       # answers of sections the model never serves still count in the app's capacity
         first = (key, iid) not in firsts
         firsts.add((key, iid))
         if r["stack"] in EXTERNAL_STACKS:
@@ -430,19 +466,22 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
                 charged_today += 1      # the cutoff day's external reservations already used part of its allowance
             firsts.add(ext)
             continue
+        sec = section_of.get(key) or section_of_stack(key.split("|", 1)[0])
+        ch = (charge_of.get((key, iid)) or log_charge(key, iid)) if sec else None
+        if first and ch and ch not in paid and not r.get("previousReadingStarted"):
+            # charged from the log identity even when no deck serves the item any more, as itemsIntroducedSince does
+            last_intro[sec] = day(r["atMs"])
+            intro_events.append(dict(t=r["atMs"], section=sec))
+            if day(r["atMs"]) == day(t0):
+                charged_today += 1
+        if ch:
+            paid.add(ch)
         if key not in known_keys:
             continue
         h = dict(t=r["atMs"], key=key, item=iid, ok=r["grade"] > 1, grade=min(4, max(1, int(r["grade"]))))
         if prompt_type.get(r["id"]):
             h["prompt"] = prompt_type[r["id"]]
         history.append(h)
-        ch = charge_of.get((key, iid))
-        if first and ch and ch not in paid and not r.get("previousReadingStarted"):
-            last_intro[section_of[key]] = day(r["atMs"])
-            if day(r["atMs"]) == day(t0):
-                charged_today += 1
-        if ch:
-            paid.add(ch)
     world_states, backlog_dues = [], []
     for s in states:
         key = state_key(s["stack"], s["mode"])
@@ -475,7 +514,8 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
                 daily_reviews={str(k): v for k, v in daily.items()}, decks=decks, concepts=concepts, states=world_states,
                 history=history, paid_charges=sorted(paid), last_intro_day=last_intro, last_session_day=last_sess,
                 sessions=planned, external_intros=externals, answers=fit_answers(log, prompt_type), charged_today=charged_today,
-                counter_group=COUNTER_GROUP_NOTE, backlog_dues=backlog_dues, provenance=provenance(export_dir, content_dir))
+                counter_group=COUNTER_GROUP_NOTE, backlog_dues=backlog_dues, unserved_daily=round(unserved / window_days),
+                intro_events=intro_events, provenance=provenance(export_dir, content_dir))
 
 
 def provenance(export_dir: str, content_dir: str) -> dict:
