@@ -405,7 +405,17 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   later in the same session, and that re-insert is session-only); right = Good; "I guessed" = Hard. Easy is never used (with 4 options a
   fast answer is often luck). Drawing: clean = Good, recognised with stroke mistakes = Hard, not recognised or given up = Again.
 - Queue order (`QueueBuilder`): due cards by urgency (how overdue relative to the card's own interval) **plus noise** (default 0.3 of an
-  interval), mixed with new cards drawn at random. Noise stops the same sequence acting as a cue. Whether a card is *due* never depends on noise.
+  interval), mixed with new cards drawn at random (uniform unless the Words preference below applies). Noise stops the same sequence acting
+  as a cue. Whether a card is *due* never depends on noise.
+- **Known-kanji word intake (#170):** ordinary fresh words in every word mode/deck (including All/tag decks) are sampled without replacement
+  with weight `1 + 4 x known / total`, counting distinct written ideographs by Unicode code point. Known means meaning-unlocked by the
+  selected source's existing `Unlock.kt` rule, not word metadata or another source's history. Kana-only words have weight 1.
+  This partial preference reinforces learned kanji without excluding unaligned words; its benefit is modelled, not proven on learners.
+  Reading-selected `preferred` items go first; the weight applies only to the remaining eligible fresh pool before budget/hold limits.
+  Due order, gates, deck membership, allowances/holds, focus, stored state and other pools are unchanged. Extra practice (including
+  padding) stays unweighted to preserve its overdue/fresh/upcoming policy. No setting or telemetry is added. Null or uniform weights
+  preserve the original seeded draw sequence; noise=0 keeps deterministic input order for projections/tests. The deferred reverse
+  direction (new kanji from known words) does not affect kanji intake.
 - **Session-count presentation (#89):** queued practice modes show attempts remaining, including queued repeats,
   separately from daily new-item allowances. A nearby hint explicitly explains that the total may stay unchanged
   after an answer because it includes queued repeats, which follow other questions when available.
@@ -1332,7 +1342,8 @@ Compact payload keys (version 1; mandatory unless ranked):
 - **Matcher tuning** from real drawings (more fixtures; the hook thresholds are initial guesses; 北 stroke 2 was flagged red and not yet
   investigated).
 - **`orderVariants` data** (issue #2) and **writing-pattern rules** (issue #1).
-- **Word content**: mixed on+kun word type, weighting new cards towards common kanji, reading-only word mode (reading to meaning).
+- **Word content**: mixed on+kun word type, reading-only word mode (reading to meaning); validate #170's known-kanji word preference
+  with real learning evidence. Reverse affinity (new kanji from known words) remains deferred.
 - **Stacks**: custom user stacks, per-stack daily limits, word stacks beyond N4 (kanji stacks already cover N1-N5 when tagged).
 - **Branch vs source id**: `sourceId` is `owner/repo` without the branch, so switching branches shares progress and may confuse the SHA cache. Investigate
   before encouraging branch switching.

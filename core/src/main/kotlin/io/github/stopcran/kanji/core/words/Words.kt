@@ -91,6 +91,14 @@ fun canInferWordMeaning(word: String, meaningUnlocked: Set<String>): Boolean {
     return ideographs.isNotEmpty() && ideographs.all { String(Character.toChars(it)) in meaningUnlocked }
 }
 
+/** Partial fresh-intake preference, never an eligibility gate; repeated kanji count as one knowledge identity. */
+fun wordIntakeWeight(word: String, meaningUnlocked: Set<String>): Double {
+    val ideographs = word.codePoints().filter(Character::isIdeographic).distinct().toArray()
+    if (ideographs.isEmpty()) return 1.0
+    val known = ideographs.count { String(Character.toChars(it)) in meaningUnlocked }
+    return 1.0 + 4.0 * known / ideographs.size
+}
+
 /**
  * An explicit vocabulary JLPT level wins, independently of the written kanji. Otherwise use the hardest kanji
  * (N5 = 5 is easiest, so the lowest number). Unlabelled words without kanji, or with an unknown kanji level,

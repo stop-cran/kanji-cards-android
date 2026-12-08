@@ -9,6 +9,8 @@ import io.github.stopcran.kanji.core.srs.Fsrs
 import io.github.stopcran.kanji.core.srs.ReviewRecording
 import io.github.stopcran.kanji.core.words.WordDirection
 import io.github.stopcran.kanji.core.words.WordStacks
+import io.github.stopcran.kanji.core.words.WordQueues
+import io.github.stopcran.kanji.core.words.wordIntakeWeight
 import io.github.stopcran.kanji.data.AppDatabase
 import io.github.stopcran.kanji.data.ImageEntity
 import io.github.stopcran.kanji.data.KanjiEntity
@@ -22,6 +24,7 @@ import io.github.stopcran.kanji.data.newAllowance
 import io.github.stopcran.kanji.data.joinSep
 import io.github.stopcran.kanji.data.sceneWebp
 import io.github.stopcran.kanji.data.wordMeaningUnlocked
+import io.github.stopcran.kanji.data.toSrs
 import io.github.stopcran.kanji.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,6 +51,7 @@ import org.robolectric.annotation.SQLiteMode
 import java.time.Instant
 import java.time.Clock
 import java.time.ZoneOffset
+import kotlin.random.Random
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -119,6 +123,32 @@ class WordKanjiHelpViewModelTest {
         log("other/source", "all", "外", day * 3)
         assertEquals(setOf("電", "車", "茶"), db.wordMeaningUnlocked(services.settings, source))
         assertEquals(setOf("外"), db.wordMeaningUnlocked(services.settings, "other/source"))
+    }
+
+    @Test
+    fun ordinaryReadingIntakeUsesSelectedSourcesUnlockedKanji() = runBlocking {
+        install()
+        gate(modes = listOf("WordJpEn"))
+        services.settings.setDailyNewCards(1)
+        val day = 86_400_000L
+        for ((src, kanji) in listOf(source to "難", "other/source" to "京")) {
+            for (at in listOf(day, day * 3)) {
+                db.reviews().putLog(ReviewLogEntity(0, src, "all", kanji, "Quiz", 3, at))
+            }
+        }
+        val ids = db.content().words(source).map { it.word }
+        val gateStates = db.reviews().states(source, stack, "WordJpEn").associate { it.kanji to it.toSrs() }
+        fun first(seed: Int, known: Set<String>) = WordQueues.build(
+            WordDirection.Reading, ids, emptyMap(), gateStates, Instant.now(), 1, rnd = Random(seed),
+            freshWeight = { wordIntakeWeight(it, known) },
+        ).single().kanji
+        val seed = (0..100).first { first(it, setOf("難")) != first(it, emptySet()) && first(it, setOf("難")) != first(it, setOf("京")) }
+        val vm = WordQuizViewModel(services, random = Random(seed))
+        vm.ensureStarted(WordDirection.Reading, false)
+        assertEquals(first(seed, setOf("難")), question(vm).word.word)
+        vm.leaveSession()
+        db.withTransaction {}
+        assertEquals(4, db.reviews().allLog().size)
     }
 
     @Test

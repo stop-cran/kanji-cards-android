@@ -15,6 +15,7 @@ import androidx.room.Room
 import androidx.room.withTransaction
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.stopcran.kanji.Services
+import io.github.stopcran.kanji.R
 import io.github.stopcran.kanji.core.home.ModeState
 import io.github.stopcran.kanji.core.srs.CardPhase
 import io.github.stopcran.kanji.core.srs.StudyMode
@@ -67,7 +68,8 @@ class WordUnlockFlowTest {
                 }
             }
             await { home()?.wordReadiness?.get(WordDirection.Reading) == WordReadiness(1, 1) }
-            rule.onNodeWithText("Needs at least two words with kanji").performScrollTo().assertIsDisplayed()
+            val unavailable = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.mode_needs_reading_words)
+            rule.onNodeWithText(unavailable).performScrollTo().assertIsDisplayed()
             rule.onNodeWithText("Start").assertIsNotEnabled()
             assertEquals(0, runBlocking { fixture.db.reviews().allLog().size })
         }

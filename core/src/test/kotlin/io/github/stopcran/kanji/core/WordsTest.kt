@@ -16,6 +16,7 @@ import io.github.stopcran.kanji.core.words.WordStacks
 import io.github.stopcran.kanji.core.words.hasReadingToLearn
 import io.github.stopcran.kanji.core.words.canInferWordMeaning
 import io.github.stopcran.kanji.core.words.wordLevel
+import io.github.stopcran.kanji.core.words.wordIntakeWeight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -25,6 +26,56 @@ import java.time.Instant
 import kotlin.random.Random
 
 class WordsTest {
+    @Test fun intakeAffinityCountsDistinctWrittenIdeographsAndKeepsKanaNeutral() {
+        val known = setOf("電", "茶", "\uD840\uDC00")
+        assertEquals(1.0, wordIntakeWeight("ありがとう", known), 0.0)
+        assertEquals(1.0, wordIntakeWeight("車", known), 0.0)
+        assertEquals(3.0, wordIntakeWeight("電電車", known), 0.0)
+        assertEquals(5.0, wordIntakeWeight("お茶", known), 0.0)
+        assertEquals(5.0, wordIntakeWeight("\uD840\uDC00", known), 0.0)
+    }
+
+    @Test fun affinityRaisesAlignedIntakeWithoutExcludingUnknownOrKanaWords() {
+        val ids = listOf("電", "茶", "車", "犬", "かな", "ねこ")
+        val weight = { id: String -> wordIntakeWeight(id, setOf("電", "茶")) }
+        fun first(seed: Int, weighted: Boolean) = WordQueues.build(
+            WordDirection.JpToEn, ids, emptyMap(), emptyMap(), now, 1, rnd = Random(seed),
+            freshWeight = if (weighted) weight else null,
+        ).single().kanji
+        val uniform = (0 until 2000).map { first(it, false) }
+        val weighted = (0 until 2000).map { first(it, true) }
+        val aligned = weighted.count { it == "電" || it == "茶" }
+        assertTrue(aligned > uniform.count { it == "電" || it == "茶" } + 400)
+        assertTrue(aligned in 1200..1600)
+        assertEquals(ids.toSet(), weighted.toSet())
+        val unknown = weighted.count { it == "車" || it == "犬" }
+        val kana = weighted.count { it == "かな" || it == "ねこ" }
+        assertTrue(kotlin.math.abs(unknown - kana) < 100)
+    }
+
+    @Test fun affinityStaysAfterSelectionsInsideTheGateAndBudgetAndNeverAffectsExtra() {
+        val ids = listOf("電", "車", "犬", "茶")
+        val other = mapOf("電" to review(5.0), "車" to review(5.0))
+        val weight = { id: String -> wordIntakeWeight(id, setOf("電", "犬", "茶")) }
+        repeat(30) { seed ->
+            val queue = WordQueues.build(
+                WordDirection.EnToJp, ids, emptyMap(), other, now, 2, rnd = Random(seed),
+                preferred = listOf("車", "犬", "outside"), freshWeight = weight,
+            )
+            assertEquals(listOf("車", "電"), queue.map { it.kanji })
+            assertTrue(WordQueues.build(
+                WordDirection.EnToJp, ids, emptyMap(), other, now, 0, rnd = Random(seed), freshWeight = weight,
+            ).isEmpty())
+            val ordinaryExtra = WordQueues.build(
+                WordDirection.EnToJp, ids, emptyMap(), other, now, 1, extra = true, rnd = Random(seed),
+            )
+            val weightedExtra = WordQueues.build(
+                WordDirection.EnToJp, ids, emptyMap(), other, now, 1, extra = true, rnd = Random(seed), freshWeight = weight,
+            )
+            assertEquals(ordinaryExtra, weightedExtra)
+        }
+    }
+
     @Test fun wordMeaningInferenceRequiresEveryWrittenIdeograph() {
         assertFalse(canInferWordMeaning("ありがとう", setOf("電")))
         assertTrue(canInferWordMeaning("電車", setOf("電", "車")))

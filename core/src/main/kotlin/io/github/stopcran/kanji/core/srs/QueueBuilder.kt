@@ -3,6 +3,7 @@ package io.github.stopcran.kanji.core.srs
 import io.github.stopcran.kanji.core.telemetry.QueueOrigin
 import java.time.Duration
 import java.time.Instant
+import kotlin.math.ln
 import kotlin.random.Random
 
 enum class StudyMode {
@@ -65,6 +66,8 @@ object QueueBuilder {
      * and the interleave: held new items follow the others within the same allowance; held due reviews are served only when no
      * other due review and no affordable new item remains (work conservation), and are otherwise omitted. Without held items
      * the queue and the draw sequence equal [build]'s.
+     * [freshWeight] optionally biases the unseen shuffle without replacement, before holds and budgets. Weights must be
+     * positive and finite. Null or uniform weights preserve the original draw sequence; noise=0 ignores weighting.
      */
     @Suppress("LongParameterList")
     fun plan(
@@ -78,10 +81,12 @@ object QueueBuilder {
         newEligible: Set<String>? = null,
         urgencyFactor: (String) -> Double = { 1.0 },
         hold: ((QueueItem) -> Boolean)? = null,
+        freshWeight: ((String) -> Double)? = null,
     ): QueuePlan {
         val due = byUrgency(dueItems(allKanji, states, now), now, noise, rnd, urgencyFactor)
         val budget = maxOf(0, newCardsRemainingToday)
         val fresh = freshItems(allKanji, states, newEligible).let { if (noise > 0) it.shuffled(rnd) else it }
+            .let { if (noise > 0) weightedFresh(it, freshWeight, rnd) else it }
             .map { QueueItem(it, states[it] ?: SrsState(), true) }
         val (heldDue, keptDue) = split(due, hold)
         val (heldNew, keptNew) = split(fresh, hold)
@@ -99,6 +104,19 @@ object QueueBuilder {
 
     private fun freshItems(allKanji: List<String>, states: Map<String, SrsState>, newEligible: Set<String>?): List<String> =
         allKanji.filter { (newEligible == null || it in newEligible) && states[it]?.phase.let { p -> p == null || p == CardPhase.New } }
+
+    private fun weightedFresh(items: List<String>, weight: ((String) -> Double)?, rnd: Random): List<String> {
+        if (weight == null) return items
+        val weighted = items.map { id ->
+            val value = weight(id)
+            require(value.isFinite() && value > 0.0) { "Fresh-item weight must be positive and finite: $id" }
+            id to value
+        }
+        if (weighted.map { it.second }.distinct().size <= 1) return items
+        // Independent exponential clocks give a weighted ordering without replacement.
+        return weighted.map { (id, value) -> id to -ln(1.0 - rnd.nextDouble()) / value }
+            .sortedBy { it.second }.map { it.first }
+    }
 
     /** Extra practice when nothing is due: overdue, then unseen, then the soonest-due cards. Early reviews simply go through FSRS. */
     @Suppress("LongParameterList")

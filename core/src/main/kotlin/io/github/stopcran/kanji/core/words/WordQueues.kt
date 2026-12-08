@@ -18,6 +18,7 @@ object WordQueues {
      * Queue for one direction. Gated directions only include words unlocked by their [WordDirection.gate] direction (or already
      * started); [other] is that gate direction's state (the caller passes the states of `direction.gate`). The other direction's
      * memory slightly defers urgency (see [WordBlend]).
+     * [freshWeight] biases ordinary fresh intake only, after [preferred]; extra practice retains its existing ordering.
      */
     @Suppress("LongParameterList")
     fun build(
@@ -32,6 +33,7 @@ object WordQueues {
         noise: Double = QueueBuilder.DEFAULT_NOISE,
         rnd: Random = Random.Default,
         preferred: List<String> = emptyList(),
+        freshWeight: ((String) -> Double)? = null,
     ): List<QueueItem> {
         require(limit >= 0) { "Queue limit cannot be negative" }
         val eligible = eligible(direction, words, own, other)
@@ -45,9 +47,13 @@ object WordQueues {
         val remainingLimit = (limit - priority.size).coerceAtLeast(0)
         val remainingBudget = (newBudget - priority.count { it.isNew }).coerceAtLeast(0)
         val ordinary = if (extra) QueueBuilder.extra(remaining, own, now, remainingLimit, noise, rnd)
-        else QueueBuilder.build(remaining, own, now, remainingBudget, remainingLimit, noise, rnd) { w ->
-            if (direction == WordDirection.Reading || direction == WordDirection.Type) 1.0 else WordBlend.urgencyFactor(other[w], now)
-        }
+        else QueueBuilder.plan(
+            remaining, own, now, remainingBudget, remainingLimit, noise, rnd,
+            urgencyFactor = { w ->
+                if (direction == WordDirection.Reading || direction == WordDirection.Type) 1.0 else WordBlend.urgencyFactor(other[w], now)
+            },
+            freshWeight = freshWeight,
+        ).queue
         return priority + ordinary
     }
 }

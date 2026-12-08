@@ -32,6 +32,7 @@ import io.github.stopcran.kanji.core.words.WordQuizBuilder
 import io.github.stopcran.kanji.core.words.WordQueues
 import io.github.stopcran.kanji.core.words.WordStacks
 import io.github.stopcran.kanji.core.words.canInferWordMeaning
+import io.github.stopcran.kanji.core.words.wordIntakeWeight
 import io.github.stopcran.kanji.core.srs.ReviewIdentity
 import io.github.stopcran.kanji.core.srs.ReviewRecording
 import io.github.stopcran.kanji.core.telemetry.QueueMeta
@@ -101,12 +102,11 @@ class WordQuizViewModel(
     private val app: Services,
     private val recording: ReviewRecording = ReviewRecording(),
     private val reviews: ReviewStore = app.reviewStore,
+    private val random: Random = Random.Default,
     private val loadPicture: suspend (String, PictureScene) -> SceneImageResult = { source, scene ->
         app.db.content().sceneImage(source, scene.scene.image, scene.imageHash)
     },
 ) : StudyViewModel(app.sessionStore) {
-    private val random = Random.Default
-
     var ui: WordQuizUi by mutableStateOf(WordQuizUi.Loading)
         private set
 
@@ -160,11 +160,10 @@ class WordQuizViewModel(
     }
 
     private suspend fun start(extra: Boolean) {
-        val source = app.settings.source.value
+        sourceId = app.settings.source.value.id
         val selectedStack = app.settings.wordStack.value
         val n4Unlocked = app.settings.n4Unlocked.value
-        sourceId = source.id
-        if (direction == WordDirection.JpToEn) meaningUnlocked = app.db.wordMeaningUnlocked(app.settings, sourceId)
+        if (!extra || direction == WordDirection.JpToEn) meaningUnlocked = app.db.wordMeaningUnlocked(app.settings, sourceId)
         contentLanguage = app.settings.sync.baseLanguage(sourceId) ?: app.db.content().meta(sourceId)?.baseLanguage ?: "en"
         val (allWords, storedScenes, levels) = app.db.withTransaction {
             Triple(
@@ -200,9 +199,10 @@ class WordQuizViewModel(
         val allowance = app.db.startAllowance(app.settings, sourceId, AllowanceSection.Words, Instant.now(), extra)
         val ids = all.forDirection(direction).map { it.word }
         val (minimum, now, preferred) = Triple(app.settings.practiceMinimum(), Instant.now(), selected.map { it.word })
-        val built = AllowanceHolds.build(allowance.hold, allowance.allowance.remaining) { newBudget, rnd ->
+        val built = AllowanceHolds.build(allowance.hold, allowance.allowance.remaining, rnd = random) { newBudget, rnd ->
             WordQueues.build(direction, ids, states, other, now, newBudget, extra,
-                limit = if (extra) minimum else Int.MAX_VALUE, rnd = rnd, preferred = preferred)
+                limit = if (extra) minimum else Int.MAX_VALUE, rnd = rnd,
+                preferred = preferred, freshWeight = { wordIntakeWeight(it, meaningUnlocked) })
         }
         val (queued, budget) = built.queue to built.budget
         heldNotice = HeldAllowanceNotice.of(allowance.hold)

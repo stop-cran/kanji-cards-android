@@ -125,6 +125,9 @@ and do not leave the blocker unreported. Content-repository work follows that re
 
 ## Gotchas
 
+- Word fresh-intake affinity (#170) uses source-scoped `wordMeaningUnlocked` and distinct written ideographs, not word `kanji` metadata.
+  Keep Reading selections ahead of weighting, extra practice unweighted, and null/uniform-weight RNG sequences unchanged.
+
 - **C2 shadow policy:** `docs/C2-POLICIES.md` records owner-approved `c7d0`, including the full
   #165 amendment. The registry holds owner approval revision n=1 (Grammar and Counters) for
   `main` at content `568514ee` (`ar` = 1, #165 comment 7489844620): never invent approvals, and add one
