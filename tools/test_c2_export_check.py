@@ -94,7 +94,31 @@ class ExportCheckTest(unittest.TestCase):
         b = build()
         b["scheduling_ledger.json"]["rows"][30 + 10]["of"] = {"g|c7d0": {"shadow_concept": 1}}
         (q,) = run(b)["qualification"].values()
-        self.assertEqual(q["qualifying_dates"], 9)  # windows D-23..D+1 containing day 10: D = 9..29
+        # UTC windows D-23..D+1 can touch local dates D-24..D+2; a blocked local day 10 blocks D = 8..29.
+        self.assertEqual(q["qualifying_dates"], 8)
+
+    def test_qualification_groups_by_utc_date_of_the_instant(self):
+        # Owner decision (#165): qualification uses UTC dates like C2 decisions. Shifting only the exported local
+        # dates (fixed instants) must not change the result; review D saw 30 -> 29 evaluable dates.
+        base = run(build())
+        b = build()
+        for e in b["scheduling_events.json"]:
+            e["localDate"] = (dt.date.fromisoformat(e["localDate"]) + dt.timedelta(days=1)).isoformat()
+            e["zone"] = "Pacific/Kiritimati"
+        r = run(b)
+        self.assertEqual(r["qualification"], base["qualification"])
+        self.assertEqual(r["date_basis"], "utc")
+
+    def test_midnight_crossing_answer_lands_on_its_utc_date(self):
+        b = build(days=30)
+        # Move every event of the last day to 23:30 UTC of the previous day; local dates stay unchanged.
+        last = (DAY0 + dt.timedelta(days=29)).isoformat()
+        for e in b["scheduling_events.json"]:
+            if e["localDate"] == last:
+                e["atMs"] -= 12 * 3600000 + 1800000
+        (q,) = run(b)["qualification"].values()
+        self.assertEqual(q["evaluable_dates"], 29)
+        self.assertEqual(q["evaluable_rows"], 240)
 
     def test_manifest_requires_boolean_marker(self):
         b = build()
@@ -116,7 +140,16 @@ class ExportCheckTest(unittest.TestCase):
         self.assertEqual(len(r["qualification"]), 2)
         self.assertEqual(sorted(q["evaluable_dates"] for q in r["qualification"].values()), [10, 30])
         self.assertNotIn("SYNTHETIC_PRIVATE_MARKER", json.dumps(r, default=str))
-        self.assertEqual(r["date_basis"], "local_ledger")
+        self.assertEqual(r["date_basis"], "utc")
+
+    def test_row_without_a_valid_instant_is_a_failure_not_a_date(self):
+        b = build(days=2)
+        sc = next(e for e in b["scheduling_events.json"] if e["kind"] == "shadow_concept")
+        sc["atMs"] = "SYNTHETIC_PRIVATE_MARKER"
+        r = run(b)
+        self.assertEqual(r["failures"].get("shadow_concept.at_ms"), 1)
+        self.assertEqual(r["qualification_status"], "fail")
+        self.assertNotIn("SYNTHETIC_PRIVATE_MARKER", json.dumps(r, default=str))
 
     def test_truncation_that_prevents_qualification_is_inconclusive(self):
         b = build(truncated=True)

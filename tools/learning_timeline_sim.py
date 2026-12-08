@@ -871,7 +871,8 @@ C7_RETENTION_EVENTS, C7_RETENTION_DAYS = 40_000, 180
 def _c7_metrics(sim: Sim, sec: str, rs: list, sessions: list) -> dict:
     """c7d0 decision distribution and MODELLED §10 qualification for one section. A date qualifies when it has an
     evaluable row (rs not pm/ck, st not v/u/a, nx = 0) and the modelled ledger covers [D-23, D+1]: coverage starts on
-    the first simulated day (no prospective ledger gaps or admission losses are modelled). O6-a needs 28 qualifying
+    the first simulated UTC day (no prospective ledger gaps or admission losses are modelled). Dates are UTC dates of
+    the answer instant, like C2 decisions (#165), not the learner's local days. O6-a needs 28 qualifying
     dates with >= 200 evaluable and >= 30 el rows; `o6_day` is the first simulated day index where it holds (-1 never)."""
     M: dict[str, float] = {}
     dec = [r for r in rs if r["c7"] is not None]
@@ -885,11 +886,11 @@ def _c7_metrics(sim: Sim, sec: str, rs: list, sessions: list) -> dict:
     M[p + "el_n"] = len(el)
     M[p + "dc_mean"] = statistics.mean([r["c7"]["dc"] for r in el]) if el else 0.0
     M[p + "ef_mean"] = statistics.mean([r["c7"]["ef"] for r in el]) if el else 0.0
-    day0 = sessions[0]["day"] if sessions else 0
+    day0 = int(sessions[0]["t"] // DAY_MS) if sessions else 0
     by_day: dict[int, list] = defaultdict(list)
     for r in dec:
         if r["c7"]["rs"] not in ("pm", "ck") and r["c7"]["st"] not in ("v", "u", "a") and r["c7"]["nx"] == 0:
-            by_day[r["day"]].append(r)
+            by_day[int(r["t"] // DAY_MS)].append(r)     # UTC dates, as C2 decisions (#165)
     qdates = sorted(d for d in by_day if d - 23 >= day0)
     M[p + "qual_dates"] = len(qdates)
     M[p + "eval_rows"] = sum(len(by_day[d]) for d in qdates)

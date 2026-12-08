@@ -108,9 +108,13 @@ entry. Later effect: unknown.
   `test_main_runs_and_reports_the_given_policy`, `test_concept_rows_need_one_valid_capture`,
   `test_failures_never_pass`, `test_distinct_sources_are_distinct_strata_without_naming_them`,
   `test_truncation_that_prevents_qualification_is_inconclusive`.
-- **Decision pending (owner)**: C2 decisions use UTC dates, but qualification (model and export checker) still
-  groups by the ledger's local dates. The skill and the checker (`date_basis: local_ledger`) disclose this
-  approximation; switching qualification to UTC windows needs an owner decision and a ledger mapping.
+- **Owner decision (2026-12-09, accepted: "Also agree with the decision")**: qualification uses UTC dates like C2
+  decisions. Outcome: the simulator groups c7d0 qualification by the UTC day of each answer; `c2_export_check.py`
+  groups by the UTC date of `atMs` (`date_basis: utc`), requires clean local ledger dates [D-24, D+2] for a UTC
+  date D (conservative for zones within ±14 h; one blocked local date now blocks 27 instead of 25 candidate dates),
+  and counts rows without a valid instant as failures. Tests: `test_c7d0_qualification_groups_by_utc_day_of_the_answer`,
+  `test_qualification_groups_by_utc_date_of_the_instant`, `test_midnight_crossing_answer_lands_on_its_utc_date`,
+  `test_row_without_a_valid_instant_is_a_failure_not_a_date`, `test_overflow_or_zone_change_blocks_window`.
 
 ### E privacy
 

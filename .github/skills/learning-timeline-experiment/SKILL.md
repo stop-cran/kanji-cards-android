@@ -239,8 +239,9 @@ policy (the CLI prints it after `##`), not the input.
   bound), and telemetry events/bytes per day with a session, against the 40 000-event retention. The bytes count
   `shadow_capture`, `shadow_concept` and `session_start` rows only, not `answered_attempt`: a lower bound.
   C2 decision dates are UTC dates and spacing is elapsed time (>= 24 h), never the learner's local day (owner
-  decision, #165 comment 7489844620); learner-facing daily limits keep the local day. Qualification, in the model
-  and in `c2_export_check.py`, still groups by local date, as the ledger does; report it as that approximation.
+  decision, #165 comment 7489844620); learner-facing daily limits keep the local day. Qualification uses UTC dates
+  too (owner decision, 2026-12-09): the model groups answers by the UTC date of their instant, and
+  `c2_export_check.py` groups rows by the UTC date of `atMs` and checks the local-dated ledger conservatively (below).
   Concept mapping in the world: one
   Counter concept per counter file; one Grammar concept per introduction group, with `FACET_SPLIT_GROUPS`
   (`ofm-scenes`) split into `<group>#<facetId>`; exercises outside every group are unmapped (`u`). This approximates
@@ -299,8 +300,10 @@ policy (the CLI prints it after `##`), not the input.
   covered Grammar/Counters review, pair and session sequencing, and per-stratum qualification from
   `scheduling_ledger.json`. It prints aggregates, validated stratum fields and error codes only, never raw payload
   values or source names (strata are numbered `s1..sN`), so its output is safe to quote. Qualification is an upper
-  bound (`replay_unchecked`): it does not replay decisions, and it groups by the exported local dates
-  (`date_basis: local_ledger`). Exit 0 = no check failure (status `pass_upper_bound` or `fail`), 1 = check
+  bound (`replay_unchecked`): it does not replay decisions. It groups rows by the UTC date of their `atMs`
+  (`date_basis: utc`); because the ledger records local dates, a UTC date D qualifies only if the ledger dates
+  [D-24, D+2] are all clean (the UTC window [D-23, D+1] under any zone within ±14 h), and a row or covered
+  review without a valid instant is a check failure. Exit 0 = no check failure (status `pass_upper_bound` or `fail`), 1 = check
   failures (never a pass), 3 = inconclusive (missing ledger, manifest failure, no evaluable rows, or truncation
   that removed the windows that could have qualified), 2 = usage. Run it on synthetic emulator exports first;
   on a learner export, keep the export private and quote only the aggregates. The ledger layout it reads

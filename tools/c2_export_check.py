@@ -22,8 +22,9 @@ else is reported as `other`/`invalid`. Exit codes: 0 no check failures (status p
 failures, 3 inconclusive (no recognised ledger, no evaluable rows, or truncation that removed every window which
 could have qualified), 2 usage. Strata are printed as ordinals `s1..sN` plus their validated fields; the source is
 only `known_source`/`null_source`, and two sources stay separate strata. Since the UTC switch (#165 comment
-7489844620) a null capture `tz` no longer blocks qualification; C2 decisions use UTC dates, but the dates grouped
-here are still the exported `localDate`/ledger dates (`date_basis: local_ledger` in the output).
+7489844620) a null capture `tz` no longer blocks qualification. Qualification groups rows by the UTC date of their
+`atMs`, as C2 decisions do (`date_basis: utc`); the ledger records local dates, so the window [D-23, D+1] of a UTC date
+D requires clean ledger dates [D-24, D+2] (every local date a zone within +-14 h can map it to).
 
 ASSUMED LEDGER LAYOUT (confirm against the Phase B exporter): `scheduling_ledger.json` is an object
 `{"state": {"coverageStart": "YYYY-MM-DD"|null, "prunedThrough": ...|null}, "rows": [...]}` where each row is either a
@@ -179,6 +180,13 @@ def _day(s: str) -> dt.date:
     return dt.date.fromisoformat(s)
 
 
+def _utc(ms) -> dt.date | None:
+    """UTC date of an epoch-millisecond instant, or None when it is not a valid instant."""
+    if not _int(ms, 0, MAX_MS):
+        return None
+    return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).date()
+
+
 def ledger_index(ledger) -> tuple[dict, list, dict | None]:
     """(date -> row, [(from, to)] gaps, state) from the ASSUMED layout; raises ValueError on another shape."""
     if not isinstance(ledger, dict) or not isinstance(ledger.get("rows"), list) or not isinstance(ledger.get("state"), dict):
@@ -216,7 +224,9 @@ def check(d: str) -> dict:
             if not isinstance(tb, int) or first is None or first.get("id") != tb:
                 manifest_ok = False
             else:
-                complete_after = _day(first["localDate"])
+                complete_after = _utc(first.get("atMs"))
+                if complete_after is None:
+                    manifest_ok = False
         elif "truncatedBeforeId" in man:
             manifest_ok = False
     if not manifest_ok:
@@ -326,7 +336,10 @@ def check(d: str) -> dict:
                 continue
             p = r["payload"]
             S = (cap.get("src"), cap.get("dm"), p.get("pv"), p.get("mv"), cap.get("fz"), cap.get("fc"))
-            day = _day(r["localDate"])
+            day = _utc(r.get("atMs"))
+            if day is None:
+                F["shadow_concept.at_ms"] += 1
+                continue
             if p.get("rs") == "ck":
                 ck_days[S].add(day)
             ev = (p.get("bd") is not None and p.get("rs") not in ("tr", "pm", "ck") and p.get("st") not in ("v", "u", "a")
@@ -338,16 +351,16 @@ def check(d: str) -> dict:
         lid = r["id"]
         rows = concept_by_log.get(lid, [])
         if rows:
-            day = _day(rows[0]["localDate"])
-            covered_days[DOMAIN[r["stack"]]][day][1 if len(rows) == 1 else 0] += 1
-        # A covered review without its row blocks its date: the paired answered_attempt's local date when that
-        # was admitted, else (the local date is unknown without the zone) every date of its UTC day +-1.
-        elif attempt_by_log.get(lid) is not None:
-            covered_days[DOMAIN[r["stack"]]][_day(attempt_by_log[lid]["localDate"])][0] += 1
+            day = _utc(rows[0].get("atMs"))
+            if day is not None:
+                covered_days[DOMAIN[r["stack"]]][day][1 if len(rows) == 1 else 0] += 1
+        # A covered review without its row blocks the UTC date of its answer instant.
         else:
-            u = dt.datetime.fromtimestamp(r["atMs"] / 1000, dt.timezone.utc).date()
-            for k in (-1, 0, 1):
-                covered_days[DOMAIN[r["stack"]]][u + dt.timedelta(days=k)][0] += 1
+            day = _utc(r.get("atMs"))
+            if day is None:
+                F["review_log.at_ms"] += 1
+            else:
+                covered_days[DOMAIN[r["stack"]]][day][0] += 1
     status = "fail"
     # Strata are named by ordinal plus validated fields; the source itself is never printed. The ordinal follows a
     # sort of the full key, so two sources with equal dm/pv/mv/fz/fc stay separate.
@@ -355,7 +368,9 @@ def check(d: str) -> dict:
         by_day = strata[S]
         q = []
         for D in sorted(by_day):
-            window = [D + dt.timedelta(days=k) for k in range(-23, 2)]
+            # D is a UTC date; the ledger's rows are local dates. Any zone within +-14 h maps the UTC window
+            # [D-23, D+1] into local dates [D-24, D+2], so all of those must be clean (conservative).
+            window = [D + dt.timedelta(days=k) for k in range(-24, 3)]
             ok = (covered_days[S[1]][D][0] == 0 and all(clean(x) for x in window) and D not in ck_days[S]
                   and cs is not None and window[0] >= cs and (pt is None or pt < window[0])
                   and manifest_ok and (complete_after is None or window[0] > complete_after))
@@ -382,9 +397,9 @@ def check(d: str) -> dict:
     elif status != "pass_upper_bound" and complete_after is not None:
         status = "inconclusive"  # truncation removed the windows that could have qualified
     out["qualification_status"] = status
-    # C2 decisions use UTC dates (#165); the ledger and this grouping use the exported local dates. Until the
-    # Phase B ledger defines the UTC mapping, a pass is an upper bound on that basis, not an acceptance.
-    out["date_basis"] = "local_ledger"
+    # C2 decisions use UTC dates (#165, owner decision 2026-12-09): rows are grouped by the UTC date of their instant;
+    # the local-dated ledger is checked over every local date such a UTC window can touch.
+    out["date_basis"] = "utc"
     out["failures"] = dict(F)
     return out
 

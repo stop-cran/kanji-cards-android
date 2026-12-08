@@ -295,6 +295,20 @@ class LearningTimelineTest(unittest.TestCase):
         self.assertGreater(first["iv"], same[0]["iv"])
         self.assertAlmostEqual(first["iv"] - same[0]["iv"], first["c7"]["dc"], delta=0.01)
 
+    def test_c7d0_qualification_groups_by_utc_day_of_the_answer(self):
+        # Owner decision (#165): C2 qualification uses UTC dates, not the learner's local days. Two answers per UTC
+        # day whose local days differ (the later one is already past local midnight) must count as one date.
+        from learning_timeline_sim import _c7_metrics, DAY_MS
+        c7 = dict(st="e", rs="el", dc=1, ef=1300, b=10, nx=0)
+        rs = []
+        for d in range(40):
+            rs.append(dict(t=d * DAY_MS + 3_600_000, day=d, c7=c7))
+            rs.append(dict(t=d * DAY_MS + 23 * 3_600_000, day=d + 1, c7=c7))
+        sessions = [dict(t=3_600_000, day=0, sec="other", recs=[])]
+        M = _c7_metrics(None, "grammar", rs, sessions)
+        self.assertEqual(M["grammar.c7.qual_dates"], 17)      # UTC days 23..39
+        self.assertEqual(M["grammar.c7.eval_rows"], 34)
+
     def test_fuzz_rounds_half_up_like_kotlin(self):
         from learning_timeline_sim import interval_days, FACTOR, DECAY
         s = 2.5 / (0.9 ** (1 / DECAY) - 1) * FACTOR     # raw interval exactly 2.5 days
