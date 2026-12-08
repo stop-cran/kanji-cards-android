@@ -949,11 +949,12 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   and yoon geometry; an empty reference explicitly exposes missing assets instead of fabricating strokes.
   Records are written on IO and atomically renamed from unique temporary names, so export never includes partial writes or
   overwrites two attempts saved in the same millisecond. Write failures are logged without changing grading.
-  To diagnose an exported sample, unzip it locally and feed each `reference` point and the first two coordinates of each raw
-  `strokes` point to `StrokeMatcher.match`; the matcher normalizes pixel geometry itself. Compare returned issue types and
-  0-based indexes against the saved 1-based `refStroke`/`drawnStroke`, preserving mark strokes and excluding `kana.trace = true`
-  from unaided-hand fixtures. The existing `RealDrawingsTest` shows the raw-point fixture pattern; Kana needs its captured
-  reference rather than a content-repository Kanji lookup. Captured verdicts are diagnostic evidence, not proof they were correct.
+  To diagnose an exported sample, follow the `drawing-export-review` skill (`.github/skills/`): it replays the raw points
+  through the current matcher (`matchComponents` for Kana, with `KanaReference.compose`), renders fitted overlays and triages
+  records against this schema, excluding `kana.trace = true` from unaided-hand fixtures. Compare returned issue types and 0-based
+  indexes against the saved 1-based `refStroke`/`drawnStroke`. Issues also save `part` (a `StrokePart`) and `component` (a
+  `ComponentKind`, for `Placement`); both are additive and null in older records. Captured verdicts are diagnostic evidence,
+  not proof they were correct.
 
 - Drawing keeps the selected brush family (Dot, Chisel, Soft, Ink) from Settings. One subtle randomized look is fixed for each drawing
   session across all cards and answer views: thickness, chisel angle, taper, smoothing, Ink texture/softness, and independent small hue
@@ -979,6 +980,33 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
 - Accepted alternative orders come from `orderVariants` in the strokes file. The app already applies them; the authored data is what is missing (issue #2).
 - The displayed "correct strokes" are jittered for display only; grading always uses the unmodified reference and the raw points.
 - Short strokes (dots, ticks) get a looser shape limit; hands vary most there.
+- **Kana are matched by component (#174).** `KanaReference.compose` lays out a card and names which strokes form each glyph
+  (main, small yoon) and each voicing mark. `StrokeMatcher.matchComponents` fits the whole drawing once only to assign drawn
+  strokes to glyphs, then matches each glyph in its solo frame with the ordinary tolerances, so a small や/ゆ/よ is not held to
+  a 37-unit box's absolute error. It tries which short or last drawn strokes are marks and keeps the choice with the fewest
+  weighted faults (Missing/Extra/Joined/Broken count 2, others `max(1, faults)`, plus 1 when marks are drawn without any glyph
+  strokes, because their placement cannot then be judged); order between marks, glyph and glyphs is
+  checked afterwards so it never biases the assignment. The small kana's size and place relative to the main glyph are judged
+  on the raw drawing (`Placement` issues with a `component`).
+- **Voicing marks (`MarkJudge`)** are judged as a group against the reference marks in a uniform-scale glyph frame (a narrow
+  base must not move its marks). Position tolerance is directional, as fractions of the glyph size: outward from the glyph
+  centre 0.45, inward 0.3, across 0.3, plus 0.35 of extra gap. Marks sit on the glyph's outside edge, usually top-right; ぐ and で
+  differ and follow automatically because the reference marks set the direction. Pushed outward a mark still reads as voicing;
+  pushed inward it collides with the base, so that side stays strict. Dakuten direction is judged loosely (about 70 degrees; dots are not judged),
+  handakuten must close into a loop (`NotClosed`), and marks more than 2.6 times the reference length are `TooBig`. Marks
+  drawn without any glyph strokes get no placement verdict (size or spacing would be measured against a meaningless fit); a
+  single mark's placement is reported against the reference mark it was matched to.
+- **Actionable feedback.** Long strokes name the part a fault is about (start, middle, end, first/second half), so む's
+  stroke 2 can say "the end of stroke 2: too far right" instead of a whole-stroke verdict. On Mistakes, the reference panel is
+  shown without display jitter and an aligned overlay draws the learner's regularised strokes, mapped through the matcher's fit
+  (`MatchResult.fit`; for a composed kana, the main glyph's own base frame, so a misplaced mark or small kana is not
+  absorbed by squeezing the glyph), over the light-grey reference with flagged strokes in red. Eye comparison between a raw drawing and a
+  jittered reference could not show which way to correct. Tolerances were tuned on replayed private drawings plus a committed
+  synthetic set generated without looking at the learner's data (`core/src/test/resources/kana-synthetic`); known gaps are
+  listed in `KanaComponentMatchTest`. Rule: `KNOWN_GAPS` is exactly the set of synthetic verdict disagreements (an
+  acceptable drawing flagged, or a mistake passed clean), and `MISNAMED` exactly the flagged mistakes without their
+  `EXPECTED` issue (wrong attribution). Matcher or tolerance changes must not add entries to either; newly generated
+  synthetic cases or expectations may add entries only with their adjudication recorded on the issue.
 
 ### Voice input (opt-in, on-device only)
 

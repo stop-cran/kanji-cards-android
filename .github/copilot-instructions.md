@@ -575,6 +575,9 @@ and do not leave the blocker unreported. Content-repository work follows that re
   Records retain raw [x,y,t] canvas pixels/ms, exact unjittered reference in a separate 109-unit space, grader/matcher data and
   Kana script/mode/trace context. Exclude Kana traces from unaided matcher fixtures; keep voiced-mark reference strokes.
   New JSON fields are additive; legacy `kanji` also holds Kana targets. Nothing uploads automatically. See DESIGN.md section 6.
+- Kana drawings use `StrokeMatcher.matchComponents` with `KanaReference.compose` (#174): glyphs are matched in their solo frame,
+  voicing marks by `MarkJudge` relative to the reference marks with directional tolerance. Review exports, replay drawings and tune
+  tolerances with the `drawing-export-review` skill; `KanaComponentMatchTest.KNOWN_GAPS`/`MISNAMED` follow the rule in `docs/DESIGN.md` section 6.
 - Emulator gotcha: drawing 'I don't remember' always grades Again, so a session of only give-ups never reaches Done.
 - Brushes (`ui/Brush.kt`, setting `Settings.brush`, default Chisel): Dot, Chisel nib, Soft, Ink. Used for the pad, the answer drawing and the reference via `LocalBrush`; sizes are fractions of the canvas width so panels look alike. Width comes from direction (chisel) or position along the stroke (soft/ink); grading always uses the raw points. Gotcha: filled path quads with NonZero cancel where orientations differ, so the chisel normalises quad orientation. Speed/pressure-based width is not implemented (a finger has no pressure; the answer view loses timing after regularising).
 - Fast strokes: DrawingPad also keeps change.historical touch samples (denser data for grading). drawBrushStroke runs smoothLongSegments (display only, Catmull-Rom for segments over 1.2% of canvas width); grading always uses the raw points.

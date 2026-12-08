@@ -23,7 +23,16 @@ enum class ShapeFault(val phrase: String) {
     TooFlat("too flat"),
     TooCurved("too curved"),
     TooStraight("too straight"),
+    TooBig("too big"),
+    TooSmall("too small"),
+    TooClose("too close together"),
+    TooFarApart("too far apart"),
+    NotClosed("as an open curve instead of a circle"),
+    TooFarFromKana("too far from the kana"),
 }
+
+/** Faults of a stroke, optionally about one [part] of it only. */
+internal data class Diagnosis(val faults: List<ShapeFault>, val part: StrokePart? = null)
 
 /** Tolerances are in the 109-unit KanjiVG box, like [MatcherConfig]. */
 internal object ShapeDiagnosis {
@@ -34,6 +43,58 @@ internal object ShapeDiagnosis {
     private const val ANGLE = 15.0
     private const val BEND = 0.08
     private const val MAX_FAULTS = 3
+    /** Strokes at least this long are long enough to say which part of them is off. */
+    private const val PART_LENGTH = 40.0
+    private const val PART_SAMPLES = 30
+    private val POSITION = setOf(ShapeFault.TooLow, ShapeFault.TooHigh, ShapeFault.TooFarLeft, ShapeFault.TooFarRight)
+
+    /**
+     * Like [diagnose], but when one part of a long stroke is clearly displaced and another part lies where it should,
+     * the position is reported for that part only ("the end of stroke 2 is too far right"). Strokes whose whole
+     * diagnosis names their angle or curvature keep it: a part offset would hide what is actually wrong with them.
+     */
+    fun diagnoseParts(ref: Stroke, drawn: Stroke): Diagnosis {
+        val whole = diagnose(ref, drawn)
+        if (ref.size < 2 || drawn.size < 2 || ref.length() < PART_LENGTH) return Diagnosis(whole)
+        if (whole.any { it !in POSITION }) return Diagnosis(whole)
+        val r = ref.resample(PART_SAMPLES)
+        val d = drawn.resample(PART_SAMPLES)
+        val third = PART_SAMPLES / 3
+        val offsets = (0 until 3).map { k ->
+            val rc = boxCentre(r.subList(k * third, (k + 1) * third))
+            val dc = boxCentre(d.subList(k * third, (k + 1) * third))
+            Pt(dc.x - rc.x, dc.y - rc.y)
+        }
+        val off = offsets.map { hypot(it.x, it.y) }
+        if (off.min() >= OFFSET || off.max() < OFFSET * 1.5) return Diagnosis(whole)
+        val displaced = off.indices.filter { off[it] >= OFFSET }
+        val part = partOf(displaced) ?: return Diagnosis(whole)
+        val dx = displaced.sumOf { offsets[it].x } / displaced.size
+        val dy = displaced.sumOf { offsets[it].y } / displaced.size
+        val faults = directions(dx, dy)
+        return if (faults.isEmpty()) Diagnosis(whole) else Diagnosis(faults, part)
+    }
+
+    /** The part made of the displaced thirds of a stroke, or null when they are not one contiguous part. */
+    private fun partOf(displaced: List<Int>): StrokePart? = when (displaced) {
+        listOf(0) -> StrokePart.Start
+        listOf(1) -> StrokePart.Middle
+        listOf(2) -> StrokePart.End
+        listOf(0, 1) -> StrokePart.FirstHalf
+        listOf(1, 2) -> StrokePart.SecondHalf
+        else -> null
+    }
+
+    /** Position faults for an offset of ([dx], [dy]); an axis is named when it carries a fair share of the offset. */
+    fun directions(dx: Double, dy: Double): List<ShapeFault> {
+        val size = hypot(dx, dy)
+        val out = ArrayList<ShapeFault>()
+        if (abs(dy) >= 0.4 * size) out += if (dy > 0) ShapeFault.TooLow else ShapeFault.TooHigh
+        if (abs(dx) >= 0.4 * size) out += if (dx > 0) ShapeFault.TooFarRight else ShapeFault.TooFarLeft
+        return out
+    }
+
+    private fun boxCentre(s: List<Pt>): Pt = Pt(s.sumOf { it.x } / s.size, s.sumOf { it.y } / s.size)
 
     /** Compares [drawn] (already normalized into the reference box) to [ref]; empty when no single cause stands out. */
     fun diagnose(ref: Stroke, drawn: Stroke): List<ShapeFault> {

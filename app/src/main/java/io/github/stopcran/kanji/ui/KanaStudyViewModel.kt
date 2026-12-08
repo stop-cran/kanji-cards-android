@@ -16,6 +16,7 @@ import io.github.stopcran.kanji.core.kana.KANA_SOURCE_ID
 import io.github.stopcran.kanji.core.kana.KanaCard
 import io.github.stopcran.kanji.core.kana.KanaCatalog
 import io.github.stopcran.kanji.core.kana.KanaMode
+import io.github.stopcran.kanji.core.kana.KanaReference
 import io.github.stopcran.kanji.core.kana.KanaScript
 import io.github.stopcran.kanji.core.quiz.QuizSession
 import io.github.stopcran.kanji.core.srs.Fsrs
@@ -139,35 +140,10 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
         }
     }
 
-    fun reference(card: KanaCard): List<Stroke> = composeReference(card.kana)
+    fun reference(card: KanaCard): List<Stroke> = composed(card).strokes
 
-    private fun composeReference(kana: String): List<Stroke> {
-        val glyphs = kana.map(Char::toString)
-        val cells = glyphs.mapIndexed { index, glyph ->
-            val source = references[glyph] ?: return emptyList()
-            val points = source.flatten()
-            val minX = points.minOf { it.x }
-            val maxX = points.maxOf { it.x }
-            val minY = points.minOf { it.y }
-            val maxY = points.maxOf { it.y }
-            val smallSecond = glyphs.size == 2 && index == 1 && glyph in SMALL_YOON
-            val width = if (glyphs.size == 1) 90.0 else if (smallSecond) 37.0 else 67.0
-            val height = if (glyphs.size == 1) 90.0 else if (smallSecond) 42.0 else 79.0
-            val scale = minOf(width / (maxX - minX).coerceAtLeast(1.0), height / (maxY - minY).coerceAtLeast(1.0))
-            val xOrigin = when {
-                glyphs.size == 1 -> 54.5 - (minX + maxX) * scale / 2
-                smallSecond -> 109.0 - maxX * scale - 3.0
-                else -> 2.0 - minX * scale
-            }
-            val yOrigin = when {
-                glyphs.size == 1 -> 54.5 - (minY + maxY) * scale / 2
-                smallSecond -> 109.0 - maxY * scale - 5.0
-                else -> 54.5 - (minY + maxY) * scale / 2
-            }
-            source.map { stroke -> stroke.map { Pt(it.x * scale + xOrigin, it.y * scale + yOrigin) } }
-        }
-        return cells.flatten()
-    }
+    private fun composed(card: KanaCard): KanaReference =
+        KanaReference.compose(card.kana, references) ?: KanaReference(emptyList(), emptyList())
 
     private fun showNext(cards: Map<String, KanaCard>) {
         ink.clear()
@@ -237,9 +213,10 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
         val question = ui as? KanaStudyUi.DrawQuestion ?: return
         ui = KanaStudyUi.DrawChecking(question.card)
         viewModelScope.launch {
-            val reference = reference(question.card)
+            val composed = composed(question.card)
+            val reference = composed.strokes
             val points = strokes.map { stroke -> stroke.map { Pt(it.x.toDouble(), it.y.toDouble()) } }
-            val match = matcher.match(reference, points)
+            val match = withContext(Dispatchers.Default) { matcher.matchComponents(reference, points, composed.components) }
             val candidates = if (strokes.isEmpty()) emptyList() else recognizer.candidates(strokes)
             val outcome = DrawGrader.outcome(candidates, question.card.kana, match)
             if (app.settings.saveDrawings.value) {
@@ -330,9 +307,5 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
     override fun onCleared() {
         recognizer.close()
         super.onCleared()
-    }
-
-    private companion object {
-        const val SMALL_YOON = "ゃゅょャュョ"
     }
 }

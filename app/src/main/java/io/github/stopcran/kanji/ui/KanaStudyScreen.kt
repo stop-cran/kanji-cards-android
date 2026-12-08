@@ -262,18 +262,21 @@ private fun DrawAnswer(state: DrawAnswer, vm: KanaStudyViewModel) {
     Text(headline, color = color, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Overlay(Modifier.weight(1f)) {
-            val flagged = if (issues) state.match.issues.mapNotNull { it.drawnIndex }.toSet() else emptySet()
+            val flagged = if (issues) state.match.flaggedDrawnStrokes else emptySet()
             YourDrawing(state.drawn, state.canvasPx, flagged, state.outcome == DrawOutcome.NotRecognized)
         }
         Overlay(Modifier.weight(1f)) {
-            Reference(state.reference, if (issues) state.match.flaggedRefStrokes else emptySet(), numbers = true)
+            Reference(state.reference, if (issues) state.match.flaggedRefStrokes else emptySet(), numbers = true, exact = issues)
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.kana_your_drawing), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
         Text(stringResource(R.string.kana_correct_strokes), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
     }
-    if (issues) state.match.issues.forEach { StrokeIssueText(it) }
+    if (issues) {
+        state.match.issues.forEach { StrokeIssueText(it) }
+        AlignedDrawingPanel(state.reference, state.drawn, state.match)
+    }
     if (!state.recognizerUsed && state.drawn.isNotEmpty()) {
         Text(stringResource(R.string.kana_shapes_only), style = MaterialTheme.typography.bodySmall)
     }

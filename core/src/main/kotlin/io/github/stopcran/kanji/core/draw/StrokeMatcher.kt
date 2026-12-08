@@ -58,13 +58,25 @@ internal fun meanDist(a: Stroke, b: Stroke): Double {
     return s / a.size
 }
 
-enum class IssueType { Reversed, WrongOrder, WrongShape, Joined, Broken, Missing, Extra, MissingHook, ExtraHook }
+enum class IssueType { Reversed, WrongOrder, WrongShape, Joined, Broken, Missing, Extra, MissingHook, ExtraHook, Placement }
 
 /**
  * One mistake. [refIndex] is the 0-based reference stroke (stroke order position) and [drawnIndex] the 0-based
  * index in the drawing; either may be null (Missing has no drawn stroke, Extra has no reference stroke).
+ * [part] narrows a shape fault to part of the stroke; [component] says which part of a composed reference a
+ * [IssueType.Placement] issue is about (voicing marks or a small kana), whose first stroke is [refIndex];
+ * [otherRef] and [otherDrawn] name the remaining strokes of such a group, so all of them are highlighted.
  */
-data class StrokeIssue(val type: IssueType, val refIndex: Int?, val drawnIndex: Int?, val faults: List<ShapeFault> = emptyList())
+data class StrokeIssue(
+    val type: IssueType,
+    val refIndex: Int?,
+    val drawnIndex: Int?,
+    val faults: List<ShapeFault> = emptyList(),
+    val part: StrokePart? = null,
+    val component: ComponentKind? = null,
+    val otherRef: List<Int> = emptyList(),
+    val otherDrawn: List<Int> = emptyList(),
+)
 
 data class MatchResult(
     val issues: List<StrokeIssue>,
@@ -74,6 +86,12 @@ data class MatchResult(
     val matchedStrokes: Int,
     /** Mean normalised distance of the matched strokes (lower fits better); 1.0 when nothing matched. */
     val fitCost: Double = 1.0,
+    /**
+     * Maps the raw drawing onto the reference box (one transform for the whole drawing), for an aligned comparison.
+     * For a composed kana it is the frame the main glyph's own strokes were graded in, so misplaced marks or a
+     * misplaced small kana show up where they were drawn relative to that glyph.
+     */
+    val fit: FitTransform? = null,
 ) {
     val clean: Boolean get() = issues.isEmpty()
 
@@ -81,7 +99,10 @@ data class MatchResult(
     val recognizable: Boolean get() = referenceStrokes > 0 && matchedStrokes * 10 >= max(referenceStrokes, drawnStrokes) * 6
 
     /** Reference stroke indexes (0-based) to highlight in the answer overlay. */
-    val flaggedRefStrokes: Set<Int> get() = issues.mapNotNull { it.refIndex }.toSet()
+    val flaggedRefStrokes: Set<Int> get() = issues.flatMap { listOfNotNull(it.refIndex) + it.otherRef }.toSet()
+
+    /** Drawn stroke indexes (0-based) to highlight in the learner's drawing. */
+    val flaggedDrawnStrokes: Set<Int> get() = issues.flatMap { listOfNotNull(it.drawnIndex) + it.otherDrawn }.toSet()
 }
 
 /** Tolerances are fractions of the 109-unit KanjiVG box. */
@@ -111,7 +132,7 @@ data class MatcherConfig(
  * joined or broken strokes and wrong shapes are reported separately so the UI can show what went wrong.
  * Pure Kotlin, no Android dependencies.
  */
-class StrokeMatcher(private val cfg: MatcherConfig = MatcherConfig()) {
+class StrokeMatcher(internal val cfg: MatcherConfig = MatcherConfig()) {
 
     private sealed interface Link {
         val cost: Double
@@ -137,36 +158,59 @@ class StrokeMatcher(private val cfg: MatcherConfig = MatcherConfig()) {
         return canonical
     }
 
-    fun match(reference: List<Stroke>, rawDrawn: List<Stroke>): MatchResult {
+    fun match(reference: List<Stroke>, rawDrawn: List<Stroke>): MatchResult = fitted(reference, rawDrawn).result
+
+    /**
+     * Like [match] for a composed reference (kana combinations, voiced kana): each glyph is fitted on its own and
+     * voicing marks are judged by their position, size and direction relative to their glyph rather than by being
+     * linked one by one. Without marks or a second glyph this is exactly [match].
+     */
+    fun matchComponents(reference: List<Stroke>, rawDrawn: List<Stroke>, components: List<StrokeComponent>): MatchResult =
+        if (components.count { it.isGlyph } <= 1 && components.none { !it.isGlyph }) match(reference, rawDrawn)
+        else ComponentMatcher(this).match(reference, rawDrawn, components)
+
+    /** [match] plus which reference strokes each drawn stroke was linked to (absent when unexplained). */
+    internal class Fitted(val result: MatchResult, val links: Map<Int, List<Int>>)
+
+    internal fun fitted(reference: List<Stroke>, rawDrawn: List<Stroke>): Fitted {
         val drawn = regularize(rawDrawn, cfg.smoothing, cfg.samples)
-        if (reference.isEmpty() || drawn.isEmpty()) return MatchResult(emptyList(), reference.size, drawn.size, 0)
+        if (reference.isEmpty() || drawn.isEmpty()) return Fitted(MatchResult(emptyList(), reference.size, drawn.size, 0), emptyMap())
         var scale = fitScale(boxOf(drawn), boxOf(reference))
-        var normalized = normalize(drawn, boxOf(drawn), boxOf(reference))
+        var transform = transform(boxOf(drawn), boxOf(reference))
+        var normalized = drawn.map(transform::apply)
         var links = link(reference, normalized)
         // Refit using only what was found, so a missing or extra stroke does not distort the rest.
         repeat(2) {
-            val usedD = links.flatMap { l -> when (l) { is Link.One -> listOf(l.d); is Link.Join -> listOf(l.d); is Link.Split -> listOf(l.d, l.d + 1) } }
-            val usedR = links.flatMap { l -> when (l) { is Link.One -> listOf(l.r); is Link.Join -> listOf(l.r, l.r + 1); is Link.Split -> listOf(l.r) } }
+            val usedD = links.flatMap(::drawnOf)
+            val usedR = links.flatMap(::refsOf)
             if (usedD.size >= 2 && usedR.size >= 2) {
                 val from = boxOf(usedD.map { drawn[it] })
                 val to = boxOf(usedR.map { reference[it] })
                 scale = fitScale(from, to)
-                normalized = normalize(drawn, from, to)
+                transform = transform(from, to)
+                normalized = drawn.map(transform::apply)
                 links = link(reference, normalized)
             }
         }
         val result = classify(reference.size, drawn.size, links)
-            .copy(fitCost = if (links.isEmpty()) 1.0 else links.sumOf { it.cost } / links.size)
+            .copy(fitCost = if (links.isEmpty()) 1.0 else links.sumOf { it.cost } / links.size, fit = transform)
             .withFaults(reference, normalized)
-        return if (result.issues.isEmpty()) result.withHookChecks(reference, simplifyStrokes(rawDrawn, cfg.smoothing), links, scale) else result
+        val checked = if (result.issues.isEmpty()) result.withHookChecks(reference, simplifyStrokes(rawDrawn, cfg.smoothing), links, scale) else result
+        return Fitted(checked, links.flatMap { l -> drawnOf(l).map { it to refsOf(l) } }.toMap())
     }
+
+    private fun drawnOf(l: Link): List<Int> = when (l) { is Link.One -> listOf(l.d); is Link.Join -> listOf(l.d); is Link.Split -> listOf(l.d, l.d + 1) }
+    private fun refsOf(l: Link): List<Int> = when (l) { is Link.One -> listOf(l.r); is Link.Join -> listOf(l.r, l.r + 1); is Link.Split -> listOf(l.r) }
 
     /** Says how each wrong-shape stroke differs from its reference, using the drawing as fitted to the reference box. */
     private fun MatchResult.withFaults(reference: List<Stroke>, normalized: List<Stroke>): MatchResult = copy(
         issues = issues.map { i ->
             val r = i.refIndex
             val d = i.drawnIndex
-            if (i.type == IssueType.WrongShape && r != null && d != null) i.copy(faults = ShapeDiagnosis.diagnose(reference[r], normalized[d])) else i
+            if (i.type == IssueType.WrongShape && r != null && d != null) {
+                val diagnosis = ShapeDiagnosis.diagnoseParts(reference[r], normalized[d])
+                i.copy(faults = diagnosis.faults, part = diagnosis.part)
+            } else i
         },
     )
 
@@ -185,15 +229,13 @@ class StrokeMatcher(private val cfg: MatcherConfig = MatcherConfig()) {
     }
 
     /** Maps [from] onto [to]; scaling is per axis (within 1.4x of uniform) unless an axis is nearly flat. */
-    private fun normalize(drawn: List<Stroke>, from: Box, to: Box): List<Stroke> {
+    private fun transform(from: Box, to: Box): FitTransform {
         val big = max(from.w, from.h).coerceAtLeast(1e-6)
         val refBig = max(to.w, to.h).coerceAtLeast(1e-6)
         val uniform = refBig / big
         fun axis(srcLen: Double, dstLen: Double): Double =
             if (srcLen < 0.2 * big || dstLen < 0.2 * refBig) uniform else (dstLen / srcLen).coerceIn(uniform / 1.4, uniform * 1.4)
-        val sx = axis(from.w, to.w)
-        val sy = axis(from.h, to.h)
-        return drawn.map { s -> s.map { p -> Pt(to.cx + (p.x - from.cx) * sx, to.cy + (p.y - from.cy) * sy) } }
+        return FitTransform(from.cx, from.cy, to.cx, to.cy, axis(from.w, to.w), axis(from.h, to.h))
     }
 
     private fun link(reference: List<Stroke>, drawn: List<Stroke>): List<Link> {

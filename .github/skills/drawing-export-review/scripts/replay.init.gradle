@@ -1,0 +1,32 @@
+// Gradle init script: adds :core:drawingReplay, which replays exported/synthetic drawings through the current matcher.
+// Usage (from the repository root):
+//   .\gradlew.bat -PcoreOnly -I .github\skills\drawing-export-review\scripts\replay.init.gradle :core:drawingReplay `
+//       -PreplayOut=<private dir> [-PreplayExport=<export.zip>] [-PreplaySynthetic=<drawings.json>]
+// The output directory must be outside the Git work tree: replay output can contain a learner's drawings.
+gradle.projectsEvaluated {
+    def root = gradle.rootProject
+    def p = root.project(':core')
+    def here = new File(buildscript.sourceFile.parentFile, 'replay-src')
+    def ss = p.sourceSets.create('drawingReplay')
+    p.kotlin.sourceSets.getByName('drawingReplay').kotlin.srcDir(here)
+    ss.compileClasspath += p.sourceSets.main.output + p.configurations.runtimeClasspath
+    ss.runtimeClasspath += p.sourceSets.main.output + p.configurations.runtimeClasspath
+    p.tasks.register('drawingReplay', JavaExec) {
+        dependsOn ss.classesTaskName
+        classpath = ss.runtimeClasspath
+        mainClass.set('ReplayKt')
+        def out = root.findProperty('replayOut')
+        def synthetic = root.findProperty('replaySynthetic') ?: new File(p.projectDir, 'src/test/resources/kana-synthetic/drawings.json').absolutePath
+        doFirst {
+            if (out == null) throw new GradleException('Pass -PreplayOut=<directory outside this work tree>')
+            def o = new File(out).canonicalFile
+            def r = root.projectDir.canonicalFile
+            if (o.path == r.path || o.path.startsWith(r.path + File.separator)) {
+                throw new GradleException("Refusing to write replay output inside this work tree: $o")
+            }
+            o.mkdirs()
+        }
+        args new File(root.projectDir, 'app/src/main/assets/kana-strokes.json').absolutePath,
+            synthetic, root.findProperty('replayExport') ?: '', out ?: ''
+    }
+}

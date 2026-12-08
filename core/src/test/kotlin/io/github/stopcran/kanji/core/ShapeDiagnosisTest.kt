@@ -52,6 +52,17 @@ class ShapeDiagnosisTest {
     }
 
     @Test
+    fun partDiagnosisKeepsCurvatureAndAngleFaults() {
+        val arc: Stroke = List(11) { Pt(20.0 + 6.0 * it, 50.0 - 10.0 * (1 - Math.pow((it - 5) / 5.0, 2.0))) }
+        val curved = ShapeDiagnosis.diagnoseParts(bar, arc)
+        assertEquals(listOf(ShapeFault.TooCurved), curved.faults)
+        assertEquals(null, curved.part)
+        val tilted = ShapeDiagnosis.diagnoseParts(bar, line(20.0, 50.0, 80.0, 72.0))
+        assertTrue(tilted.toString(), ShapeFault.SlopesDown in tilted.faults)
+        assertEquals(null, tilted.part)
+    }
+
+    @Test
     fun reversedStrokeIsNotAnAngleFault() {
         assertTrue(ShapeDiagnosis.diagnose(bar, bar.reversed()).isEmpty())
     }

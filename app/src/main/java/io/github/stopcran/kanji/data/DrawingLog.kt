@@ -13,7 +13,16 @@ import java.io.File
 import java.io.IOException
 
 @Serializable
-data class SavedIssue(val type: String, val refStroke: Int?, val drawnStroke: Int?, val faults: List<String> = emptyList())
+data class SavedIssue(
+    val type: String,
+    val refStroke: Int?,
+    val drawnStroke: Int?,
+    val faults: List<String> = emptyList(),
+    /** Which part of the stroke the faults are about (a [io.github.stopcran.kanji.core.draw.StrokePart] name), if only one is. */
+    val part: String? = null,
+    /** The component a placement issue is about (a [io.github.stopcran.kanji.core.draw.ComponentKind] name). */
+    val component: String? = null,
+)
 
 @Serializable
 data class SavedKana(val script: String, val kana: String, val mode: String, val trace: Boolean)
@@ -52,7 +61,10 @@ fun MatchResult.savedDrawing(
 ) = SavedDrawing(
     kanji, System.currentTimeMillis(), canvasPx, outcome.name,
     issues.map {
-        SavedIssue(it.type.name, it.refIndex?.plus(1), it.drawnIndex?.plus(1), it.faults.map { fault -> fault.name })
+        SavedIssue(
+            it.type.name, it.refIndex?.plus(1), it.drawnIndex?.plus(1), it.faults.map { fault -> fault.name },
+            it.part?.name, it.component?.name,
+        )
     },
     candidates?.take(5),
     strokes.map { stroke -> stroke.map { listOf(it.x, it.y, it.t.toFloat()) } },

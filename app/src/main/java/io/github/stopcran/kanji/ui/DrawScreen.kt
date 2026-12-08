@@ -53,7 +53,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.github.stopcran.kanji.core.draw.ComponentKind
 import io.github.stopcran.kanji.core.draw.DrawOutcome
+import io.github.stopcran.kanji.core.draw.FitTransform
+import io.github.stopcran.kanji.core.draw.MatchResult
+import io.github.stopcran.kanji.core.draw.StrokePart
 import io.github.stopcran.kanji.core.draw.IssueType
 import io.github.stopcran.kanji.core.draw.Pt
 import io.github.stopcran.kanji.core.draw.ShapeFault
@@ -181,16 +185,21 @@ private fun AnswerState(s: DrawUi.Answer, vm: DrawViewModel, onOpenDoc: (String)
     }
     Text(headline, color = color, style = MaterialTheme.typography.titleMedium, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     s.lookalike?.takeIf { it.hasCard }?.let { TextButton(onClick = { onOpenDoc("kanji/${it.kanji}.md") }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.read_about, it.kanji)) } }
-    val flaggedDrawn = if (showIssues) s.match.issues.mapNotNull { it.drawnIndex }.toSet() else emptySet()
+    val flaggedDrawn = if (showIssues) s.match.flaggedDrawnStrokes else emptySet()
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Overlay(Modifier.weight(1f)) { YourDrawing(s.drawn, s.canvasPx, flaggedDrawn, rejected = s.outcome == DrawOutcome.NotRecognized) }
-        Overlay(Modifier.weight(1f)) { Reference(s.reference, if (showIssues) s.match.flaggedRefStrokes else emptySet(), numbers = true) }
+        Overlay(Modifier.weight(1f)) {
+            Reference(s.reference, if (showIssues) s.match.flaggedRefStrokes else emptySet(), numbers = true, exact = showIssues)
+        }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(stringResource(R.string.your_drawing), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
         Text(stringResource(R.string.correct_strokes), Modifier.weight(1f), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium)
     }
-    if (showIssues) s.match.issues.forEach { StrokeIssueText(it) }
+    if (showIssues) {
+        s.match.issues.forEach { StrokeIssueText(it) }
+        AlignedDrawingPanel(s.reference, s.drawn, s.match)
+    }
     if (!s.recognizerUsed && s.drawn.isNotEmpty()) Text(stringResource(R.string.graded_by_stroke_shapes_only), style = MaterialTheme.typography.bodySmall)
     Button(onClick = { vm.next() }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.next)) }
     HorizontalDivider(Modifier.padding(vertical = 4.dp))
@@ -204,11 +213,10 @@ internal fun StrokeIssueText(issue: StrokeIssue) {
     val text = when (issue.type) {
         IssueType.Reversed -> stringResource(R.string.draw_stroke_reversed, ref)
         IssueType.WrongOrder -> stringResource(R.string.draw_stroke_wrong_order, ref, drawn)
-        IssueType.WrongShape -> if (issue.faults.isEmpty()) {
-            stringResource(R.string.draw_stroke_wrong_shape, ref)
-        } else {
-            val faults = issue.faults.map { stringResource(shapeFaultLabel(it)) }.joinToString(", ")
-            stringResource(R.string.draw_stroke_shape_faults, ref, faults)
+        IssueType.WrongShape -> when {
+            issue.faults.isEmpty() -> stringResource(R.string.draw_stroke_wrong_shape, ref)
+            issue.part != null -> stringResource(R.string.draw_stroke_part_faults, stringResource(strokePartLabel(issue.part!!)), ref, faultList(issue))
+            else -> stringResource(R.string.draw_stroke_shape_faults, ref, faultList(issue))
         }
         IssueType.Joined -> stringResource(R.string.draw_stroke_joined, ref, ref + 1)
         IssueType.Broken -> stringResource(R.string.draw_stroke_broken, ref)
@@ -216,8 +224,24 @@ internal fun StrokeIssueText(issue: StrokeIssue) {
         IssueType.Extra -> stringResource(R.string.draw_stroke_extra, drawn)
         IssueType.MissingHook -> stringResource(R.string.draw_stroke_missing_hook, ref)
         IssueType.ExtraHook -> stringResource(R.string.draw_stroke_extra_hook, ref)
+        IssueType.Placement -> when (issue.component) {
+            ComponentKind.Handakuten -> stringResource(R.string.draw_circle_faults, faultList(issue))
+            ComponentKind.SmallGlyph -> stringResource(R.string.draw_small_kana_faults, faultList(issue))
+            else -> stringResource(R.string.draw_marks_faults, faultList(issue))
+        }
     }
     Text(stringResource(R.string.bullet_prefix) + text, color = wrongTextColor())
+}
+
+@Composable
+private fun faultList(issue: StrokeIssue): String = issue.faults.map { stringResource(shapeFaultLabel(it)) }.joinToString(", ")
+
+private fun strokePartLabel(part: StrokePart): Int = when (part) {
+    StrokePart.Start -> R.string.draw_part_start
+    StrokePart.Middle -> R.string.draw_part_middle
+    StrokePart.End -> R.string.draw_part_end
+    StrokePart.FirstHalf -> R.string.draw_part_first_half
+    StrokePart.SecondHalf -> R.string.draw_part_second_half
 }
 
 private val shapeFaultLabels = mapOf(
@@ -235,6 +259,12 @@ private val shapeFaultLabels = mapOf(
     ShapeFault.TooFlat to R.string.shape_fault_too_flat,
     ShapeFault.TooCurved to R.string.shape_fault_too_curved,
     ShapeFault.TooStraight to R.string.shape_fault_too_straight,
+    ShapeFault.TooBig to R.string.shape_fault_too_big,
+    ShapeFault.TooSmall to R.string.shape_fault_too_small,
+    ShapeFault.TooClose to R.string.shape_fault_too_close,
+    ShapeFault.TooFarApart to R.string.shape_fault_too_far_apart,
+    ShapeFault.NotClosed to R.string.shape_fault_not_closed,
+    ShapeFault.TooFarFromKana to R.string.shape_fault_too_far_from_kana,
 )
 
 private fun shapeFaultLabel(fault: ShapeFault): Int = shapeFaultLabels.getValue(fault)
@@ -314,9 +344,53 @@ internal fun YourDrawing(drawn: List<List<TimedPt>>, canvasPx: Float, flagged: S
     }
 }
 
+/**
+ * The drawing mapped by the matcher's fit onto the exact reference: the reference in light grey underneath, the drawing on
+ * top, flagged strokes in red. Unlike the side-by-side panels this shows directly where a stroke should have gone.
+ */
 @Composable
-internal fun Reference(source: List<Stroke>, flagged: Set<Int>, numbers: Boolean) {
-    val reference = remember(source) { varyReference(source, kotlin.random.Random.nextInt()) }
+internal fun AlignedDrawing(reference: List<Stroke>, drawn: List<List<TimedPt>>, fit: FitTransform, flagged: Set<Int>) {
+    val mapped = remember(drawn, fit) {
+        regularize(drawn.map { s -> s.map { Pt(it.x.toDouble(), it.y.toDouble()) } }, 0.02, 48, curved = true).map(fit::apply)
+    }
+    val brush = LocalBrush.current
+    val look = LocalBrushLook.current
+    Canvas(Modifier.fillMaxWidth().aspectRatio(1f).clipToBounds()) {
+        val k = size.width / 109f
+        fun Stroke.offsets() = map { Offset(it.x.toFloat() * k, it.y.toFloat() * k) }
+        reference.forEach { s -> drawBrushStroke(s.offsets(), Color(0xFFD0D0D0), brush, look = look) }
+        mapped.forEachIndexed { i, s ->
+            val color = if (i in flagged) Bad else look.color.copy(alpha = 0.85f)
+            drawBrushStroke(s.offsets(), color, brush, look = look)
+        }
+    }
+}
+
+/** Shows how a drawing with mistakes lies over the exact reference, captioned; nothing when the fit is unknown. */
+@Composable
+internal fun AlignedDrawingPanel(reference: List<Stroke>, drawn: List<List<TimedPt>>, match: MatchResult) {
+    val fit = match.fit ?: return
+    if (drawn.isEmpty()) return
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+        Overlay(Modifier.fillMaxWidth(0.6f)) {
+            AlignedDrawing(reference, drawn, fit, match.flaggedDrawnStrokes)
+        }
+    }
+    Text(
+        stringResource(R.string.draw_overlay_caption),
+        Modifier.fillMaxWidth(),
+        textAlign = TextAlign.Center,
+        style = MaterialTheme.typography.labelMedium,
+    )
+}
+
+/**
+ * The reference strokes. Normally each display is slightly varied (handwriting is never identical); [exact] shows the
+ * unvaried reference, used after mistakes so that it matches the aligned overlay and the stroke descriptions.
+ */
+@Composable
+internal fun Reference(source: List<Stroke>, flagged: Set<Int>, numbers: Boolean, exact: Boolean = false) {
+    val reference = remember(source, exact) { if (exact) source else varyReference(source, kotlin.random.Random.nextInt()) }
     val measurer = rememberTextMeasurer()
     val brush = LocalBrush.current
     val look = LocalBrushLook.current

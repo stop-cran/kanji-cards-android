@@ -1,5 +1,6 @@
 package io.github.stopcran.kanji.core.kana
 
+import io.github.stopcran.kanji.core.draw.ComponentKind
 import io.github.stopcran.kanji.core.srs.CardPhase
 import io.github.stopcran.kanji.core.srs.SrsState
 
@@ -90,6 +91,16 @@ object KanaCatalog {
         if (card.kana.length != 1) return null
         val hira = if (card.script == KanaScript.Hiragana) card.kana[0] else (card.kana[0].code - KATAKANA_OFFSET).toChar()
         return voicedBases[hira]?.let { card.script.form(it.toString()) }
+    }
+
+    /**
+     * The voicing mark a single kana carries: [ComponentKind.Dakuten] (゛, its last two strokes) or
+     * [ComponentKind.Handakuten] (゜, its last stroke); null for kana without one.
+     */
+    fun voicingMark(kana: Char): ComponentKind? {
+        val hira = if (kana in 'ァ'..'ヶ') (kana.code - KATAKANA_OFFSET).toChar() else kana
+        if (hira !in voicedBases) return null
+        return if (hira in "ぱぴぷぺぽ") ComponentKind.Handakuten else ComponentKind.Dakuten
     }
 
     /**
