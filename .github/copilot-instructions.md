@@ -37,6 +37,8 @@ The current module inventory lives in `settings.gradle.kts`; build tasks and int
 - Crash investigation and private phone reports: load the `android-crash-triage` skill.
 - Scheduling, shared-allowance or queue-policy changes: evaluate them first with the `learning-timeline-experiment` skill
   (`tools/learning_timeline_*.py`; private exports and derived timelines never enter the repository).
+  Problems found while using a repository skill go to `docs/skill-lessons.md` (observed → expected → proposed,
+  evidence anchor, owner decision, outcome).
 - Reserve new Room versions in `docs/DB-VERSIONS.md` before changing or exporting a schema; record every identity and resolve
   branch collisions explicitly. The registry check runs with Android unit tests.
 - Gradle treats `RealContentTest.parsesRealContentRepoWhenPresent` as up to date when only the sibling content clone changed; re-run it with

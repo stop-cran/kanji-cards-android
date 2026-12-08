@@ -9,6 +9,60 @@ Use this before changing how sections share the daily new-item allowance, how qu
 concept/group evidence affects intake (#156, #160, #163, #164, #166). The tools only model the app; they never prove
 learning outcomes. Every number they print is MODELLED unless it was counted directly from the export.
 
+## Goal, deliverable and boundaries
+
+- Goal: decide whether a candidate scheduling policy is worth proposing, by comparing it with the current policy
+  on the same modelled learner, and show what a learner would notice.
+- Deliverable: a run report (see "Run report and feedback") with a pass/revise/inconclusive verdict per question,
+  posted as aggregates to the issue that asked the question.
+- Boundaries: the export, worlds and timelines stay private; every simulated number is labelled MODELLED; the
+  owner (stop-cran) decides on policies and on proposed changes to this skill. You recommend, never approve.
+
+## Default route
+
+This is the default; if you deviate (another horizon, seed count, input or metric), say so in the report and why.
+
+```powershell
+$env:PYTHONIOENCODING = 'utf-8'; cd tools; $fx = "$env:TEMP\ltfx"
+# 1. The tools are green.
+python -m unittest test_learning_timeline test_c2_shadow test_c2_export_check test_c2_jvm_xcheck
+# 2. Dry run on synthetic data (no learner data involved).
+python test_learning_timeline.py --write-fixture $fx
+python learning_timeline_export.py $fx\export $fx\content $fx\world.json --utc-offset-min 0
+'{"allowance": {"policy": "P0"}}' | Set-Content $fx\p0.json
+'{"allowance": {"policy": "P2", "share": 0.1, "d0": 4}}' | Set-Content $fx\cand.json
+python learning_timeline_sim.py $fx\world.json --policy "P0=@$fx\p0.json" --policy "CAND=@$fx\cand.json" --seeds 20 --jobs 4
+```
+
+3. Write down the question, policies, primary metric and guardrails ("Procedure", steps 1 and 5), then repeat
+   step 2's last commands on the private export, writing every output to the session's private files directory
+   ("Privacy", "Tools").
+4. Run the sensitivities, write and read the timelines, and report ("Procedure", steps 4, 6 and 7).
+5. If the candidate involves c7d0 (C2), cross-check the Python reference against the production evaluator
+   (`c2_jvm_xcheck.py`, see "c7d0 reference evaluator and export checker").
+
+## When something fails
+
+- A tool test fails: stop; the engine and the tests disagree. Fix the defect (or the test, if the test encodes a
+  superseded rule) before any policy run, and mention it in the report.
+- The exporter raises on an unknown Words stack or Grammar scope: do not guess the scope. Report it as a missing
+  adapter feature, or extend the adapter with a test.
+- A fit is `unstable` or `sparse` in a group the policy affects: the comparison for that group is inconclusive.
+- `c2_jvm_xcheck.py` exits 1: localise the first mismatching row before trusting either side. A converter defect
+  is fixed in the tool with a test; an evaluator difference is reported to the evaluator's owner, and the
+  simulation counts only as evidence for decisions both evaluators agree on. Exit 2 means the run itself failed.
+- The timeline shows an empty session or another visible regression: treat it as a defect (failing test, then fix).
+
+## Run report and feedback
+
+- Report: the question; exact merged policy JSON per arm; input provenance (export format and date, content
+  commit, zone handling); OBSERVED numbers separate from MODELLED ones; verdict against the pre-registered rubric
+  with seed counts; sensitivities; deviations from the default route and why; the limits below; telemetry that
+  would have removed an assumption. Mark hypotheses as such.
+- Problems with this skill or its tools: write each as observed → expected → proposed change with an evidence
+  anchor (file:line, command and exit status, or commit), and append it to `docs/skill-lessons.md`. The owner
+  records the decision there; an applied change cites its commit and test.
+
 ## Privacy
 
 - A progress export is the learner's private history. Copy it read-only (phone `Download` over MTP with Windows Shell
@@ -151,10 +205,17 @@ merged policy, not the input.
   same input rows; report every mismatch, and treat a simulation as evidence only for decisions both agree on.
   The two formats differ: the JVM driver takes integer phases (0 New, 1 Learning, 2 Review), `asOf` objects
   `{key:{stack,item,mode}, cx, atMs, id, grade, mode, production, verified}`, `targetHistory` objects
-  `{mode, atMs, grade, promptType, detailOk}` and a non-null `mv` for mapped rows. Since the UTC switch the Python
-  reference ignores `zone`; until the JVM evaluator also uses UTC dates, pass `UTC` as the JVM zone for parity.
-  Capture the simulator's rows by wrapping `c2_shadow.decide` in a private driver,
-  convert them, run the Gradle task with `JAVA_HOME` set to JDK 17, and compare all output fields.
+  `{mode, atMs, grade, promptType, detailOk}`, a non-null `mv` unless the mapping is unknown (an unmapped item
+  under a known mapping is `u`, not `v`) and an `ambiguous` flag. Both evaluators use UTC dates and ignore `zone`
+  (JVM since commit 6779d23). `tools/c2_jvm_xcheck.py` captures the simulator's rows, converts them, runs the
+  Gradle task and compares every decision field:
+  `python c2_jvm_xcheck.py WORLD.json --android ANDROID_CHECKOUT [--arm shadow|applied] [--seeds 0 1 2]
+  [--zone +09:00|null] [--legacy-verified]`, with `JAVA_HOME` set to JDK 17 and `ANDROID_CHECKOUT` a checkout
+  (for example a temporary `git worktree add --detach`) of the evaluator commit under test. It prints counts,
+  failing fields, the first mismatching row index and the reason distribution only, so its output is safe to
+  quote; exit 0 = no mismatch, 1 = mismatches, 2 = failure. Run it with a non-UTC zone and with `null` to show the
+  result does not depend on `zone`. `test_c2_jvm_xcheck` covers capture and conversion without a JVM; the
+  end-to-end comparison needs the JVM and is not part of the unit tests.
 - `tools/c2_export_check.py EXPORT_DIR [--json]` checks a format-10 export: the manifest (`eventsTruncated`,
   `truncatedBeforeId`), `shadow_capture`/`shadow_concept` payload ranges and byte bounds, one concept row per
   covered Grammar/Counters review, pair and session sequencing, and per-stratum qualification from
