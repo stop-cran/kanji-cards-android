@@ -96,6 +96,29 @@ the neighbouring implementation to compare against. Adjudicate findings yourself
 (left/right, clockwise, up/down on a y-down screen) must be checked against a concrete example before acting. If the claim is only
 ambiguous wording, reword the user-facing text instead of flipping the logic.
 
+Merge policy (owner decision, 2026-12-08; narrow testing stage, single maintainer): every requested change lands on `main` once
+its gates pass. Do not leave it on a branch "pending a merge decision": unmerged branches go stale and are a risk in themselves.
+Before the gates, rebase the branch onto the current `main`, signed as stop-cran. Any later change to the head, including a
+rebase, reruns gates 2-4.
+1. The issue plan was reviewed independently and the outcome was posted.
+2. The diff got the read-only code review above. Every finding is fixed or rejected with a stated reason.
+3. The prescribed validation passed: the full local CI command, the native/emulator checks the change calls for, and the
+   corpus-dependent tests (`RealContentTest`, `RareHanTest`) with a sibling `learning-japanese` checkout. Without that checkout
+   they skip silently, so a local green run is not CI parity. Docs-only changes skip this step.
+4. CI passed on the exact head commit. CI runs only for pull requests and pushes to `main`, so push the branch and open a pull
+   request to get a run.
+
+A known baseline failure is acceptable in gates 3 and 4 only when all of these hold:
+- the same test fails on the latest `main` run;
+- an open issue tracks it (currently `RareHanTest`, #147);
+- the change does not touch it.
+
+Name that failure in the pull request and in the issue outcome.
+
+Then fast-forward the tested head onto an unchanged `main`, push `main`, delete the branch, and close the issue with the commit.
+If `main` moved in the meantime, rebase and rerun the gates. If a gate cannot pass, say which one is blocked and why. Do not merge,
+and do not leave the blocker unreported. Content-repository work follows that repository's own rules.
+
 ## Gotchas
 
 - **C2 shadow policy:** `docs/C2-POLICIES.md` records owner-approved `c7d0`, including the full
