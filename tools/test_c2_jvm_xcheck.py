@@ -83,6 +83,22 @@ class C2JvmXcheckTest(unittest.TestCase):
                     f.write("{not json")
                 broken = X.main([bad, "--android", d])
             self.assertEqual((missing, broken), (2, 2))
+            self.assertNotIn("absent", buf.getvalue())   # paths can name a private export
+
+    def test_existing_work_files_are_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as d:
+            world = os.path.join(d, "w.json")
+            with open(world, "w", encoding="utf-8") as f:
+                json.dump(self.world, f)
+            work = os.path.join(d, "work")
+            os.mkdir(work)
+            keep = os.path.join(work, "c2_in.jsonl")
+            with open(keep, "w", encoding="utf-8") as f:
+                f.write("keep\n")
+            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
+                X.main([world, "--android", d, "--work", work, "--allow-repo-output"])
+            with open(keep, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "keep\n")
 
     def test_jvm_failure_does_not_echo_child_output(self):
         real = X.subprocess.run

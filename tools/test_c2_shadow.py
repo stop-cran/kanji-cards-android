@@ -18,6 +18,23 @@ def bits(x: float) -> str:
     return "0x%016x" % struct.unpack(">Q", struct.pack(">d", x))[0]
 
 
+class Cli(unittest.TestCase):
+    def test_output_never_replaces_its_input_or_an_existing_file(self):
+        import contextlib
+        import io
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            inp = os.path.join(d, "rows.jsonl")
+            with open(inp, "w", encoding="utf-8") as f:
+                f.write("keep\n")
+            for out in (inp, os.path.join(d, ".", "rows.jsonl")):
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    c.main(["--in", inp, "--out", out])
+            with open(inp, encoding="utf-8") as f:
+                self.assertEqual(f.read(), "keep\n")
+
+
 class Arithmetic(unittest.TestCase):
     def test_seed_and_fuzz_vectors(self):
         self.assertEqual(c.seed("synthetic0", "CounterChoose", 2), -1602349800)

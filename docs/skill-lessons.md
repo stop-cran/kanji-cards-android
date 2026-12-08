@@ -126,3 +126,55 @@ entry. Later effect: unknown.
 - **Evidence**: tests `test_unvalidated_values_are_not_echoed`,
   `test_payload_and_sequence_violations_are_codes_not_values`, `test_jvm_failure_does_not_echo_child_output`,
   `test_outputs_refuse_overwrites_and_the_repository`.
+
+## 2026-12-09 learning-timeline-experiment: final pre-merge review of b5b519f
+
+Two read-only nested reviews of commit b5b519f with synthetic probes: the C2 tools, and the timeline simulator with
+its exporter. Decision: accepted by the owner ("please reconcile all remaining reviews, continue review cycles until
+the PR is ready for merge"). Outcome: applied in the commit that adds this entry; each item has a regression test,
+and those for the simulator and exporter failed against b5b519f's code (except the guard, duplicate-name, probe,
+shadow-comparison and never-introducing tests, which were not shown to fail first). Later effect: unknown.
+
+### C2 tools
+
+- **Observed → expected → proposed**: `c2_export_check.py` passed a ledger without counts or with duplicate dates,
+  counted a duplicate concept row on another UTC date, attributed Grammar captures to Counters or another source,
+  pooled coverage of two sources, skipped invalid instants and unbound (`sessionId` null) rows, compared the UTC
+  truncation cutoff with a local ledger date, echoed `mv` values in stratum names and accepted booleans or floats
+  as integers; `c2_shadow.py --in X --out X` truncated its input; `c2_jvm_xcheck.py` echoed paths and overwrote
+  `--work` files. Expected: missing or ambiguous evidence is never clean, and output is safe to quote. Applied:
+  complete ledger schema, duplicates block every touched date, source/domain/`mv` attribution, per-(source, domain)
+  coverage, all instants validated, unbound rows fail, truncation against the UTC window, ordinal names, exact
+  integer types, refusal of existing outputs, fixed error codes.
+- **Evidence**: `tools/test_c2_export_check.py` (`test_incomplete_ledger_rows_are_failures_not_clean_dates`,
+  `test_duplicate_concept_row_is_a_failure_and_blocks_every_date_it_touches`,
+  `test_capture_must_match_its_review_and_concept`, `test_coverage_is_isolated_per_source`,
+  `test_every_covered_instant_is_validated`, `test_unbound_concept_and_attempt_rows_are_failures`,
+  `test_truncation_cutoff_is_compared_with_the_utc_window`,
+  `test_valid_payload_values_are_not_echoed_in_strata_names`, `test_numeric_fields_need_exact_types`),
+  `test_c2_shadow.test_output_never_replaces_its_input_or_an_existing_file`,
+  `test_c2_jvm_xcheck.test_existing_work_files_are_not_overwritten`.
+
+### Timeline simulator and exporter
+
+- **Observed → expected → proposed**: a junction into the work tree passed the output guard (privacy blocker);
+  the cutoff day's earlier introductions did not consume its allowance; a delayed session ran before an earlier
+  external charge; retention probes used states after later answers; concept evidence stayed cached past its
+  21-day window; Hard answers were replayed as Good; excluded items (kana-only `WordReading`, deleted counters)
+  returned as active reviews; the Counters group was silently All; a never-introducing section reported gap 0;
+  C2 qualification ignored D+1; the shadow comparison also removed an applied c7d0 arm; nested policy keys were
+  not validated; duplicate policy names overwrote timelines; timelines omitted confirmations; scopes were checked
+  after malformed content; DST transitions were found to the hour; world bytes depended on `PYTHONHASHSEED`.
+  Expected: an app-equivalent, chronological and reproducible model. Applied: engine version `ltsim-4` with each
+  fix; `counter_group` disclosed in the world; `never_intro` metric and gaps from the first simulated day.
+- **Evidence**: `tools/test_learning_timeline.py` (`test_guard_follows_junctions_into_the_work_tree`,
+  `test_cutoff_day_charges_consume_the_first_days_allowance`, `test_external_charges_precede_a_delayed_session`,
+  `test_fallback_keeps_excluded_states_out_of_active_decks`, `test_world_discloses_the_assumed_counter_group`,
+  `test_evidence_expires_by_instant_within_a_day`, `test_probes_use_the_state_at_the_probe_instant`,
+  `test_shadow_comparison_keeps_an_applied_c7d0_arm`, `test_nested_policy_keys_and_values_are_validated`,
+  `test_hard_grades_use_fsrs_hard_factors`, `test_never_introducing_section_is_flagged`,
+  `test_exact_dst_transition_instant` (needs `tzdata`), `test_duplicate_policy_names_are_rejected`,
+  `test_timelines_list_unrecorded_confirmations`, `test_scopes_are_validated_before_content_is_read`,
+  `test_world_bytes_do_not_depend_on_the_hash_seed`).
+- **Caveat**: ltsim-4 changes baselines (Hard grades, cutoff-day charges, event order); earlier results are not
+  comparable. The Counters group remains an assumption until the export records it.

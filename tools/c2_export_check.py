@@ -9,9 +9,15 @@ item IDs or dates, so its output may be quoted for a private learner export. It 
   first exported event);
 - every `shadow_concept` and `shadow_capture` payload against §9.1/§9.2 (exact key set, types, ranges, nulls that
   are checkable without replay) and the byte bounds of §9.3 (payload <= 384 B, compact row <= 682/683 B);
-- coverage (§10.1): one admitted `shadow_concept` per Grammar/Counters review with grade >= 2, none for Again;
+- coverage (§10.1): one admitted `shadow_concept` per Grammar/Counters review with grade >= 2, none for Again; a
+  review with several rows is a failure, none of its rows is evaluable and every UTC date they touch is blocked;
+  coverage is kept per (review source, domain);
 - sequencing (§10.2): `session_start` < `shadow_capture` < answers in each session, and each `shadow_concept` is
-  `answered_attempt.seq + 1` with the same `reviewLogId`;
+  `answered_attempt.seq + 1` with the same `reviewLogId`; a concept or attempt without a `sessionId` is a failure;
+- attribution: the session's capture must match its review's `sourceId` (unless the capture source is null) and
+  domain, and the concept row's `mv`; otherwise the row is a failure and never evaluable;
+- the ledger: every date row needs a boolean/count `zc` and count `of`/`late`; an invalid or repeated date is a
+  failure and never clean;
 - the MODELLED-from-export qualification of §10.4/O6 per stratum (source, domain, pv, mv, fz, fc).
 
 Conditions that need content/link replay (§3.4 links, the G2 gate) are NOT checked here; the qualification it prints
@@ -20,11 +26,13 @@ and rows failing their own checks, are counted as failures and are never evaluab
 `fail`. Only validated values (app event kinds, integer format version, checked stratum fields) are printed; anything
 else is reported as `other`/`invalid`. Exit codes: 0 no check failures (status pass_upper_bound or fail), 1 check
 failures, 3 inconclusive (no recognised ledger, no evaluable rows, or truncation that removed every window which
-could have qualified), 2 usage. Strata are printed as ordinals `s1..sN` plus their validated fields; the source is
-only `known_source`/`null_source`, and two sources stay separate strata. Since the UTC switch (#165 comment
+could have qualified), 2 usage. Strata are printed as ordinals `s1..sN` with `pv`/`mv` ordinals (`p1`, `m1`,
+`null_mv`) and the fixed enum fields; the source is only `known_source`/`null_source`, and two sources stay separate
+strata. Since the UTC switch (#165 comment
 7489844620) a null capture `tz` no longer blocks qualification. Qualification groups rows by the UTC date of their
 `atMs`, as C2 decisions do (`date_basis: utc`); the ledger records local dates, so the window [D-23, D+1] of a UTC date
-D requires clean ledger dates [D-24, D+2] (every local date a zone within +-14 h can map it to).
+D requires clean ledger dates [D-24, D+2] (every local date a zone within +-14 h can map it to). After truncation the
+window qualifies only if its UTC start (D-23 00:00) is at or after the first retained event's instant.
 
 ASSUMED LEDGER LAYOUT (confirm against the Phase B exporter): `scheduling_ledger.json` is an object
 `{"state": {"coverageStart": "YYYY-MM-DD"|null, "prunedThrough": ...|null}, "rows": [...]}` where each row is either a
@@ -76,7 +84,7 @@ def concept_errors(p: dict) -> list[str]:
         return ["concept.keys"]
     e = []
     row0 = p["bd"] is None
-    if p["sv"] != 1:
+    if not _int(p["sv"], 1, 1):
         e.append("concept.sv")
     if not (isinstance(p["pv"], str) and re.fullmatch(r"[a-z0-9]{4}", p["pv"])):
         e.append("concept.pv")
@@ -112,14 +120,14 @@ def concept_errors(p: dict) -> list[str]:
     if not row0:
         if not _int(p["dc"], 0, 36_499) or (p["dc"] != 0 and p["rs"] != "el"):
             e.append("concept.dc")
-        if p["da"] != 0:
+        if not _int(p["da"], 0, 0):
             e.append("concept.da")
         for k in ("b", "fb", "a", "fa"):
             if not _int(p[k], 1, 36_500, null=True):
                 e.append("concept." + k)
         if p["rs"] == "el" and None in (p["b"], p["fb"], p["a"], p["fa"]):
             e.append("concept.el_days")
-    if p["rf"] != 1300:
+    if not _int(p["rf"], 1300, 1300):
         e.append("concept.rf")
     if (p["rs"] == "tr") != row0:
         e.append("concept.row0_reason")
@@ -141,7 +149,7 @@ def capture_errors(p: dict) -> list[str]:
     if not isinstance(p, dict) or set(p) != set(CAPTURE_KEYS):
         return ["capture.keys"]
     e = []
-    if p["sv"] != 1:
+    if not _int(p["sv"], 1, 1):
         e.append("capture.sv")
     if p["dm"] not in ("g", "c"):
         e.append("capture.dm")
@@ -187,23 +195,42 @@ def _utc(ms) -> dt.date | None:
     return dt.datetime.fromtimestamp(ms / 1000, dt.timezone.utc).date()
 
 
-def ledger_index(ledger) -> tuple[dict, list, dict | None]:
-    """(date -> row, [(from, to)] gaps, state) from the ASSUMED layout; raises ValueError on another shape."""
+def _count(v) -> int:
+    """Sum of a (nested) count; invalid values count 0 here and are reported by `ledger_index`."""
+    if isinstance(v, dict):
+        return sum(_count(x) for x in v.values())
+    return v if _int(v, 0, 2**63 - 1) else 0
+
+
+def _counts_ok(v) -> bool:
+    """A nonnegative integer count, or a (nested) map of them."""
+    if isinstance(v, dict):
+        return all(_counts_ok(x) for x in v.values())
+    return _int(v, 0, 2**63 - 1)
+
+
+def ledger_index(ledger, F: Counter) -> tuple[dict, list, dict, set]:
+    """(date -> row, [(from, to)] gaps, state, unusable dates) from the ASSUMED layout; raises ValueError on another
+    shape. A date row without valid `zc`/`of`/`late`, or a date listed twice, is a failure and never clean."""
     if not isinstance(ledger, dict) or not isinstance(ledger.get("rows"), list) or not isinstance(ledger.get("state"), dict):
         raise ValueError("ledger layout")
-    dates, gaps = {}, []
+    dates, gaps, bad = {}, [], set()
     for r in ledger["rows"]:
         if "gap" in r:
             gaps.append((_day(r["gap"]["from"]), _day(r["gap"]["to"])))
+            continue
+        day = _day(r["date"])
+        zc = r.get("zc")
+        if not (isinstance(zc, bool) or _int(zc, 0, 2**31 - 1)) or not all(
+                k in r and _counts_ok(r[k]) for k in ("of", "late")):
+            F["ledger.row"] += 1
+            bad.add(day)
+        if day in dates:
+            F["ledger.duplicate_date"] += 1
+            bad.add(day)
         else:
-            dates[_day(r["date"])] = r
-    return dates, gaps, ledger["state"]
-
-
-def _count(v) -> int:
-    if isinstance(v, dict):
-        return sum(_count(x) for x in v.values())
-    return int(v or 0)
+            dates[day] = r
+    return dates, gaps, ledger["state"], bad
 
 
 def check(d: str) -> dict:
@@ -224,8 +251,8 @@ def check(d: str) -> dict:
             if not isinstance(tb, int) or first is None or first.get("id") != tb:
                 manifest_ok = False
             else:
-                complete_after = _utc(first.get("atMs"))
-                if complete_after is None:
+                complete_after = first.get("atMs")      # instant: earlier events on its UTC date may be missing
+                if _utc(complete_after) is None:
                     manifest_ok = False
         elif "truncatedBeforeId" in man:
             manifest_ok = False
@@ -255,7 +282,7 @@ def check(d: str) -> dict:
             errs = concept_errors(e.get("payload")) if k == "shadow_concept" else capture_errors(e.get("payload"))
             for c in errs:
                 F[c] += 1
-            if e.get("payloadVersion") != 2:
+            if not (type(e.get("payloadVersion")) is int and e["payloadVersion"] == 2):
                 F[k + ".payload_version"] += 1
                 errs = errs + ["version"]
             if errs:
@@ -269,19 +296,34 @@ def check(d: str) -> dict:
     # Coverage §10.1 and pair sequencing §10.2.
     covered = [r for r in logs.values() if r.get("stack") in DOMAIN and r.get("grade", 0) >= 2]
     missing = sum(1 for r in covered if len(concept_by_log.get(r["id"], [])) == 0)
-    dup = sum(1 for r in covered if len(concept_by_log.get(r["id"], [])) > 1)
+    # A review with several rows is a failure; none of its rows is evaluable and every date they touch is blocked.
+    dup_ids = {r["id"] for r in covered if len(concept_by_log.get(r["id"], [])) > 1}
     again = sum(1 for lid, rows in concept_by_log.items()
                 if lid is not None and (lid not in logs or logs[lid].get("grade", 0) < 2 or logs[lid].get("stack") not in DOMAIN))
-    out["coverage"] = {"covered_reviews": len(covered), "missing": missing, "duplicate": dup, "uncovered_kind_rows": again}
+    out["coverage"] = {"covered_reviews": len(covered), "missing": missing, "duplicate": len(dup_ids),
+                       "uncovered_kind_rows": again}
+    if dup_ids:
+        F["coverage.duplicate"] += len(dup_ids)
     if again:
         F["coverage.unexpected_row"] += again
-    pair_bad = 0
+    pair_bad = unbound = 0
     for lid, rows in concept_by_log.items():
         a = attempt_by_log.get(lid)
         if a is None or any(r.get("seq") != a.get("seq", -2) + 1 or r.get("sessionId") != a.get("sessionId") for r in rows):
             pair_bad += 1
+        if any(r.get("sessionId") is None for r in rows) or (a is not None and a.get("sessionId") is None):
+            unbound += 1
     if pair_bad:
         F["sequence.pair"] += pair_bad
+    if unbound:
+        F["sequence.unbound"] += unbound
+    for r in covered:
+        if _utc(r.get("atMs")) is None:
+            F["review_log.at_ms"] += 1
+    for rows in concept_by_log.values():
+        for r in rows:
+            if _utc(r.get("atMs")) is None:
+                F["shadow_concept.at_ms"] += 1
     order_bad = 0
     capture_of = {}      # session -> its single valid capture, admitted after session_start and before any answer
     for sid, rows in per_session.items():
@@ -300,10 +342,30 @@ def check(d: str) -> dict:
     if order_bad:
         F["sequence.session"] += order_bad
 
+    # Attribution: a capture must describe the review it scores (source, domain) and the row's mapping version.
+    attributed = []
+    for lid, rows in concept_by_log.items():
+        review = logs.get(lid)
+        if lid in dup_ids or review is None:
+            continue
+        for r in rows:
+            cap = capture_of.get(r.get("sessionId"))
+            day = _utc(r.get("atMs"))
+            if cap is None or id(r) in invalid_rows or day is None:     # failures above; never evaluable or named
+                continue
+            p = r["payload"]
+            if (cap.get("dm") != DOMAIN.get(review.get("stack")) or cap.get("mv") != p.get("mv")
+                    or not isinstance(review.get("sourceId"), str)
+                    or (cap.get("src") is not None and cap.get("src") != review["sourceId"])):
+                F["attribution.mismatch"] += 1
+                continue
+            S = (review["sourceId"], cap["dm"], p["pv"], p["mv"], cap["fz"], cap["fc"], cap["src"] is not None)
+            attributed.append((S, day, p))
+
     # Qualification §10.4 / O6 per stratum.
     out["qualification"] = {}
     try:
-        dates, gaps, state = ledger_index(ledger)
+        dates, gaps, state, bad_dates = ledger_index(ledger, F)
     except (ValueError, KeyError, TypeError):
         out["ledger"] = "missing_or_unrecognised"
         out["qualification_status"] = "inconclusive"
@@ -323,57 +385,54 @@ def check(d: str) -> dict:
 
     def clean(day: dt.date) -> bool:
         r = dates.get(day)
-        if r is None or any(a <= day <= b for a, b in gaps):
+        if r is None or day in bad_dates or any(a <= day <= b for a, b in gaps):
             return False
         return not (_count(r.get("of")) or r.get("zc") or _count(r.get("late")))
 
     strata: dict = defaultdict(lambda: defaultdict(list))
     ck_days: dict = defaultdict(set)
-    for lid, rows in concept_by_log.items():
-        for r in rows:
-            cap = capture_of.get(r.get("sessionId"))
-            if cap is None or id(r) in invalid_rows:     # failures above; never evaluable or named
-                continue
-            p = r["payload"]
-            S = (cap.get("src"), cap.get("dm"), p.get("pv"), p.get("mv"), cap.get("fz"), cap.get("fc"))
-            day = _utc(r.get("atMs"))
-            if day is None:
-                F["shadow_concept.at_ms"] += 1
-                continue
-            if p.get("rs") == "ck":
-                ck_days[S].add(day)
-            ev = (p.get("bd") is not None and p.get("rs") not in ("tr", "pm", "ck") and p.get("st") not in ("v", "u", "a")
-                  and p.get("nx") == 0)
-            if ev:
-                strata[S][day].append(p)
+    for S, day, p in attributed:
+        if p.get("rs") == "ck":
+            ck_days[S].add(day)
+        ev = (p.get("bd") is not None and p.get("rs") not in ("tr", "pm", "ck") and p.get("st") not in ("v", "u", "a")
+              and p.get("nx") == 0)
+        if ev:
+            strata[S][day].append(p)
+    # Coverage is per (source, domain): a gap in one source never blocks another.
     covered_days: dict = defaultdict(lambda: defaultdict(lambda: [0, 0]))
     for r in covered:
-        lid = r["id"]
-        rows = concept_by_log.get(lid, [])
-        if rows:
-            day = _utc(rows[0].get("atMs"))
-            if day is not None:
-                covered_days[DOMAIN[r["stack"]]][day][1 if len(rows) == 1 else 0] += 1
-        # A covered review without its row blocks the UTC date of its answer instant.
+        src = r.get("sourceId") if isinstance(r.get("sourceId"), str) else None
+        key = (src, DOMAIN[r["stack"]])
+        rows = concept_by_log.get(r["id"], [])
+        if r["id"] in dup_ids:
+            instants = [x.get("atMs") for x in rows]
         else:
-            day = _utc(r.get("atMs"))
-            if day is None:
-                F["review_log.at_ms"] += 1
-            else:
-                covered_days[DOMAIN[r["stack"]]][day][0] += 1
+            # A covered review without its row blocks the UTC date of its answer instant.
+            instants = [rows[0].get("atMs") if rows else r.get("atMs")]
+        for at in instants:
+            day = _utc(at)
+            if day is not None:
+                covered_days[key][day][1 if len(rows) == 1 else 0] += 1
     status = "fail"
-    # Strata are named by ordinal plus validated fields; the source itself is never printed. The ordinal follows a
-    # sort of the full key, so two sources with equal dm/pv/mv/fz/fc stay separate.
-    for n, S in enumerate(sorted(strata, key=lambda s: tuple("" if x is None else str(x) for x in s)), 1):
+    # Strata are named by ordinals plus fixed enum fields; the source, pv and mv values are never printed. The
+    # ordinal follows a sort of the full key, so two sources with equal dm/pv/mv/fz/fc stay separate.
+    order = sorted(strata, key=lambda s: tuple("" if x is None else str(x) for x in s))
+    pvs = sorted({S[2] for S in order})
+    mvs = sorted({S[3] for S in order if S[3] is not None})
+    for n, S in enumerate(order, 1):
         by_day = strata[S]
         q = []
         for D in sorted(by_day):
             # D is a UTC date; the ledger's rows are local dates. Any zone within +-14 h maps the UTC window
             # [D-23, D+1] into local dates [D-24, D+2], so all of those must be clean (conservative).
             window = [D + dt.timedelta(days=k) for k in range(-24, 3)]
-            ok = (covered_days[S[1]][D][0] == 0 and all(clean(x) for x in window) and D not in ck_days[S]
+            utc_start = int(dt.datetime(*(D - dt.timedelta(days=23)).timetuple()[:3], tzinfo=dt.timezone.utc)
+                            .timestamp() * 1000)
+            # Truncation is an instant: the UTC window [D-23, D+1] is complete only if it starts at or after the
+            # first retained event (the local ledger dates are checked against coverageStart/prunedThrough).
+            ok = (covered_days[(S[0], S[1])][D][0] == 0 and all(clean(x) for x in window) and D not in ck_days[S]
                   and cs is not None and window[0] >= cs and (pt is None or pt < window[0])
-                  and manifest_ok and (complete_after is None or window[0] > complete_after))
+                  and manifest_ok and (complete_after is None or utc_start >= complete_after))
             if ok:
                 q.append(D)
         rows_q = sum(len(by_day[D]) for D in q)
@@ -384,7 +443,9 @@ def check(d: str) -> dict:
             best = max(best, run)
         o6a = len(q) >= O6_DATES and rows_q >= O6_ROWS and el_q >= O6_EL
         o6b = best >= O6_DATES and rows_q >= O6_ROWS and el_q >= O6_EL
-        name = "s%d|%s|%s|%s|%s|%s|%s" % (n, S[1], S[2], S[3], S[4], S[5], "known_source" if S[0] else "null_source")
+        mv = "m%d" % (mvs.index(S[3]) + 1) if S[3] is not None else "null_mv"
+        name = "s%d|%s|p%d|%s|%s|%s|%s" % (n, S[1], pvs.index(S[2]) + 1, mv, S[4], S[5],
+                                           "known_source" if S[6] else "null_source")
         out["qualification"][name] = {"evaluable_dates": len(by_day), "qualifying_dates": len(q),
                                       "longest_run": best, "evaluable_rows": rows_q, "el_rows": el_q,
                                       "o6a_upper_bound": o6a, "o6b_upper_bound": o6b}

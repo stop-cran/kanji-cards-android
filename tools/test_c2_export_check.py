@@ -28,8 +28,8 @@ def capture():
             "mv": "m1", "fz": "f1", "fc": "c1", "tz": "2026a", "ar": 1, "br": "main"}
 
 
-def build(days=30, per_day=8, el_every=4, drop=None, truncated=False):
-    logs, events, nid = [], [], [0]
+def build(days=30, per_day=8, el_every=4, drop=None, truncated=False, src="stop-cran/learning-japanese", base=0):
+    logs, events, nid = [], [], [base]
 
     def ev(kind, sid, seq, day, at, payload, lid=None, pv=2):
         nid[0] += 1
@@ -37,18 +37,18 @@ def build(days=30, per_day=8, el_every=4, drop=None, truncated=False):
                        "atMs": at, "localDate": day.isoformat(), "zone": "UTC", "kind": kind,
                        "payloadVersion": pv, "payload": payload})
 
-    lid = 0
+    lid = base
     for d in range(days):
         day = DAY0 + dt.timedelta(days=d)
-        sid = "00000000-0000-0000-0000-%012d" % d
+        sid = "00000000-0000-0000-%04d-%012d" % (base // 100000, d)
         at = MS0 + d * 86400000
         ev("session_start", sid, 0, day, at, {}, pv=1)
-        ev("shadow_capture", sid, 1, day, at, capture())
+        ev("shadow_capture", sid, 1, day, at, dict(capture(), src=src))
         seq = 2
         for i in range(per_day):
             lid += 1
             logs.append({"id": lid, "atMs": at + i, "grade": 3, "stack": "grammar", "mode": "Grammar",
-                         "sessionId": sid, "sourceId": "stop-cran/learning-japanese", "kanji": "x"})
+                         "sessionId": sid, "sourceId": src, "kanji": "x"})
             ev("answered_attempt", sid, seq, day, at + i, {}, lid=lid, pv=1)
             if drop != lid:
                 ev("shadow_concept", sid, seq + 1, day, at + i, concept("el" if i % el_every == 0 else "ne",
@@ -133,9 +133,13 @@ class ExportCheckTest(unittest.TestCase):
     def test_distinct_sources_are_distinct_strata_without_naming_them(self):
         # Review D: two sources with equal dm/pv/mv overwrote one output entry, hiding a passing or failing stratum.
         b = build(days=40)
+        late = {"00000000-0000-0000-0000-%012d" % d for d in range(30, 40)}
         for e in b["scheduling_events.json"]:
-            if e["kind"] == "shadow_capture" and e["localDate"] >= (DAY0 + dt.timedelta(days=30)).isoformat():
+            if e["kind"] == "shadow_capture" and e["sessionId"] in late:
                 e["payload"]["src"] = "SYNTHETIC_PRIVATE_MARKER/other"
+        for r in b["review_log.json"]:
+            if r["sessionId"] in late:
+                r["sourceId"] = "SYNTHETIC_PRIVATE_MARKER/other"
         r = run(b)
         self.assertEqual(len(r["qualification"]), 2)
         self.assertEqual(sorted(q["evaluable_dates"] for q in r["qualification"].values()), [10, 30])
@@ -225,6 +229,102 @@ class ExportCheckTest(unittest.TestCase):
         self.assertNotIn("secret", text)
         self.assertEqual(r["format_version"], "invalid")
         self.assertIn("other", r["by_kind"])
+
+    # Final review cycle (PR #167): evidence that is missing, duplicated, misattributed or unbound must never pass.
+
+    def test_incomplete_ledger_rows_are_failures_not_clean_dates(self):
+        b = build()
+        for row in b["scheduling_ledger.json"]["rows"]:
+            for k in ("of", "zc", "late"):
+                del row[k]
+        r = run(b)
+        self.assertIn("ledger.row", r["failures"])
+        self.assertNotEqual(r["qualification_status"], "pass_upper_bound")
+        b = build()
+        rows = b["scheduling_ledger.json"]["rows"]
+        rows.insert(0, dict(rows[30 + 10], zc=True))   # a dirty duplicate of local day 10, listed first
+        r = run(b)
+        self.assertIn("ledger.duplicate_date", r["failures"])
+        self.assertNotEqual(r["qualification_status"], "pass_upper_bound")
+
+    def test_duplicate_concept_row_is_a_failure_and_blocks_every_date_it_touches(self):
+        b = build()
+        evs = b["scheduling_events.json"]
+        first = next(e for e in evs if e["kind"] == "shadow_concept" and e["localDate"] == (DAY0 + dt.timedelta(days=5)).isoformat())
+        evs.append(dict(first, id=10**6, atMs=first["atMs"] + 86400000))
+        r = run(b)
+        self.assertEqual(r["failures"].get("coverage.duplicate"), 1)
+        self.assertEqual(r["qualification_status"], "fail")
+        (q,) = r["qualification"].values()
+        self.assertEqual(q["qualifying_dates"], 28)
+        self.assertEqual(q["evaluable_rows"], 224)
+
+    def test_capture_must_match_its_review_and_concept(self):
+        for name, edit in (("domain", lambda e: e["payload"].update(dm="c")),
+                           ("source", lambda e: e["payload"].update(src="other/source")),
+                           ("mapping", lambda e: e["payload"].update(mv="m2"))):
+            b = build()
+            for e in b["scheduling_events.json"]:
+                if e["kind"] == "shadow_capture":
+                    edit(e)
+            r = run(b)
+            self.assertIn("attribution.mismatch", r["failures"], name)
+            self.assertEqual(r["qualification"], {}, name)
+            self.assertEqual(r["qualification_status"], "inconclusive", name)
+
+    def test_coverage_is_isolated_per_source(self):
+        a, b = build(drop=5), build(src="other/source", base=100000)
+        merged = {k: a[k] + b[k] for k in ("review_log.json", "scheduling_events.json")}
+        r = run(dict(a, **merged))
+        self.assertEqual(sorted(q["qualifying_dates"] for q in r["qualification"].values()), [29, 30])
+
+    def test_every_covered_instant_is_validated(self):
+        b = build(days=2)
+        b["review_log.json"][0]["atMs"] = "SYNTHETIC_PRIVATE_MARKER"
+        r = run(b)
+        self.assertEqual(r["failures"].get("review_log.at_ms"), 1)
+        b = build(days=2)
+        del b["scheduling_ledger.json"]
+        next(e for e in b["scheduling_events.json"] if e["kind"] == "shadow_concept")["atMs"] = None
+        r = run(b)
+        self.assertEqual(r["failures"].get("shadow_concept.at_ms"), 1)
+
+    def test_unbound_concept_and_attempt_rows_are_failures(self):
+        b = build()
+        evs = b["scheduling_events.json"]
+        i = next(i for i, e in enumerate(evs) if e["kind"] == "shadow_concept")
+        evs[i]["sessionId"] = evs[i - 1]["sessionId"] = None
+        r = run(b)
+        self.assertEqual(r["failures"].get("sequence.unbound"), 1)
+        self.assertEqual(r["qualification_status"], "fail")
+
+    def test_truncation_cutoff_is_compared_with_the_utc_window(self):
+        # The first retained event is on UTC day 0: the UTC window [D-23, D+1] is complete from D = 24 on.
+        b = build(truncated=True)
+        b["export_manifest.json"]["truncatedBeforeId"] = b["scheduling_events.json"][0]["id"]
+        for e in b["scheduling_events.json"]:
+            e["atMs"] += 12 * 3600000
+        (q,) = run(b)["qualification"].values()
+        self.assertEqual(q["qualifying_dates"], 6)
+
+    def test_valid_payload_values_are_not_echoed_in_strata_names(self):
+        b = build(days=2)
+        for e in b["scheduling_events.json"]:
+            if e["kind"] in ("shadow_concept", "shadow_capture"):
+                e["payload"]["mv"] = "secret"
+                if e["kind"] == "shadow_concept":
+                    e["payload"]["pv"] = "s3cr"
+        text = json.dumps(run(b), default=str)
+        self.assertNotIn("secret", text)
+        self.assertNotIn("s3cr", text)
+
+    def test_numeric_fields_need_exact_types(self):
+        for k, v in (("sv", True), ("da", False), ("rf", 1300.0)):
+            self.assertIn("concept." + k, C.concept_errors(dict(concept(), **{k: v})), k)
+        self.assertIn("capture.sv", C.capture_errors(dict(capture(), sv=True)))
+        b = build(days=1)
+        next(e for e in b["scheduling_events.json"] if e["kind"] == "shadow_concept")["payloadVersion"] = 2.0
+        self.assertIn("shadow_concept.payload_version", run(b)["failures"])
 
     def test_exit_codes(self):
         with tempfile.TemporaryDirectory() as d:

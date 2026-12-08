@@ -165,10 +165,12 @@ def main(argv=None) -> int:
             world = json.load(f)
         policy = L.merged(dict(load_policy(a.policy), c7d0={"arm": a.arm, "legacy_verified": a.legacy_verified}))
     except (OSError, ValueError) as e:      # JSON decode messages give positions, never document text
-        print(f"FAILED: cannot use world or policy: {type(e).__name__}: {e}")
+        print(f"FAILED: cannot use world or policy: {type(e).__name__}")   # messages can quote a private path
         return 2
     if a.work:
-        L.guard_output(os.path.join(a.work, "c2_in.jsonl"), overwrite=True, allow_repo=a.allow_repo_output)
+        for name in ("c2_in.jsonl", "c2_out.jsonl"):
+            # A stale c2_out.jsonl would also be read back as if the JVM had just written it.
+            L.guard_output(os.path.join(a.work, name), allow_repo=a.allow_repo_output)
     zone = None if a.zone == "null" else a.zone
     pairs = capture(world, policy, a.seeds)
     if not pairs:

@@ -34,7 +34,8 @@ The C2/c7d0 sections further down are needed only when the candidate involves C2
    ```
 
 2. Tools green and a synthetic dry run (no learner data). Every run uses a fresh directory; the tools refuse to
-   overwrite a file (`--overwrite`) or to write inside a Git work tree (`--allow-repo-output`, synthetic only).
+   overwrite a file (`--overwrite`) or to write inside a Git work tree (`--allow-repo-output`, synthetic only); the
+   check resolves junctions and symbolic links first, so a link into the repository is refused too.
 
    ```powershell
    $env:PYTHONIOENCODING = 'utf-8'; $env:PYTHONDONTWRITEBYTECODE = '1'; cd tools
@@ -50,11 +51,13 @@ The C2/c7d0 sections further down are needed only when the candidate involves C2
 
    Without a private export, stop here: the result is a harness check, never a policy verdict (all fixture fits
    are `sparse`, so every fixture comparison is inconclusive by rule).
-3. Private run: repeat the last three commands on the unzipped export, with outputs in a new directory under the
-   session's private files directory ("Privacy"). Pass the learner's zone, `--tz <IANA zone>` or the true
+3. Private run: export, simulate and write timelines from the unzipped export, with every output in a new directory
+   under the session's private files directory ("Privacy"), for example
+   `python learning_timeline_export.py <export> <content> <private>\world.json --tz <IANA zone>`, then the
+   simulator command above with `<private>\world.json` and `--timeline <private>\tl`. Pass the learner's zone, `--tz <IANA zone>` or the true
    `--utc-offset-min N`; offset 0 is for the fixture only (the release hour and local days depend on it: on the
-   fixture, P2's `grammar.held_share` delta is +0.367 at offset 0 and 0 at +540). Check the exporter's provenance
-   line and its `answer fit` lines ("Tools").
+   fixture, P2's `grammar.held_share` delta is +0.367 at offset 0 and 0 at +540). Check the exporter's provenance,
+   `counter group` and `answer fit` lines ("Tools").
 4. Sanity check, sensitivities, timelines and the report ("Procedure", steps 2 and 4–7).
 5. If the candidate involves c7d0 (C2), cross-check the Python reference against the production evaluator
    (`c2_jvm_xcheck.py`, see "c7d0 reference evaluator and export checker").
@@ -131,12 +134,22 @@ for more jobs.
     `words-onomatopoeia` by tag), Grammar new items follow `grammarNew:<repo>` (cumulative level,
     `unclassified`, default `all`) and Counters follow `counterScope:<repo>` (default N5). An unknown Words stack
     or Grammar scope raises before any content is read, so even an empty content checkout cannot hide it; an
-    unknown `counterScope` value falls back to N5, as the app's Settings do.
+    unknown `counterScope` value falls back to N5, as the app's Settings do. The Counters Home group filter
+    (Everyday/Time/All) is UI saved state only, not in the export: the world models All and records that
+    assumption in `counter_group` (printed by the exporter). A learner known to use a narrower group makes
+    Counter comparisons inconclusive.
+  - Started items the modelled content selection misses stay review-only, except items the app excludes:
+    kana-only `WordReading` words and Counter cards no longer in the content keep their state but are never served.
+  - History rows carry the logged grade (1..4); answer fits replay it with FSRS-5's Hard/Easy factors (`W[15]`,
+    `W[16]`). The cutoff day's earlier charged introductions, external ones included, are in `charged_today` and
+    consume that day's allowance in the simulation.
+  - The world is written with sorted keys and sorted iteration, so its bytes do not depend on `PYTHONHASHSEED`.
   - Replayed external charges (Listening, Listening tasks, Reading) use the app's shared-introduction key: one
     Reading text answered in two modes charges once.
   - Local days and the 18:00 release hour need the learner's zone, which the export does not contain. `--tz`
     (IANA name; needs Python's `zoneinfo` data, on Windows `pip install tzdata` in a private environment) models DST
-    transitions per hour; otherwise one fixed offset is used (`--utc-offset-min`, else this machine's) and the
+    transitions at their exact instants (an hourly scan, then bisection to the second, so half-hour transitions such
+    as Lord Howe's are not delayed); otherwise one fixed offset is used (`--utc-offset-min`, else this machine's) and the
     exporter prints a disclosure. State which one you used.
   - `fit_answers` reports `fit` per answer group: `ok`, `sparse` (fewer than 30 observations), `unstable` (the
     Newton fit did not converge in step and gradient, produced a non-finite value or a coefficient beyond ±20) or
@@ -177,7 +190,13 @@ for more jobs.
 - The baseline differs from the #160 baseline by design: #160 replayed or proxied other sections' allowance use,
   while all four allowance sections are now modelled. Compare policies only within one world and engine version
   (`POLICY_VERSION`, printed in the CLI header; ltsim-3 changed the session clock, allowance rounding, Reading
-  charges, the cutoff and Words levels, so earlier baselines are not comparable).
+  charges, the cutoff and Words levels; ltsim-4 replays Hard grades, seeds the cutoff day's charges, processes
+  external charges and probes in time order between answers, expires concept evidence by instant and requires
+  D+1 for C2 qualification, so earlier baselines are not comparable).
+- Event order: external charges and retention probes are processed in time order before each session start and
+  before each answer (externals first on ties), so a session delayed by its predecessor sees every earlier charge and
+  a probe never sees a later answer. Concept evidence is cached per local day but expires at the instant its oldest
+  answer leaves the 21-day window.
 
 ## Policy keys
 
@@ -185,8 +204,10 @@ Every key has an explicit default in `DEFAULT_POLICY` (including `"advance": fal
 the nested keys too: missing P1/P2 parameters from `P2_DEFAULTS` (`share` 0.2, `release_hour` 18, `d0` 4,
 `protect` null, `floor` 0); `deferral` needs `section` and `hours` and defaults `override` 0.5 and
 `max_late_days` null; `c7d0` defaults to `{"arm": "shadow", "legacy_verified": false}`, and `"arm": "applied"`
-requires `"fuzz": true`. Unknown keys, unknown `protect` sections and unsound combinations raise. Record the merged
-policy (the CLI prints it after `##`), not the input.
+requires `"fuzz": true`. `evidence` accepts only `E` and `D` (missing ones keep their defaults), `c2_shadow` needs
+exactly `E`, `D`, `m` and `addcap`, and `concept` is null or `"C1"`. Unknown keys at any level, non-object nested
+values, unknown `protect` sections and unsound combinations raise. Record the merged
+policy (the CLI prints it after `##`), not the input. Duplicate policy names are rejected.
 
 - `allowance`: `{"policy": "P0"}` current; `P1` soft hold-back; `P2` deficit priority with `share`,
   `release_hour`, `d0`. Before `release_hour` (local time), an ordinary session in section S holds, for every
@@ -235,7 +256,8 @@ policy (the CLI prints it after `##`), not the input.
   `applied` requires it, because `dc` is computed from fuzzed intervals and an unfuzzed run would move dues by a
   different amount than the reported `dc`.
   Metrics: status/reason distributions, mean `dc`/`ef`, `concept_repeat`, modelled qualification (`qual_dates`,
-  `eval_rows`, `eval_el`, `o6_day`; the model has no ledger gaps, overflow or zone changes, so it is an upper
+  `eval_rows`, `eval_el`, `o6_day`; a date qualifies only when its UTC window through D+1 lies inside the modelled
+  run; the model has no ledger gaps, overflow or zone changes, so it is an upper
   bound), and telemetry events/bytes per day with a session, against the 40 000-event retention. The bytes count
   `shadow_capture`, `shadow_concept` and `session_start` rows only, not `answered_attempt`: a lower bound.
   C2 decision dates are UTC dates and spacing is elapsed time (>= 24 h), never the learner's local day (owner
@@ -266,6 +288,12 @@ policy (the CLI prints it after `##`), not the input.
     external charges; `lapse_exp` is Σ(1 − p) over review answers at least one day after the previous answer (an
     expected count, not FSRS lapses); `single_section_days` counts days on which exactly one modelled section
     introduced something (other sections may still have reviewed).
+  - `gap_mean`/`stale7_days`: a section's gaps run from its last introduction before the cutoff, or from the first
+    simulated session day when it has none, so complete starvation shows growing gaps rather than 0;
+    `never_intro` = 1 flags a section with no introduction before or during the run (observed: in the window).
+    A candidate that raises a section's `never_intro` fails the starvation check whatever its `gap_mean`.
+  - Timelines list same-session confirmations, which the app does not record, as `=label` at their position;
+    the session header counts recorded answers and confirmations separately.
   - Timelines mark `↔` when the same item ID was answered under a different state key within 48 h. Grammar Choose
     and Type share one key, and the prompt type is not recorded, so `↔` cannot show Grammar's mode repeats.
 - `advance`, `answers`, `ctau`, `attendance`, `cycles`: model assumptions; vary them as sensitivities, not as
@@ -292,18 +320,25 @@ policy (the CLI prints it after `##`), not the input.
   a checkout (for example a temporary `git worktree add --detach`) of the evaluator commit under test. It prints
   counts, failing fields, the first mismatching row index and the reason distribution only, so its output is safe
   to quote; exit 0 = no mismatch, 1 = mismatches, 2 = the run failed (unreadable world or policy, Gradle or JVM
-  failure). Run it with a non-UTC zone and with `null` to show the result does not depend on `zone`.
+  failure; the error names only its exception type, never a path). Run it with a non-UTC zone and with `null` to
+  show the result does not depend on `zone`. `c2_shadow.py` refuses an existing `--out` (including the input), and
+  `c2_jvm_xcheck.py --work DIR` refuses existing `c2_in.jsonl`/`c2_out.jsonl` and repository paths; use a fresh
+  private directory.
   `test_c2_jvm_xcheck` covers capture, conversion and the comparison rules without a JVM; the end-to-end
   comparison needs the JVM and is not part of the unit tests.
 - `tools/c2_export_check.py EXPORT_DIR [--json]` checks a format-10 export: the manifest (`eventsTruncated`,
   `truncatedBeforeId`), `shadow_capture`/`shadow_concept` payload ranges and byte bounds, one concept row per
-  covered Grammar/Counters review, pair and session sequencing, and per-stratum qualification from
-  `scheduling_ledger.json`. It prints aggregates, validated stratum fields and error codes only, never raw payload
-  values or source names (strata are numbered `s1..sN`), so its output is safe to quote. Qualification is an upper
+  covered Grammar/Counters review (duplicates block every date they touch), pair and session sequencing (rows
+  without a `sessionId` fail), attribution of each row to its review's source/domain and the capture's `mv`, ledger
+  row types (invalid or repeated dates are never clean), exact integer types, and per-source, per-domain
+  qualification from `scheduling_ledger.json`. It prints aggregates, enum fields, ordinals and fixed error codes
+  only, never raw payload values, source names or paths (strata are numbered `s1..sN`, with `p1`/`m1` ordinals for
+  `pv`/`mv`), so its output is safe to quote. Qualification is an upper
   bound (`replay_unchecked`): it does not replay decisions. It groups rows by the UTC date of their `atMs`
   (`date_basis: utc`); because the ledger records local dates, a UTC date D qualifies only if the ledger dates
   [D-24, D+2] are all clean (the UTC window [D-23, D+1] under any zone within ±14 h), and a row or covered
-  review without a valid instant is a check failure. Exit 0 = no check failure (status `pass_upper_bound` or `fail`), 1 = check
+  review without a valid instant is a check failure. After truncation, D qualifies only if its UTC window starts
+  at or after the first retained event. Exit 0 = no check failure (status `pass_upper_bound` or `fail`), 1 = check
   failures (never a pass), 3 = inconclusive (missing ledger, manifest failure, no evaluable rows, or truncation
   that removed the windows that could have qualified), 2 = usage. Run it on synthetic emulator exports first;
   on a learner export, keep the export private and quote only the aggregates. The ledger layout it reads

@@ -21,7 +21,8 @@ from typing import Any
 DAY_MS = 86_400_000
 NEVER = -10_000          # "never" day sentinel: a section that never introduced anything has an effectively infinite gap
 WORLD_FORMAT = "learning-timeline-world/1"
-POLICY_VERSION = "ltsim-3"     # ltsim-3: monotonic session clock, per-answer local day, half-up allowance, scoped counter reviews
+POLICY_VERSION = "ltsim-4"     # ltsim-4: Hard/Easy FSRS factors, cutoff-day charges, chronological externals/probes, instant evidence window, D+1 qualification
+# ltsim-3: monotonic session clock, per-answer local day, half-up allowance, scoped counter reviews
 
 try:
     import c2_shadow
@@ -51,7 +52,7 @@ def interval_days(s: float) -> int:
 
 
 def review(x: dict | None, g: int, t: float, cap: float | None, fuzz_seed: int | None = None) -> dict:
-    """One FSRS-5 update with grade 1 (Again) or 3 (Good); [cap] limits a new card's first success; [fuzz_seed] applies
+    """One FSRS-5 update with grade 1..4 (Again, Hard, Good, Easy); [cap] limits a new card's first success; [fuzz_seed] applies
     the app's f1 fuzz to the Review interval (None = unfuzzed)."""
     if x is None or x["phase"] == "New":
         s = max(W[g - 1], 0.1)
@@ -70,7 +71,8 @@ def review(x: dict | None, g: int, t: float, cap: float | None, fuzz_seed: int |
         elif g == 1:
             s2 = min(W[11] * d ** -W[12] * ((s + 1) ** W[13] - 1) * math.exp(W[14] * (1 - r)), s / math.exp(W[17] * W[18]))
         else:
-            s2 = s * (1 + math.exp(W[8]) * (11 - d) * s ** -W[9] * (math.exp(W[10] * (1 - r)) - 1))
+            bonus = W[15] if g == 2 else W[16] if g == 4 else 1.0      # FSRS-5 hard penalty / easy bonus
+            s2 = s * (1 + math.exp(W[8]) * (11 - d) * s ** -W[9] * (math.exp(W[10] * (1 - r)) - 1) * bonus)
         n = dict(x, s=s2, d=nd)
     lapse = g == 1 and x is not None and x["phase"] == "Review"
     n.update(last=t, reps=(x["reps"] if x else 0) + 1, lapses=(x["lapses"] if x else 0) + (1 if lapse else 0))
@@ -171,6 +173,24 @@ def merged(policy: dict | None) -> dict:
         raise ValueError("unknown policy keys: %r" % unknown)
     p = dict(DEFAULT_POLICY)
     p.update(policy or {})
+    nested = {"allowance": {"policy"} | set(P2_DEFAULTS), "deferral": {"section", "hours", "override", "max_late_days"},
+              "c7d0": {"arm", "legacy_verified"}, "c2_shadow": {"E", "D", "m", "addcap"}, "evidence": {"E", "D"}}
+    for k, allowed in nested.items():
+        v = p[k]
+        if v is None:
+            continue
+        if not isinstance(v, dict):
+            raise ValueError("%s must be an object or null: %r" % (k, v))
+        bad = sorted(set(v) - allowed)
+        if bad:
+            raise ValueError("unknown %s keys: %r" % (k, bad))
+    if p["allowance"] is None:
+        raise ValueError("allowance must be an object")
+    p["evidence"] = {**DEFAULT_POLICY["evidence"], **(p["evidence"] or {})}
+    if p["c2_shadow"] is not None and set(p["c2_shadow"]) != nested["c2_shadow"]:
+        raise ValueError("c2_shadow needs E, D, m and addcap: %r" % p["c2_shadow"])
+    if p["concept"] not in (None, "C1"):
+        raise ValueError("unknown concept policy: %r" % p["concept"])
     if p["allowance"].get("policy") not in ("P0", "P1", "P2"):
         raise ValueError("unknown allowance policy: %r" % p["allowance"].get("policy"))
     if p["allowance"]["policy"] != "P0":
@@ -196,8 +216,8 @@ def merged(policy: dict | None) -> dict:
 
 def guard_output(path: str, overwrite: bool = False, allow_repo: bool = False) -> None:
     """Refuse to overwrite a file or to write inside a Git work tree: outputs built from an export are private."""
-    full = os.path.abspath(path)
-    if os.path.exists(full) and not overwrite:
+    full = os.path.realpath(path)      # physical path: a junction or symlink into a work tree must not escape the check
+    if os.path.lexists(path) and not overwrite:
         raise SystemExit("refusing to overwrite %s (pass --overwrite)" % full)
     d = os.path.dirname(full)
     while not allow_repo:
@@ -227,8 +247,9 @@ class Evidence:
             return "none"
         today = self.day_of(now)
         ck = (concept, today, e_min, d_min)
-        if ck in self.cache:
-            return self.cache[ck]
+        hit = self.cache.get(ck)
+        if hit is not None and now - hit[1] <= 21 * DAY_MS:      # hit[1]: the oldest included answer (window by instant)
+            return hit[0]
         ev = [x for x in self.by.get(concept, []) if self.day_of(x[0]) < today and now - x[0] <= 21 * DAY_MS]
         if not ev:
             out = "none"
@@ -246,7 +267,7 @@ class Evidence:
                 items = {(k, i) for (d, k, i), ok in first.items() if ok}
                 days = {d for d, v in per_day.items() if all(v)}
                 out = "est" if len(items) >= e_min and len(days) >= d_min and acc >= 0.9 else "prog"
-        self.cache[ck] = out
+        self.cache[ck] = (out, min((x[0] for x in ev), default=math.inf))
         return out
 
 
@@ -265,6 +286,8 @@ class Sim:
         self.dues: list = sorted((x["due"], k) for k, x in self.state.items() if x["phase"] != "New")
         self.paid = set(world.get("paid_charges", []))
         self.charge_day: Counter = Counter()      # local day -> charged introductions (all sections + external)
+        # The cutoff day's earlier charges (sections and external reservations) already consumed part of its allowance.
+        self.charge_day[self.day(world["start_ms"])] += int(world.get("charged_today", 0))
         self.section_intro_day: dict[str, int] = dict(world.get("last_intro_day", {}))
         self.daily_reviews: Counter = Counter({int(k): v for k, v in world.get("daily_reviews", {}).items()})
         self.ev = Evidence(self.day)
@@ -302,7 +325,7 @@ class Sim:
             self.c7_nk[(self.section_of_key.get(key), c)].add(item)
         if self.c7 is not None:
             for h in sorted(world.get("history", []), key=lambda h: h["t"]):
-                self._c7_add(h["key"], h["item"], h["t"], 3 if h["ok"] else 1, h.get("prompt"),
+                self._c7_add(h["key"], h["item"], h["t"], h.get("grade", 3 if h["ok"] else 1), h.get("prompt"),
                              bool(self.c7.get("legacy_verified", False)))
 
     # ----- time -----
@@ -597,6 +620,7 @@ class Sim:
             bisect.insort(self.dues, (n["due"], k))
 
     def plan(self) -> list:
+        """Planned sessions (kind 1) and external charges (kind 0), sorted by (time, kind): externals first on ties."""
         cyc = self.w["cycle_days"] * DAY_MS
         ev = []
         for k in range(self.p["cycles"]):
@@ -607,13 +631,26 @@ class Sim:
         ev.sort(key=lambda e: (e[0], e[1]))
         return ev
 
+    def _advance(self, now: float) -> None:
+        """Process external charges and retention probes due at or before `now`, in time order (externals first on
+        ties), so a delayed session or a later answer sees every earlier charge and a probe sees no later answer."""
+        while (self._ext and self._ext[0][0] <= now) or (self._probes and self._probes[0] <= now):
+            if self._ext and (not self._probes or self._ext[0][0] <= self._probes[0]):
+                t, x = self._ext.pop(0)
+                self.charge_day[self.day(t)] += x["count"]
+            else:
+                t = self._probes.pop(0)
+                self.probes.append((t, self.probe(t)))
+
     def run(self) -> "Sim":
         e = self.p["evidence"]
         plan = self.plan()
         origin = self.w["start_ms"]
         horizon = origin + self.p["cycles"] * self.w["cycle_days"] * DAY_MS
         self.horizon = horizon
-        probes = [origin + k * PROBE_DAYS * DAY_MS for k in range(1, 1 + int((horizon - origin) // (PROBE_DAYS * DAY_MS)))]
+        self._probes = [origin + k * PROBE_DAYS * DAY_MS for k in range(1, 1 + int((horizon - origin) // (PROBE_DAYS * DAY_MS)))]
+        self._ext = [(t, x) for t, kind, x in plan if kind == 0]
+        plan = [(t, kind, x) for t, kind, x in plan if kind == 1]
         self.probe_cohort = {k for k, x in self.state.items() if started(x) and k[0] in self.deck_of_key}
         self.backlog_days: list = []     # (local day, {section: started items due at the day's first session})
         self.probes: list = []           # (probe time, {section: mean modelled P(correct) of the cutoff cohort})
@@ -621,14 +658,9 @@ class Sim:
         clock = 0                        # end of the previous session: a session never starts before it (cycled plans overlap)
         for si, (now, kind, s) in enumerate(plan):
             self.session_index = si
-            if kind == 1:
-                now = max(now, clock)
+            now = max(now, clock)
+            self._advance(now)
             today = self.day(now)
-            while probes and probes[0] <= now:
-                self.probes.append((probes[0], self.probe(probes.pop(0))))
-            if kind == 0:
-                self.charge_day[today] += s["count"]
-                continue
             if not self.backlog_days or self.backlog_days[-1][0] != today:
                 self.backlog_days.append((today, self.backlog(now)))
             start = now
@@ -651,8 +683,10 @@ class Sim:
             stage: dict[str, int] = {}
             answered = asked = 0
             srec = []
+            confirms = []
             while queue and (cap_ans is None or answered < cap_ans):
                 it = queue.pop(0)
+                self._advance(now)
                 aday = self.day(now)          # an answer after local midnight belongs to the next day
                 k = (it["key"], it["id"])
                 x = self.state.get(k)
@@ -687,6 +721,7 @@ class Sim:
                 answered += 1
                 if not record:
                     self.confirm_n[sec] += 1
+                    confirms.append((len(srec), it.get("label", it["id"])))   # (recorded answers before it, label)
                     now += 20_000
                     continue
                 cap = GUESS_CAP_DAYS if (deck.get("cap_first") or prompt == "choose") else None
@@ -743,11 +778,11 @@ class Sim:
                 now += 20_000
             self.sessions.append(dict(si=si, t=start, day=today, sec=sec, deck=deck["id"], extra=s["extra"], total=total,
                                       remaining=remaining, hold=hold, budget=budget, cap=cap_ans, fresh_eligible=info["fresh_eligible"],
-                                      deferred=info["deferred"], deferred_due=info["deferred_due"], charged=sum(r["charged"] for r in srec), n=len(srec), recs=srec))
+                                      deferred=info["deferred"], deferred_due=info["deferred_due"], charged=sum(r["charged"] for r in srec), n=len(srec), recs=srec,
+                                      confirms=confirms))
             clock = now
         self.end = max(plan[-1][0], clock) if plan else 0
-        for t in probes:   # later probes see the state left by the last session
-            self.probes.append((t, self.probe(t)))
+        self._advance(math.inf)   # later probes see the state left by the last session
         return self
 
     def backlog(self, now: float) -> dict:
@@ -812,12 +847,14 @@ def metrics(sim: Sim) -> dict:
         M[sec + ".repetitive"] = M[sec + ".rep24"] + M[sec + ".rep_est"]
         intro_days = sorted({r["day"] for r in rs if r["charged"]})
         start = sim.w.get("last_intro_day", {}).get(sec)
+        M[sec + ".never_intro"] = int(start is None and not intro_days)
         gaps = []
         for d in days:
             prev = [x for x in intro_days if x <= d]
-            last = prev[-1] if prev else start
-            if last is not None:
-                gaps.append(d - last)
+            # A section without any earlier introduction is measured from the first simulated day, so that complete
+            # starvation shows growing gaps rather than none (never_intro flags it).
+            last = prev[-1] if prev else (start if start is not None else days[0])
+            gaps.append(d - last)
         M[sec + ".gap_mean"] = statistics.mean(gaps) if gaps else 0.0
         M[sec + ".gap_max"] = max(gaps) if gaps else 0
         M[sec + ".stale7_days"] = sum(1 for g in gaps if g >= 7)
@@ -891,7 +928,9 @@ def _c7_metrics(sim: Sim, sec: str, rs: list, sessions: list) -> dict:
     for r in dec:
         if r["c7"]["rs"] not in ("pm", "ck") and r["c7"]["st"] not in ("v", "u", "a") and r["c7"]["nx"] == 0:
             by_day[int(r["t"] // DAY_MS)].append(r)     # UTC dates, as C2 decisions (#165)
-    qdates = sorted(d for d in by_day if d - 23 >= day0)
+    # D+1 must lie inside the modelled run: a date whose next UTC day is not fully simulated cannot qualify yet.
+    end = max(getattr(sim, "end", 0) or 0, getattr(sim, "horizon", 0) or 0)
+    qdates = sorted(d for d in by_day if d - 23 >= day0 and (d + 2) * DAY_MS <= end)
     M[p + "qual_dates"] = len(qdates)
     M[p + "eval_rows"] = sum(len(by_day[d]) for d in qdates)
     M[p + "eval_el"] = sum(r["c7"]["rs"] == "el" for d in qdates for r in by_day[d])
@@ -976,11 +1015,11 @@ def observed(world: dict, section: str = "counters") -> dict:
         M[sec + ".intro"] = sum(r["charged"] for r in rs)
         M[sec + ".reviews"] = sum(not r["new"] for r in rs)
         intro_days = sorted({r["day"] for r in rs if r["charged"]})
+        M[sec + ".never_intro"] = int(sec not in pre and not intro_days)
         gaps = []
         for d in days:
-            prev = [x for x in intro_days if x <= d] or ([pre[sec]] if sec in pre else [])
-            if prev:
-                gaps.append(d - prev[-1])
+            prev = [x for x in intro_days if x <= d] or ([pre[sec]] if sec in pre else [days[0]])
+            gaps.append(d - prev[-1])
         M[sec + ".gap_mean"] = statistics.mean(gaps) if gaps else 0.0
         M[sec + ".gap_max"] = max(gaps) if gaps else 0
         M[sec + ".stale7_days"] = sum(1 for g in gaps if g >= 7)
@@ -1006,16 +1045,22 @@ def timeline(sim: Sim, title: str) -> str:
         if s["day"] != cur:
             cur = s["day"]
             out += ["", "## day %d (weekday %d)" % (cur - sim.sessions[0]["day"], (cur + 3) % 7)]
-        hdr = "- %s%s: allowance %d/%d%s, %d answers" % (s["deck"], " (extra)" if s["extra"] else "", s["remaining"], s["total"],
-                                                         ", held %d" % s["hold"] if s["hold"] else "", s["n"])
+        hdr = "- %s%s: allowance %d/%d%s, %d recorded answers" % (s["deck"], " (extra)" if s["extra"] else "", s["remaining"], s["total"],
+                                                                  ", held %d" % s["hold"] if s["hold"] else "", s["n"])
+        if s.get("confirms"):
+            hdr += " + %d unrecorded confirmations (=)" % len(s["confirms"])
         if s["deferred"]:
             hdr += ", deferred %d" % s["deferred"]
         out.append(hdr)
         items = []
-        for r in s["recs"]:
+        conf = list(s.get("confirms", []))
+        for i, r in enumerate(s["recs"]):
+            while conf and conf[0][0] <= i:
+                items.append("=" + str(conf.pop(0)[1]))
             mark = ("+" if r["new"] else "") + ("✓" if r["ok"] else "✗") + ("↔" if r["within"][48] else "") + \
                    ("~" if r["shadow"] or (r.get("c7") and r["c7"]["rs"] == "el") else "")
             items.append(mark + str(r["label"]))
+        items += ["=" + str(c[1]) for c in conf]
         if items:
             out.append("  " + " · ".join(items))
     return "\n".join(out) + "\n"
@@ -1041,7 +1086,9 @@ def shadow_mismatches(world: dict, policy: dict | None, seeds: int, jobs: int = 
     p = dict(policy or {})
     if p.get("c2_shadow") is None and (p.get("c7d0") is None or p["c7d0"].get("arm", "shadow") != "shadow"):
         return None
-    bare = {k: v for k, v in p.items() if k not in ("c2_shadow", "c7d0")}
+    bare = {k: v for k, v in p.items() if k != "c2_shadow"}
+    if (p.get("c7d0") or {}).get("arm", "shadow") == "shadow":
+        bare.pop("c7d0", None)          # only shadow components are removed; an applied c7d0 stays in both arms
     work = [(world, x, sd) for sd in range(seeds) for x in (p, bare)]
     if jobs <= 1:
         out = [_schedule(w) for w in work]
@@ -1105,6 +1152,9 @@ def main(argv: list[str] | None = None) -> int:
         raw = f.read()
     world = json.loads(raw.decode("utf-8"))
     pols = [parse_policy(s) for s in a.policy] or [("P0", {})]
+    names = [n for n, _ in pols]
+    if len(set(names)) != len(names):
+        raise SystemExit("duplicate policy names: %r" % sorted({n for n in names if names.count(n) > 1}))
     for name, pol in pols:
         merged(pol)                      # reject a misspelt policy before any run
         if a.timeline:

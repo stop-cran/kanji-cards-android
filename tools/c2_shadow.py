@@ -24,6 +24,7 @@ import argparse
 import datetime as dt
 import json
 import math
+import os
 import re
 import sys
 
@@ -281,7 +282,10 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--in", dest="inp", required=True)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
-    with open(a.inp, encoding="utf-8") as f, open(a.out, "w", encoding="utf-8", newline="\n") as g:
+    if os.path.exists(a.out):
+        # Also covers --out naming --in: opening it for writing would truncate the input first.
+        ap.error("--out already exists; choose a new file")
+    with open(a.inp, encoding="utf-8") as f, open(a.out, "x", encoding="utf-8", newline="\n") as g:
         for line in f:
             if line.strip():
                 g.write(json.dumps(decide(json.loads(line)), sort_keys=True, ensure_ascii=False) + "\n")

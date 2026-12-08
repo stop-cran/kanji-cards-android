@@ -125,9 +125,25 @@ def load_content(root: str) -> dict:
     return dict(kanji=kanji, words=words, grammar=grammar, gconcept=gconcept, counters=counters)
 
 
+def validate_scopes(settings: dict, word_stacks: set) -> None:
+    """Reject unsupported Words stacks and Grammar scopes before any content is read."""
+    repo = settings.get("repoUrl", "").replace("https://github.com/", "").lower()
+    for s in sorted(word_stacks):
+        if s not in ("words-onomatopoeia", "words-all") and not re.fullmatch(r"words-n[1-5]", s):
+            raise ValueError("unsupported word stack %r: extend build_decks before simulating it" % s)
+    gscope = settings.get("grammarNew:" + repo, "all")
+    if gscope not in ("all", "unclassified") and not re.fullmatch(r"n[1-5]", gscope):
+        raise ValueError("unknown grammar scope %r" % gscope)
+
+
+# The app keeps the Counters Home group filter (Everyday/Time/All) only in UI saved state; it is not in the export.
+COUNTER_GROUP_NOTE = "All (assumed: the app does not persist or export the Counters Home group filter)"
+
+
 def build_decks(c: dict, settings: dict, word_stacks: set | None = None) -> tuple[list, dict]:
     repo = settings.get("repoUrl", "").replace("https://github.com/", "").lower()
     word_stacks = word_stacks or {settings.get("wordStack", "words-n5")}
+    validate_scopes(settings, word_stacks)
     decks, concepts = [], {}
     # Kanji: meaning, drawing and readings decks per exact JLPT stack; reviews cumulative, new items exact-level.
     for lvl in (5, 4, 3, 2, 1):
@@ -276,9 +292,9 @@ def fit_answers(log: list, prompt_type: dict) -> dict:
                 sd[g][0] += ok
                 sd[g][1] += 1
         capped = r["mode"] in CAPPED or prompt_type.get(r["id"]) == "choose"
-        states[k] = review(x, 3 if ok else 1, r["atMs"], GUESS_CAP_DAYS if capped else None)
+        states[k] = review(x, min(4, max(1, int(r["grade"]))), r["atMs"], GUESS_CAP_DAYS if capped else None)
     out = {}
-    for g in set(obs) | set(sd) | {g for g, _ in new}:
+    for g in sorted(set(obs) | set(sd) | {g for g, _ in new}):
         a, b = 0.0, 1.0
         xs = obs.get(g, [])
         converged = False
@@ -318,6 +334,28 @@ def fit_answers(log: list, prompt_type: dict) -> dict:
     return out
 
 
+def offset_rows(tz: str, start_ms: int, end_ms: float) -> list:
+    """[[from_ms, offset_min], ...] for an IANA zone: an hourly scan finds every transition, then a bisection locates
+    its exact instant (to the second), so half-hour and other non-hour transitions are not delayed."""
+    from zoneinfo import ZoneInfo     # Windows needs the tzdata package for IANA names
+    zone = ZoneInfo(tz)
+    off = lambda t: int(dt.datetime.fromtimestamp(t / 1000, zone).utcoffset().total_seconds() // 60)
+    rows, prev = [], None
+    for t in range(start_ms, int(end_ms) + 3_600_000, 3_600_000):
+        o = off(t)
+        if o != prev:
+            at = 0
+            if prev is not None:
+                lo, hi = t - 3_600_000, t
+                while hi - lo > 1000:
+                    mid = (lo + hi) // 2
+                    lo, hi = (mid, hi) if off(mid) == prev else (lo, mid)
+                at = hi
+            rows.append([at, o])
+            prev = o
+    return rows
+
+
 def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: str | None = None, horizon_days: int = 120,
                 utc_offset_min: int | None = None) -> dict:
     """`tz` (IANA) models DST transitions; otherwise one fixed offset (`utc_offset_min`, default this machine's at the
@@ -335,26 +373,26 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
         prompt_type = {}
     t0 = max(r["atMs"] for r in log)
     if tz:
-        from zoneinfo import ZoneInfo     # Windows needs the tzdata package for IANA names
-        zone = ZoneInfo(tz)
-        tz_rows, prev = [], None
         start = int(min(r["atMs"] for r in log) // 3_600_000) * 3_600_000
-        horizon = t0 + (horizon_days + window_days) * DAY_MS
-        for t in range(start, int(horizon) + 3_600_000, 3_600_000):     # hourly scan finds every transition
-            o = int(dt.datetime.fromtimestamp(t / 1000, zone).utcoffset().total_seconds() // 60)
-            if o != prev:
-                tz_rows.append([t if prev is not None else 0, o])
-                prev = o
+        tz_rows = offset_rows(tz, start, t0 + (horizon_days + window_days) * DAY_MS)
         off_min = tz_rows[0][1]
     else:
         off = dt.datetime.fromtimestamp(t0 / 1000).astimezone().utcoffset()
         off_min = utc_offset_min if utc_offset_min is not None else int(off.total_seconds() // 60) if off else 0
     tzt = TzTable(dict(tz_offsets=tz_rows, utc_offset_min=off_min))
     day = tzt.day
-    content = load_content(content_dir)
     word_stacks = {s["stack"] for s in sessions if s["stack"].startswith("words-")} | {settings.get("wordStack", "words-n5")}
+    validate_scopes(settings, word_stacks)       # before any content is read
+    content = load_content(content_dir)
     decks, concepts = build_decks(content, settings, word_stacks)
-    # Started items that the modelled content selection misses (legacy level fallbacks, older content) stay review-only.
+    # Started items that the modelled content selection misses (legacy level fallbacks, older content) stay review-only,
+    # except items the app deliberately excludes: kana-only WordReading and counters no longer in the content.
+    counter_ids = {x["id"] for f in content["counters"] for k in ("cards", "reverse", "expressions") for x in f.get(k, [])}
+
+    def excluded(key: str, iid: str) -> bool:
+        if key.endswith("|WordReading") and iid in content["words"]:
+            return not IDEOGRAPH.search(content["words"][iid]["written"])
+        return key.startswith("counters|") and iid not in counter_ids
     by_key = defaultdict(list)
     for d in decks:
         for k in {it["key"] for it in d["items"]}:
@@ -362,7 +400,7 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
     have = {(it["key"], it["id"]) for d in decks for it in d["items"]}
     for s in states:
         key, iid = state_key(s["stack"], s["mode"]), item_id(s)
-        if len(by_key.get(key, [])) == 1 and (key, iid) not in have and s["phase"] != "New":
+        if len(by_key.get(key, [])) == 1 and (key, iid) not in have and s["phase"] != "New" and not excluded(key, iid):
             by_key[key][0]["items"].append(dict(key=key, id=iid, label=iid, charge=None, new_ok=False))
             have.add((key, iid))
     deck_ids = {d["id"] for d in decks}
@@ -371,6 +409,7 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
     charge_of = {(it["key"], it["id"]): it["charge"] for d in decks for it in d["items"]}
     history, paid, daily, last_intro, last_sess = [], set(), Counter(), {}, {}
     externals, firsts = [], set()
+    charged_today = 0
     for r in log:
         if r["stack"] in KANA_STACKS:
             continue
@@ -386,17 +425,21 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
             ext = ("ext", r["stack"], r["kanji"], r.get("reading") or "", r["mode"] if r.get("reading") else "")
             if ext not in firsts and t0 - window_days * DAY_MS < r["atMs"]:
                 externals.append(dict(t=r["atMs"], count=1))
+            if ext not in firsts and day(r["atMs"]) == day(t0):
+                charged_today += 1      # the cutoff day's external reservations already used part of its allowance
             firsts.add(ext)
             continue
         if key not in known_keys:
             continue
-        h = dict(t=r["atMs"], key=key, item=iid, ok=r["grade"] > 1)
+        h = dict(t=r["atMs"], key=key, item=iid, ok=r["grade"] > 1, grade=min(4, max(1, int(r["grade"]))))
         if prompt_type.get(r["id"]):
             h["prompt"] = prompt_type[r["id"]]
         history.append(h)
         ch = charge_of.get((key, iid))
         if first and ch and ch not in paid and not r.get("previousReadingStarted"):
             last_intro[section_of[key]] = day(r["atMs"])
+            if day(r["atMs"]) == day(t0):
+                charged_today += 1
         if ch:
             paid.add(ch)
     world_states = []
@@ -423,8 +466,8 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
                 allowance_sections=["kanji", "words", "grammar", "counters"],
                 daily_reviews={str(k): v for k, v in daily.items()}, decks=decks, concepts=concepts, states=world_states,
                 history=history, paid_charges=sorted(paid), last_intro_day=last_intro, last_session_day=last_sess,
-                sessions=planned, external_intros=externals, answers=fit_answers(log, prompt_type),
-                provenance=provenance(export_dir, content_dir))
+                sessions=planned, external_intros=externals, answers=fit_answers(log, prompt_type), charged_today=charged_today,
+                counter_group=COUNTER_GROUP_NOTE, provenance=provenance(export_dir, content_dir))
 
 
 def provenance(export_dir: str, content_dir: str) -> dict:
@@ -470,7 +513,8 @@ def main(argv: list[str] | None = None) -> int:
         if v.get("fit") != "ok":       # non-ok groups use M1 (raw FSRS R) under M2/M3
             print("answer fit %s: %s (n=%d)" % (g, v.get("fit"), v.get("n", 0)))
     with open(a.out, "w", encoding="utf-8") as f:
-        json.dump(w, f, ensure_ascii=False)
+        json.dump(w, f, ensure_ascii=False, sort_keys=True)
+    print("counter group: %s" % w["counter_group"])
     print("world: %d decks, %d states, %d history rows, %d planned sessions, %d external introductions" %
           (len(w["decks"]), len(w["states"]), len(w["history"]), len(w["sessions"]), len(w["external_intros"])))
     return 0

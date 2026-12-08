@@ -305,9 +305,12 @@ class LearningTimelineTest(unittest.TestCase):
             rs.append(dict(t=d * DAY_MS + 3_600_000, day=d, c7=c7))
             rs.append(dict(t=d * DAY_MS + 23 * 3_600_000, day=d + 1, c7=c7))
         sessions = [dict(t=3_600_000, day=0, sec="other", recs=[])]
-        M = _c7_metrics(None, "grammar", rs, sessions)
-        self.assertEqual(M["grammar.c7.qual_dates"], 17)      # UTC days 23..39
+        import types
+        M = _c7_metrics(types.SimpleNamespace(end=41 * DAY_MS, horizon=41 * DAY_MS), "grammar", rs, sessions)
+        self.assertEqual(M["grammar.c7.qual_dates"], 17)      # UTC days 23..39 (D+1 = 40 is fully modelled)
         self.assertEqual(M["grammar.c7.eval_rows"], 34)
+        M = _c7_metrics(types.SimpleNamespace(end=40 * DAY_MS, horizon=40 * DAY_MS), "grammar", rs, sessions)
+        self.assertEqual(M["grammar.c7.qual_dates"], 16)      # day 39 needs day 40, which is not modelled
 
     def test_fuzz_rounds_half_up_like_kotlin(self):
         from learning_timeline_sim import interval_days, FACTOR, DECAY
@@ -636,6 +639,181 @@ class LearningTimelineTest(unittest.TestCase):
         self.assertRegex(text, r"grammar: sparse \(n=\d+\)")
         self.assertIn("content commit: none", text)
         self.assertIn("## P0 MODELLED", text)
+
+    # ----- final review on b5b519f (docs/skill-lessons.md) -----
+    def test_guard_follows_junctions_into_the_work_tree(self):
+        from learning_timeline_sim import guard_output
+        here = os.path.dirname(os.path.abspath(__file__))
+        link = os.path.join(self.tmp.name, "junction")
+        try:
+            import _winapi
+            _winapi.CreateJunction(here, link)
+        except Exception:
+            try:
+                os.symlink(here, link, target_is_directory=True)
+            except (OSError, NotImplementedError):
+                self.skipTest("cannot create a junction or symlink here")
+        try:
+            with self.assertRaises(SystemExit):
+                guard_output(os.path.join(link, "world-private.json"))
+        finally:
+            os.rmdir(link) if os.path.isdir(link) and not os.path.islink(link) else os.unlink(link)
+
+    def test_cutoff_day_charges_consume_the_first_days_allowance(self):
+        self.assertIsInstance(self.world["charged_today"], int)
+        w = copy.deepcopy(self.world)
+        w["charged_today"] = 0
+        free = Sim(w, None, 0).allowance(w["start_ms"] + 60_000)
+        w["charged_today"] = 2
+        used = Sim(w, None, 0).allowance(w["start_ms"] + 60_000)
+        self.assertEqual(used[0], free[0])
+        self.assertEqual(used[1], max(0, free[1] - 2))
+
+    def test_external_charges_precede_a_delayed_session(self):
+        w = copy.deepcopy(self.world)
+        s = next(x for x in w["sessions"] if not x["extra"] and (x["answered"] or 0) >= 3)
+        w["sessions"] = sorted(w["sessions"] + [dict(s)], key=lambda x: x["t"])   # the copy is delayed by the first
+        w["external_intros"] = [dict(t=s["t"] + 1_000, count=50)]
+        sim = Sim(w, None, 0).run()
+        cyc = w["cycle_days"] * DAY_MS
+        first = [x for x in sim.sessions if x["deck"] == s["deck"] and x["t"] >= s["t"] + cyc][:2]
+        self.assertEqual(len(first), 2)
+        if first[1]["t"] == first[0]["t"]:
+            self.skipTest("the first session was empty, so the copy was not delayed")
+        self.assertEqual(first[1]["remaining"], 0)
+
+    def test_fallback_keeps_excluded_states_out_of_active_decks(self):
+        def edit(export, content):
+            with open(os.path.join(content, "words", "w4.md"), "w", encoding="utf-8") as f:
+                f.write("---\nword: これ\njlpt: 5\ntags: [pronoun]\n---\nbody\n")
+            path = os.path.join(export, "review_state.json")
+            with open(path, encoding="utf-8") as f:
+                st = json.load(f)
+            for stack, mode, item in (("words-n5", "WordReading", "w4"), ("counters", "CounterChoose", "gone-0")):
+                st.append(dict(sourceId=REPO, stack=stack, kanji=item, mode=mode, reading="", phase="Review",
+                               stability=3.0, difficulty=5.0, reps=2, lapses=0, lastReviewMs=T0, dueMs=T0 + DAY_MS))
+            dump(st, path)
+        w = self.variant("excluded", edit)
+        active = {(it["key"], it["id"]) for d in w["decks"] for it in d["items"]}
+        self.assertFalse({k for k in active if k[1] in ("w4", "gone-0") and k[0].split("|")[-1] in ("WordReading", "CounterChoose")})
+        self.assertIn(("counters|CounterChoose", "gone-0"), {(s["key"], s["item"]) for s in w["states"]})
+
+    def test_world_discloses_the_assumed_counter_group(self):
+        self.assertIn("All (assumed", self.world["counter_group"])
+
+    def test_evidence_expires_by_instant_within_a_day(self):
+        from learning_timeline_sim import Evidence
+        ev = Evidence(lambda t: int(t // DAY_MS))
+        c = ("grammar", "grp-x")
+        ev.add(10 * DAY_MS + 3_600_000, "grammar|Grammar", "g0", False, c)
+        self.assertEqual(ev.status(c, 31 * DAY_MS, 2, 2), "weak")
+        self.assertEqual(ev.status(c, 31 * DAY_MS + 2 * 3_600_000, 2, 2), "none")   # 21 days + 1 hour later
+
+    def test_probes_use_the_state_at_the_probe_instant(self):
+        sim = Sim(copy.deepcopy(self.world), None, 0)
+        seen = []
+        orig = sim.probe
+        sim.probe = lambda t: (seen.append((t, max((r["t"] for r in sim.records), default=0))), orig(t))[1]
+        sim.run()
+        self.assertTrue(seen)
+        for t, last in seen:
+            self.assertLessEqual(last, t, "probe saw a later answer")
+
+    def test_shadow_comparison_keeps_an_applied_c7d0_arm(self):
+        from learning_timeline_sim import shadow_mismatches
+        pol = dict(fuzz=True, c7d0={"arm": "applied", "legacy_verified": True},
+                   c2_shadow={"E": 2, "D": 2, "m": 1.5, "addcap": 7})
+        self.assertEqual(shadow_mismatches(self.world, pol, 2), [])
+
+    def test_nested_policy_keys_and_values_are_validated(self):
+        for bad in ({"allowance": {"policy": "P2", "shar": 0.1}}, {"concept": "CI"}, {"evidence": {"E": 2, "X": 1}},
+                    {"c2_shadow": {"E": 2, "D": 2, "m": 1.5}}, {"deferral": {"section": "counters", "hours": 24, "ovr": 1}},
+                    {"allowance": None}, {"c7d0": "shadow"}):
+            with self.assertRaises(ValueError, msg=bad):
+                merged(bad)
+        from learning_timeline_sim import DEFAULT_POLICY
+        self.assertEqual(merged({"evidence": {"E": 9}})["evidence"], {**DEFAULT_POLICY["evidence"], "E": 9})
+
+    def test_hard_grades_use_fsrs_hard_factors(self):
+        from learning_timeline_sim import W, review
+        self.assertAlmostEqual(review(None, 2, 0, None)["s"], W[1])
+        x = dict(s=5.0, d=5.0, last=0, reps=2, lapses=0, phase="Review", due=5 * DAY_MS)
+        hard, good, easy = (review(x, g, 6 * DAY_MS, None)["s"] for g in (2, 3, 4))
+        self.assertLess(hard, good)
+        self.assertLess(good, easy)
+        self.assertAlmostEqual((hard - 5.0) / (good - 5.0), W[15])
+        self.assertAlmostEqual((easy - 5.0) / (good - 5.0), W[16])
+        self.assertTrue(all(h["grade"] in (1, 2, 3, 4) for h in self.world["history"]))
+
+    def test_never_introducing_section_is_flagged(self):
+        w = copy.deepcopy(self.world)
+        for d in w["decks"]:
+            if d["section"] == "grammar":
+                for it in d["items"]:
+                    it["new_ok"] = False
+        w["last_intro_day"].pop("grammar", None)
+        M = metrics(Sim(w, None, 0).run())
+        if "grammar.never_intro" not in M:
+            self.skipTest("no grammar sessions modelled")
+        self.assertEqual(M["grammar.never_intro"], 1)
+        self.assertGreater(M["grammar.gap_mean"], 0)
+
+    def test_exact_dst_transition_instant(self):
+        from learning_timeline_export import offset_rows
+        try:
+            import zoneinfo
+            zoneinfo.ZoneInfo("Australia/Lord_Howe")
+        except Exception:
+            self.skipTest("no tz data")
+        start = 1728086400000                       # 2024-10-05 00:00 UTC; Lord Howe +10:30 -> +11:00 at 15:30 UTC
+        rows = offset_rows("Australia/Lord_Howe", start, start + DAY_MS)
+        self.assertEqual([r[1] for r in rows], [630, 660])
+        self.assertEqual(rows[1][0], start + (15 * 60 + 30) * 60_000)
+
+    def test_duplicate_policy_names_are_rejected(self):
+        import learning_timeline_sim
+        out = os.path.join(self.tmp.name, "dupworld.json")
+        dump(self.world, out)
+        with self.assertRaises(SystemExit):
+            learning_timeline_sim.main([out, "--seeds", "1", "--policy", 'A={"answers":"M1"}', "--policy", 'A={"answers":"M2"}'])
+
+    def test_timelines_list_unrecorded_confirmations(self):
+        sim = Sim(copy.deepcopy(self.world), {"attendance": "A2"}, 0).run()
+        n = sum(len(s["confirms"]) for s in sim.sessions)
+        if not n:
+            self.skipTest("no confirmation modelled")
+        text = timeline(sim, "A2")
+        self.assertIn("unrecorded confirmations", text)
+        labels = [lbl for s in sim.sessions for _, lbl in s["confirms"]]
+        self.assertTrue(all(("=" + lbl) in text for lbl in labels))
+
+    def test_scopes_are_validated_before_content_is_read(self):
+        def edit(export, content):
+            with open(os.path.join(content, "grammar", "broken.json"), "w", encoding="utf-8") as f:
+                f.write("{not json")
+            path = os.path.join(export, "settings.json")
+            with open(path, encoding="utf-8") as f:
+                s = json.load(f)
+            s["grammarNew:" + REPO] = "n9"
+            dump(s, path)
+        with self.assertRaises(ValueError) as e:
+            self.variant("badscope", edit)
+        self.assertIn("grammar scope", str(e.exception))
+
+    def test_world_bytes_do_not_depend_on_the_hash_seed(self):
+        import hashlib
+        import subprocess
+        export, content = write_fixture(os.path.join(self.tmp.name, "hashseed"))
+        here = os.path.dirname(os.path.abspath(__file__))
+        digests = []
+        for seed in ("1", "2"):
+            out = os.path.join(self.tmp.name, "hashseed", "world%s.json" % seed)
+            env = dict(os.environ, PYTHONHASHSEED=seed)
+            subprocess.run([sys.executable, os.path.join(here, "learning_timeline_export.py"), export, content, out,
+                            "--window-days", "14", "--utc-offset-min", "0"], check=True, env=env, capture_output=True)
+            with open(out, "rb") as f:
+                digests.append(hashlib.sha256(f.read()).hexdigest())
+        self.assertEqual(digests[0], digests[1])
 
 
 if __name__ == "__main__":
