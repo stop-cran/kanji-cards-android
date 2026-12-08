@@ -386,13 +386,14 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
     content = load_content(content_dir)
     decks, concepts = build_decks(content, settings, word_stacks)
     # Started items that the modelled content selection misses (legacy level fallbacks, older content) stay review-only,
-    # except items the app deliberately excludes: kana-only WordReading and counters no longer in the content.
-    counter_ids = {x["id"] for f in content["counters"] for k in ("cards", "reverse", "expressions") for x in f.get(k, [])}
+    # except items the app deliberately excludes: kana-only WordReading and every Counter card outside the decks.
+    # Counter decks already hold every mode-eligible card of every level (out-of-scope levels as review-only), so a
+    # Counter state that is missing is ineligible in that mode (deleted card, kana-only Reading phrase).
 
     def excluded(key: str, iid: str) -> bool:
         if key.endswith("|WordReading") and iid in content["words"]:
             return not IDEOGRAPH.search(content["words"][iid]["written"])
-        return key.startswith("counters|") and iid not in counter_ids
+        return key.startswith("counters|")
     by_key = defaultdict(list)
     for d in decks:
         for k in {it["key"] for it in d["items"]}:
@@ -442,12 +443,19 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
                 charged_today += 1
         if ch:
             paid.add(ch)
-    world_states = []
+    world_states, backlog_dues = [], []
     for s in states:
         key = state_key(s["stack"], s["mode"])
         if key in known_keys:
             world_states.append(dict(key=key, item=item_id(s), s=s["stability"], d=s["difficulty"], due=s["dueMs"],
                                      last=s["lastReviewMs"], reps=s["reps"], lapses=s["lapses"], phase=s["phase"]))
+            continue      # unserved (excluded) items of known keys stay in Sim.dues and so in its backlog
+        if s["stack"] in KANA_STACKS or s["mode"] == "Listening" or s["phase"] == "New":
+            continue
+        # Sections the model does not serve (Reading) still count in the app's shared backlog
+        # (ReviewDao.dueCount: every non-New, non-Listening state of the source). They are never answered here.
+        backlog_dues.append(s["dueMs"])
+    backlog_dues.sort()
     planned = []
     for s in sessions:
         did = "%s:%s" % ("grammar" if s["stack"] == "grammar" else "counters" if s["stack"] == "counters" else s["stack"], s["mode"])
@@ -467,7 +475,7 @@ def build_world(export_dir: str, content_dir: str, window_days: int = 28, tz: st
                 daily_reviews={str(k): v for k, v in daily.items()}, decks=decks, concepts=concepts, states=world_states,
                 history=history, paid_charges=sorted(paid), last_intro_day=last_intro, last_session_day=last_sess,
                 sessions=planned, external_intros=externals, answers=fit_answers(log, prompt_type), charged_today=charged_today,
-                counter_group=COUNTER_GROUP_NOTE, provenance=provenance(export_dir, content_dir))
+                counter_group=COUNTER_GROUP_NOTE, backlog_dues=backlog_dues, provenance=provenance(export_dir, content_dir))
 
 
 def provenance(export_dir: str, content_dir: str) -> dict:

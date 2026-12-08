@@ -743,6 +743,66 @@ class LearningTimelineTest(unittest.TestCase):
         self.assertLess(good, easy)
         self.assertAlmostEqual((hard - 5.0) / (good - 5.0), W[15])
         self.assertAlmostEqual((easy - 5.0) / (good - 5.0), W[16])
+
+    # ----- re-review on 761d30c (docs/skill-lessons.md) -----
+    def test_nested_policy_values_are_validated(self):
+        for bad in ({"deferral": {"section": "counter", "hours": 48}}, {"deferral": {"section": "counters", "hours": 0}},
+                    {"allowance": {"policy": "P2", "share": -1}}, {"allowance": {"policy": "P2", "share": float("nan")}},
+                    {"allowance": {"policy": "P2", "release_hour": 24}}, {"evidence": {"E": -4, "D": -2}},
+                    {"fuzz": "false"}, {"advance": 1},
+                    {"fuzz": True, "c7d0": {"arm": "applied", "legacy_verified": "false"}}):
+            with self.assertRaises(ValueError, msg=bad):
+                merged(bad)
+        merged({"fuzz": True, "c7d0": {"arm": "applied", "legacy_verified": False},
+                "allowance": {"policy": "P2", "share": 1}, "deferral": {"section": "counters", "hours": 48}})
+
+    def test_guard_refuses_hard_linked_outputs(self):
+        from learning_timeline_sim import guard_output
+        inside = os.path.join(self.tmp.name, "inside.json")
+        outside = os.path.join(self.tmp.name, "outside.json")
+        with open(inside, "w", encoding="utf-8") as f:
+            f.write("keep")
+        try:
+            os.link(inside, outside)
+        except (OSError, NotImplementedError):
+            self.skipTest("cannot create a hard link here")
+        with self.assertRaises(SystemExit):
+            guard_output(outside, overwrite=True, allow_repo=True)
+
+    def test_fallback_skips_mode_ineligible_counter_reviews(self):
+        def edit(export, content):
+            path = os.path.join(content, "counters", "hon.json")
+            with open(path, encoding="utf-8") as f:
+                hon = json.load(f)
+            hon["cards"][0]["phrase"] = "さんぼん"
+            dump(hon, path)
+            path = os.path.join(export, "review_state.json")
+            with open(path, encoding="utf-8") as f:
+                st = json.load(f)
+            st.append(dict(sourceId=REPO, stack="counters", kanji="hon-0", mode="CounterReading", reading="", phase="Review",
+                           stability=3.0, difficulty=5.0, reps=2, lapses=0, lastReviewMs=T0, dueMs=T0 + DAY_MS))
+            dump(st, path)
+        w = self.variant("kana-counter", edit)
+        active = {(it["key"], it["id"]) for d in w["decks"] for it in d["items"]}
+        self.assertNotIn(("counters|CounterReading", "hon-0"), active)
+        self.assertIn(("counters|CounterReading", "hon-0"), {(s["key"], s["item"]) for s in w["states"]})
+
+    def test_unserved_section_states_count_in_the_shared_backlog(self):
+        def edit(export, content):
+            path = os.path.join(export, "review_state.json")
+            with open(path, encoding="utf-8") as f:
+                st = json.load(f)
+            for i in range(80):
+                st.append(dict(sourceId=REPO, stack="reading-texts", kanji="text-%d" % i, mode="ReadingOpenBook", reading="",
+                               phase="Review", stability=3.0, difficulty=5.0, reps=2, lapses=0, lastReviewMs=T0,
+                               dueMs=T0 + DAY_MS))
+            st.append(dict(sourceId=REPO, stack="listening", kanji="l-0", mode="Listening", reading="", phase="Review",
+                           stability=3.0, difficulty=5.0, reps=2, lapses=0, lastReviewMs=T0, dueMs=T0 + DAY_MS))
+            dump(st, path)
+        w = self.variant("reading-backlog", edit)
+        self.assertEqual(len(w["backlog_dues"]), 80)      # Listening is excluded, as in ReviewDao.dueCount callers
+        at = w["start_ms"] + 2 * DAY_MS
+        self.assertEqual(Sim(w, None, 0).due_count(at) - Sim(self.world, None, 0).due_count(at), 80)
         self.assertTrue(all(h["grade"] in (1, 2, 3, 4) for h in self.world["history"]))
 
     def test_never_introducing_section_is_flagged(self):

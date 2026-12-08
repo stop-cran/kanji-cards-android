@@ -21,7 +21,7 @@ from typing import Any
 DAY_MS = 86_400_000
 NEVER = -10_000          # "never" day sentinel: a section that never introduced anything has an effectively infinite gap
 WORLD_FORMAT = "learning-timeline-world/1"
-POLICY_VERSION = "ltsim-4"     # ltsim-4: Hard/Easy FSRS factors, cutoff-day charges, chronological externals/probes, instant evidence window, D+1 qualification
+POLICY_VERSION = "ltsim-5"     # ltsim-5: unserved sections' dues in the shared backlog; ltsim-4: Hard/Easy FSRS factors, cutoff-day charges, chronological externals/probes, instant evidence window, D+1 qualification
 # ltsim-3: monotonic session clock, per-answer local day, half-up allowance, scoped counter reviews
 
 try:
@@ -211,7 +211,52 @@ def merged(policy: dict | None) -> dict:
             raise ValueError("c7d0 arm 'applied' requires \"fuzz\": true")
     if p["answers"] not in ("M1", "M2", "M3") or p["attendance"] not in ("A1", "A2"):
         raise ValueError("unknown answers/attendance model: %r/%r" % (p["answers"], p["attendance"]))
+    _check_values(p)
     return p
+
+
+def _num(v, lo=None, hi=None, lo_open=False, integer=False) -> bool:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or (integer and not isinstance(v, int)):
+        return False
+    if not math.isfinite(v):
+        return False
+    if lo is not None and (v <= lo if lo_open else v < lo):
+        return False
+    return hi is None or v <= hi
+
+
+def _check_values(p: dict) -> None:
+    """Reject values the engine would silently run as something else (a string 'false' is truthy, an unknown
+    deferral section is a no-op, a negative share or evidence threshold changes the rule)."""
+    def need(ok, what):
+        if not ok:
+            raise ValueError("invalid policy value: %s" % what)
+    for k in ("advance", "fuzz"):
+        need(isinstance(p[k], bool), "%s=%r" % (k, p[k]))
+    need(_num(p["ctau"]), "ctau=%r" % (p["ctau"],))
+    need(_num(p["cycles"], 1, integer=True), "cycles=%r" % (p["cycles"],))
+    for k in ("E", "D"):
+        need(_num(p["evidence"][k], 1, integer=True), "evidence.%s=%r" % (k, p["evidence"][k]))
+    a = p["allowance"]
+    if a["policy"] != "P0":
+        need(_num(a["share"], 0, 1, lo_open=True), "allowance.share=%r" % (a["share"],))
+        need(_num(a["release_hour"], 0, 23, integer=True), "allowance.release_hour=%r" % (a["release_hour"],))
+        need(_num(a["d0"], 0), "allowance.d0=%r" % (a["d0"],))
+        need(_num(a["floor"], 0, integer=True), "allowance.floor=%r" % (a["floor"],))
+        need(a["protect"] is None or (isinstance(a["protect"], list) and all(isinstance(s, str) for s in a["protect"])),
+             "allowance.protect=%r" % (a["protect"],))
+    d = p["deferral"]
+    if d is not None:
+        need(d["section"] in ALLOWANCE_SECTIONS, "deferral.section=%r" % (d["section"],))
+        need(_num(d["hours"], 0, lo_open=True), "deferral.hours=%r" % (d["hours"],))
+        need(_num(d["override"], 0, lo_open=True), "deferral.override=%r" % (d["override"],))
+        need(d["max_late_days"] is None or _num(d["max_late_days"], 0), "deferral.max_late_days=%r" % (d["max_late_days"],))
+    c = p["c2_shadow"]
+    if c is not None:
+        need(_num(c["E"], 1, integer=True) and _num(c["D"], 1, integer=True), "c2_shadow.E/D=%r/%r" % (c["E"], c["D"]))
+        need(_num(c["m"], 1) and _num(c["addcap"], 0), "c2_shadow.m/addcap=%r/%r" % (c["m"], c["addcap"]))
+    if p["c7d0"] is not None:
+        need(isinstance(p["c7d0"]["legacy_verified"], bool), "c7d0.legacy_verified=%r" % (p["c7d0"]["legacy_verified"],))
 
 
 def guard_output(path: str, overwrite: bool = False, allow_repo: bool = False) -> None:
@@ -219,6 +264,9 @@ def guard_output(path: str, overwrite: bool = False, allow_repo: bool = False) -
     full = os.path.realpath(path)      # physical path: a junction or symlink into a work tree must not escape the check
     if os.path.lexists(path) and not overwrite:
         raise SystemExit("refusing to overwrite %s (pass --overwrite)" % full)
+    if os.path.exists(full) and os.stat(full).st_nlink > 1:
+        # A hard link can share its inode with a file inside a work tree, where realpath cannot see it.
+        raise SystemExit("refusing to overwrite %s: it has several hard links" % full)
     d = os.path.dirname(full)
     while not allow_repo:
         if os.path.exists(os.path.join(d, ".git")):
@@ -438,7 +486,8 @@ class Sim:
 
     # ----- allowance -----
     def due_count(self, now: float) -> int:
-        return bisect.bisect_right(self.dues, (now, (chr(0x10FFFF),)))
+        return (bisect.bisect_right(self.dues, (now, (chr(0x10FFFF),)))
+                + bisect.bisect_right(self.w.get("backlog_dues", []), now))
 
     def capacity(self, today: int) -> int:
         act = sorted(v for v in (self.daily_reviews.get(today - i, 0) for i in range(1, 15)) if v > 0)

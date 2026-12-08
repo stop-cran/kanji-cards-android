@@ -116,7 +116,12 @@ class ExportCheckTest(unittest.TestCase):
         for e in b["scheduling_events.json"]:
             if e["localDate"] == last:
                 e["atMs"] -= 12 * 3600000 + 1800000
-        (q,) = run(b)["qualification"].values()
+        for r in b["review_log.json"]:          # reviews share their attempt's instant
+            if r["atMs"] >= MS0 + 29 * 86400000:
+                r["atMs"] -= 12 * 3600000 + 1800000
+        r = run(b)
+        self.assertEqual(r["failures"], {})
+        (q,) = r["qualification"].values()
         self.assertEqual(q["evaluable_dates"], 29)
         self.assertEqual(q["evaluable_rows"], 240)
 
@@ -254,10 +259,63 @@ class ExportCheckTest(unittest.TestCase):
         evs.append(dict(first, id=10**6, atMs=first["atMs"] + 86400000))
         r = run(b)
         self.assertEqual(r["failures"].get("coverage.duplicate"), 1)
+        self.assertEqual(r["failures"].get("sequence.duplicate"), 1)
         self.assertEqual(r["qualification_status"], "fail")
         (q,) = r["qualification"].values()
         self.assertEqual(q["qualifying_dates"], 28)
         self.assertEqual(q["evaluable_rows"], 224)
+
+    def assertFails(self, b, code):
+        r = run(b)
+        self.assertIn(code, r["failures"])
+        self.assertEqual(r["qualification_status"], "fail")
+
+    def test_duplicate_review_ids_are_a_failure(self):
+        b = build(drop=5)
+        b["review_log.json"].append(dict(b["review_log.json"][4], grade=1))
+        self.assertFails(b, "review_log.duplicate_id")
+
+    def test_bool_or_float_integers_are_rejected(self):
+        def concept_of(b, lid):
+            return next(e for e in b["scheduling_events.json"] if e["kind"] == "shadow_concept" and e["reviewLogId"] == lid)
+        for code, edit in (("event.field", lambda b: concept_of(b, 1).update(reviewLogId=True)),
+                           ("event.field", lambda b: concept_of(b, 1).update(reviewLogId=1.0)),
+                           ("event.field", lambda b: concept_of(b, 1).update(seq=float(concept_of(b, 1)["seq"]))),
+                           ("review_log.field", lambda b: b["review_log.json"][4].update(grade=True)),
+                           ("review_log.field", lambda b: b["review_log.json"][4].update(grade=2.5))):
+            b = build(drop=5)
+            edit(b)
+            self.assertFails(b, code)
+        b = build(truncated=True)
+        b["export_manifest.json"]["truncatedBeforeId"] = True
+        self.assertFalse(run(b)["manifest_ok"])
+
+    def test_concept_instant_must_match_its_attempt_and_review(self):
+        b = build()
+        next(e for e in b["scheduling_events.json"] if e["kind"] == "shadow_concept")["atMs"] += 27 * 86400000
+        self.assertFails(b, "sequence.instant")
+
+    def test_review_session_must_match_its_concept(self):
+        b = build()
+        b["review_log.json"][0]["sessionId"] = "other"
+        self.assertFails(b, "sequence.pair")
+
+    def test_covered_review_needs_a_string_source(self):
+        for bad in (None, ["x"]):
+            b = build(drop=5)
+            b["review_log.json"][4]["sourceId"] = bad
+            self.assertFails(b, "review_log.source")
+
+    def test_duplicate_events_are_a_failure(self):
+        b = build()
+        evs = b["scheduling_events.json"]
+        evs.append(dict(next(e for e in evs if e["kind"] == "answered_attempt")))
+        self.assertFails(b, "sequence.duplicate")
+
+    def test_inverted_gap_row_is_a_failure(self):
+        b = build()
+        b["scheduling_ledger.json"]["rows"].append({"gap": {"from": "2027-01-20", "to": "2027-01-10"}})
+        self.assertFails(b, "ledger.row")
 
     def test_capture_must_match_its_review_and_concept(self):
         for name, edit in (("domain", lambda e: e["payload"].update(dm="c")),

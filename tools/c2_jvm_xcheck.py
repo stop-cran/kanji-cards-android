@@ -168,9 +168,13 @@ def main(argv=None) -> int:
         print(f"FAILED: cannot use world or policy: {type(e).__name__}")   # messages can quote a private path
         return 2
     if a.work:
-        for name in ("c2_in.jsonl", "c2_out.jsonl"):
-            # A stale c2_out.jsonl would also be read back as if the JVM had just written it.
-            L.guard_output(os.path.join(a.work, name), allow_repo=a.allow_repo_output)
+        try:
+            for name in ("c2_in.jsonl", "c2_out.jsonl"):
+                # A stale c2_out.jsonl would also be read back as if the JVM had just written it.
+                L.guard_output(os.path.join(a.work, name), allow_repo=a.allow_repo_output)
+        except SystemExit:      # its message names the private path and an option this tool does not have
+            print("FAILED: --work must be a private directory without c2_in.jsonl or c2_out.jsonl")
+            return 2
     zone = None if a.zone == "null" else a.zone
     pairs = capture(world, policy, a.seeds)
     if not pairs:
@@ -183,6 +187,9 @@ def main(argv=None) -> int:
             result = compare([out for _, out in pairs], jvm_out)
         except (RuntimeError, ValueError) as e:
             print(f"FAILED: {e}")
+            return 2
+        except OSError as e:    # missing --work, --android or gradlew: the message would name the path
+            print(f"FAILED: cannot run the evaluator: {type(e).__name__}")
             return 2
     print(json.dumps({"arm": a.arm, "seeds": a.seeds, "zone": a.zone, "policy_version": L.POLICY_VERSION,
                       "policy": policy, "evaluator": evaluator_revision(a.android), **result}, sort_keys=True))

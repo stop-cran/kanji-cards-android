@@ -217,7 +217,12 @@ def ledger_index(ledger, F: Counter) -> tuple[dict, list, dict, set]:
     dates, gaps, bad = {}, [], set()
     for r in ledger["rows"]:
         if "gap" in r:
-            gaps.append((_day(r["gap"]["from"]), _day(r["gap"]["to"])))
+            g = r["gap"]
+            a, b = _day(g["from"]), _day(g["to"])
+            if a > b:
+                F["ledger.row"] += 1
+                a, b = b, a       # still block the whole span
+            gaps.append((a, b))
             continue
         day = _day(r["date"])
         zc = r.get("zc")
@@ -238,7 +243,16 @@ def check(d: str) -> dict:
     F = out["failures"]
     man = _load(d, "export_manifest.json", {}) or {}
     events = _load(d, "scheduling_events.json", []) or []
-    logs = {r["id"]: r for r in (_load(d, "review_log.json", []) or [])}
+    logs = {}
+    for r in (_load(d, "review_log.json", []) or []):
+        # Exact integer ids and grades: a bool or float would otherwise alias another review through hashing.
+        if not (_int(r.get("id"), 0, 2**63 - 1) and _int(r.get("grade"), 1, 4)):
+            F["review_log.field"] += 1
+            continue
+        if r["id"] in logs:
+            F["review_log.duplicate_id"] += 1
+            continue
+        logs[r["id"]] = r
     ledger = _load(d, "scheduling_ledger.json")
     fv = man.get("formatVersion")
     out["format_version"] = fv if isinstance(fv, int) and not isinstance(fv, bool) else "invalid" if fv is not None else None
@@ -248,7 +262,7 @@ def check(d: str) -> dict:
         if man["eventsTruncated"]:
             tb = man.get("truncatedBeforeId")
             first = events[0] if events else None
-            if not isinstance(tb, int) or first is None or first.get("id") != tb:
+            if not _int(tb, 0, 2**63 - 1) or first is None or first.get("id") != tb:
                 manifest_ok = False
             else:
                 complete_after = first.get("atMs")      # instant: earlier events on its UTC date may be missing
@@ -270,8 +284,23 @@ def check(d: str) -> dict:
     per_session: dict = defaultdict(list)
     sizes = defaultdict(int)
     invalid_rows: set = set()
+    seen_ids: set = set()
+    seen_seq: set = set()
     for e in events:
         k = e.get("kind")
+        # Envelope fields need exact integers (a bool or float aliases another id or passes seq arithmetic).
+        if not (_int(e.get("id"), 0, 2**63 - 1) and _int(e.get("seq"), 0, 2**31 - 1)
+                and _int(e.get("reviewLogId"), 0, 2**63 - 1, null=True)):
+            F["event.field"] += 1
+            invalid_rows.add(id(e))
+            continue
+        sq = (e.get("sessionId"), e["seq"]) if e.get("sessionId") is not None else None
+        if e["id"] in seen_ids or sq in seen_seq:
+            # Still processed below, so a duplicate concept row also blocks every date it touches.
+            F["sequence.duplicate"] += 1
+        seen_ids.add(e["id"])
+        if sq is not None:
+            seen_seq.add(sq)
         if e.get("sessionId") is not None:
             per_session[e["sessionId"]].append(e)
         if k in ROW_BOUND:
@@ -306,20 +335,36 @@ def check(d: str) -> dict:
         F["coverage.duplicate"] += len(dup_ids)
     if again:
         F["coverage.unexpected_row"] += again
-    pair_bad = unbound = 0
+    pair_bad = unbound = instant_bad = 0
     for lid, rows in concept_by_log.items():
         a = attempt_by_log.get(lid)
         if a is None or any(r.get("seq") != a.get("seq", -2) + 1 or r.get("sessionId") != a.get("sessionId") for r in rows):
             pair_bad += 1
         if any(r.get("sessionId") is None for r in rows) or (a is not None and a.get("sessionId") is None):
             unbound += 1
+        # The attempt, its concept row and the review are written together: their instants share one UTC date,
+        # and a review that names its session names the same one.
+        review = logs.get(lid)
+        days = {_utc(r.get("atMs")) for r in rows}
+        if a is not None:
+            days.add(_utc(a.get("atMs")))
+        if review is not None:
+            days.add(_utc(review.get("atMs")))
+            if review.get("sessionId") is not None and any(r.get("sessionId") != review["sessionId"] for r in rows):
+                pair_bad += 1
+        if len(days) > 1 and None not in days:
+            instant_bad += 1
     if pair_bad:
         F["sequence.pair"] += pair_bad
     if unbound:
         F["sequence.unbound"] += unbound
+    if instant_bad:
+        F["sequence.instant"] += instant_bad
     for r in covered:
         if _utc(r.get("atMs")) is None:
             F["review_log.at_ms"] += 1
+        if not isinstance(r.get("sourceId"), str):
+            F["review_log.source"] += 1
     for rows in concept_by_log.values():
         for r in rows:
             if _utc(r.get("atMs")) is None:

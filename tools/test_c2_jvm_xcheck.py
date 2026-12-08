@@ -95,10 +95,25 @@ class C2JvmXcheckTest(unittest.TestCase):
             keep = os.path.join(work, "c2_in.jsonl")
             with open(keep, "w", encoding="utf-8") as f:
                 f.write("keep\n")
-            with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(SystemExit):
-                X.main([world, "--android", d, "--work", work, "--allow-repo-output"])
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                self.assertEqual(X.main([world, "--android", d, "--work", work, "--allow-repo-output"]), 2)
+            self.assertNotIn(work, buf.getvalue())
+            self.assertNotIn("--overwrite", buf.getvalue())
             with open(keep, encoding="utf-8") as f:
                 self.assertEqual(f.read(), "keep\n")
+
+    def test_missing_work_or_android_exits_2_without_paths(self):
+        with tempfile.TemporaryDirectory() as d:
+            world = os.path.join(d, "w.json")
+            with open(world, "w", encoding="utf-8") as f:
+                json.dump(self.world, f)
+            for args in (["--android", d, "--work", os.path.join(d, "PRIVATE_absent")],
+                         ["--android", os.path.join(d, "PRIVATE_absent")]):
+                buf = io.StringIO()
+                with contextlib.redirect_stdout(buf):
+                    self.assertEqual(X.main([world, *args, "--allow-repo-output"]), 2)
+                self.assertNotIn("PRIVATE", buf.getvalue())
 
     def test_jvm_failure_does_not_echo_child_output(self):
         real = X.subprocess.run

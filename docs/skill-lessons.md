@@ -178,3 +178,30 @@ shadow-comparison and never-introducing tests, which were not shown to fail firs
   `test_world_bytes_do_not_depend_on_the_hash_seed`).
 - **Caveat**: ltsim-4 changes baselines (Hard grades, cutoff-day charges, event order); earlier results are not
   comparable. The Counters group remains an assumption until the export records it.
+## Re-review of 761d30c (PR #167)
+
+### C2 export checker and JVM cross-check
+
+- **Observed → expected → proposed**: duplicate review ids collapsed silently; bool/float values passed as integer
+  ids, sequences, grades and `truncatedBeforeId`; a concept row's instant was never compared with its attempt and
+  review; a covered review with a non-string `sourceId` blocked nothing; duplicate events and inverted ledger gaps
+  were accepted; review sessions were not compared; `c2_jvm_xcheck` printed paths and exited 1 for work-directory
+  and launch failures. Expected: each is a check failure, and launch failures exit 2 without paths. Applied as such;
+  the skill's exit-code text now says a manifest failure is a check failure (exit 1).
+- **Evidence**: `tools/test_c2_export_check.py` (duplicate ids, exact integer types, instant and session mismatches,
+  non-string source, duplicate events, inverted gap), `tools/test_c2_jvm_xcheck.py`
+  (`test_existing_work_files_are_not_overwritten`, `test_missing_work_or_android_exits_2_without_paths`).
+
+### Timeline simulator and exporter
+
+- **Observed → expected → proposed**: a hard-linked existing output let `--overwrite` write into the repository
+  (privacy blocker); Reading (`ReadingOpenBook`) dues, which the app's `ReviewDao.dueCount` counts, were dropped
+  from the shared backlog; the Counter fallback revived mode-ineligible states (all-kana `CounterReading`); nested
+  policy values (unknown deferral section, negative share or evidence, string flags) were accepted. Applied:
+  multi-link targets are refused; unserved sections' dues are kept as `backlog_dues` (engine `ltsim-5`); a missing
+  Counter state is never served; `merged` validates values.
+- **Evidence**: `tools/test_learning_timeline.py` (`test_guard_refuses_hard_linked_outputs`,
+  `test_unserved_section_states_count_in_the_shared_backlog`, `test_fallback_skips_mode_ineligible_counter_reviews`,
+  `test_nested_policy_values_are_validated`).
+- **Caveat**: ltsim-5 changes baselines for learners with Reading backlog; `backlog_dues` are never answered in the
+  model, so that backlog is an upper bound, identical across arms.

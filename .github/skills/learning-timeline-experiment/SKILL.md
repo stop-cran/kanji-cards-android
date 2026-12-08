@@ -35,7 +35,8 @@ The C2/c7d0 sections further down are needed only when the candidate involves C2
 
 2. Tools green and a synthetic dry run (no learner data). Every run uses a fresh directory; the tools refuse to
    overwrite a file (`--overwrite`) or to write inside a Git work tree (`--allow-repo-output`, synthetic only); the
-   check resolves junctions and symbolic links first, so a link into the repository is refused too.
+   check resolves junctions and symbolic links first, so a link into the repository is refused too, and an
+   existing target with more than one hard link is refused even with `--overwrite`.
 
    ```powershell
    $env:PYTHONIOENCODING = 'utf-8'; $env:PYTHONDONTWRITEBYTECODE = '1'; cd tools
@@ -139,7 +140,13 @@ for more jobs.
     assumption in `counter_group` (printed by the exporter). A learner known to use a narrower group makes
     Counter comparisons inconclusive.
   - Started items the modelled content selection misses stay review-only, except items the app excludes:
-    kana-only `WordReading` words and Counter cards no longer in the content keep their state but are never served.
+    kana-only `WordReading` words and Counter states missing from the mode's deck (deleted cards, or an all-kana
+    phrase in `CounterReading`) keep their state but are never served: Counter decks already hold every
+    mode-eligible card of every level, so the exclusion is per mode, not by card ID.
+  - Non-New states of other repository sections the simulator does not serve (for example Reading's
+    `ReadingOpenBook`; Listening excluded, as in the app's `dueCount` call) are kept as `backlog_dues`, so they
+    count in the shared backlog factor. They are never answered in the model, so that backlog only grows over the
+    horizon (an upper bound) and is identical across arms.
   - History rows carry the logged grade (1..4); answer fits replay it with FSRS-5's Hard/Easy factors (`W[15]`,
     `W[16]`). The cutoff day's earlier charged introductions, external ones included, are in `charged_today` and
     consume that day's allowance in the simulation.
@@ -192,7 +199,8 @@ for more jobs.
   (`POLICY_VERSION`, printed in the CLI header; ltsim-3 changed the session clock, allowance rounding, Reading
   charges, the cutoff and Words levels; ltsim-4 replays Hard grades, seeds the cutoff day's charges, processes
   external charges and probes in time order between answers, expires concept evidence by instant and requires
-  D+1 for C2 qualification, so earlier baselines are not comparable).
+  D+1 for C2 qualification; ltsim-5 counts unserved sections' dues in the backlog, so earlier baselines are not
+  comparable).
 - Event order: external charges and retention probes are processed in time order before each session start and
   before each answer (externals first on ties), so a session delayed by its predecessor sees every earlier charge and
   a probe never sees a later answer. Concept evidence is cached per local day but expires at the instant its oldest
@@ -206,7 +214,10 @@ the nested keys too: missing P1/P2 parameters from `P2_DEFAULTS` (`share` 0.2, `
 `max_late_days` null; `c7d0` defaults to `{"arm": "shadow", "legacy_verified": false}`, and `"arm": "applied"`
 requires `"fuzz": true`. `evidence` accepts only `E` and `D` (missing ones keep their defaults), `c2_shadow` needs
 exactly `E`, `D`, `m` and `addcap`, and `concept` is null or `"C1"`. Unknown keys at any level, non-object nested
-values, unknown `protect` sections and unsound combinations raise. Record the merged
+values, unknown `protect` sections and unsound combinations raise, and so do invalid values: flags (`advance`,
+`fuzz`, `legacy_verified`) must be booleans, numbers finite, `share` in (0, 1], `release_hour` an integer 0–23,
+counts (`E`, `D`, `floor`, `cycles`) integers in range, `deferral.section` an allowance section with positive
+`hours` and `override`. Record the merged
 policy (the CLI prints it after `##`), not the input. Duplicate policy names are rejected.
 
 - `allowance`: `{"policy": "P0"}` current; `P1` soft hold-back; `P2` deficit priority with `share`,
@@ -320,7 +331,8 @@ policy (the CLI prints it after `##`), not the input. Duplicate policy names are
   a checkout (for example a temporary `git worktree add --detach`) of the evaluator commit under test. It prints
   counts, failing fields, the first mismatching row index and the reason distribution only, so its output is safe
   to quote; exit 0 = no mismatch, 1 = mismatches, 2 = the run failed (unreadable world or policy, Gradle or JVM
-  failure; the error names only its exception type, never a path). Run it with a non-UTC zone and with `null` to
+  failure, a missing or non-fresh `--work` directory or checkout; the error names only its exception type or a
+  fixed message, never a path). Run it with a non-UTC zone and with `null` to
   show the result does not depend on `zone`. `c2_shadow.py` refuses an existing `--out` (including the input), and
   `c2_jvm_xcheck.py --work DIR` refuses existing `c2_in.jsonl`/`c2_out.jsonl` and repository paths; use a fresh
   private directory.
@@ -339,8 +351,10 @@ policy (the CLI prints it after `##`), not the input. Duplicate policy names are
   [D-24, D+2] are all clean (the UTC window [D-23, D+1] under any zone within ±14 h), and a row or covered
   review without a valid instant is a check failure. After truncation, D qualifies only if its UTC window starts
   at or after the first retained event. Exit 0 = no check failure (status `pass_upper_bound` or `fail`), 1 = check
-  failures (never a pass), 3 = inconclusive (missing ledger, manifest failure, no evaluable rows, or truncation
-  that removed the windows that could have qualified), 2 = usage. Run it on synthetic emulator exports first;
+  failures (never a pass; a manifest failure is a check failure), 3 = inconclusive without check failures (missing
+  ledger, no evaluable rows, or truncation that removed the windows that could have qualified), 2 = usage.
+  Duplicate review ids, duplicate events, non-integer ids/sequences/grades, rows whose attempt, concept and review
+  instants fall on different UTC dates or name different sessions, and inverted ledger gaps are check failures. Run it on synthetic emulator exports first;
   on a learner export, keep the export private and quote only the aggregates. The ledger layout it reads
   (`{state: {coverageStart, prunedThrough}, rows: [...]}`) is documented in its docstring and must match the app's
   `scheduling_ledger.json`; `tools/test_c2_export_check.py` covers it with synthetic exports.
