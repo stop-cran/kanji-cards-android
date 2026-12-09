@@ -37,8 +37,14 @@ Entry fields:
 - **Evidence**: #181 review/validation comments; private `api35-green.txt`, `api35-system-log.txt` and
   `api29-green.txt` session artifacts. The log establishes startup ANR, not its root cause.
   The earlier unchanged-production red case completed and found the unwanted numbered label.
+- **Serial-run finding**: the existing API 35 per-app locale was `[ru]`, so English selectors failed.
+  After recording it and selecting `[en]` for the English harness, the three new/changed label-boundary
+  cases passed; five neighboring flows reached obsolete ASCII-hyphen expectations while their resources
+  used an em dash. `api35-serial.txt` and `api35-serial-en.txt` retain both failed batches.
+  Use the actual resource templates for those selectors, verify the expected test locale before execution,
+  and restore the original platform locale afterward; do not change production copy to match stale tests.
 - **Decision**: serialize this task's reruns without changing production behavior or test timeouts;
-  permanent skill guidance remains pending owner review.
+  correct the affected harness selectors. Permanent skill guidance remains pending owner review.
 - **Outcome**: failed/incomplete batches excluded from acceptance; rerun results belong to #181.
 - **Later effect**: unknown until the serialized runs complete.
 

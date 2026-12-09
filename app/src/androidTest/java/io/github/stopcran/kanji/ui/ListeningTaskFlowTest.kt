@@ -27,6 +27,7 @@ import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.stopcran.kanji.R
 import io.github.stopcran.kanji.core.listening.ListeningTaskType
 import io.github.stopcran.kanji.core.listening.ListeningScope
 import io.github.stopcran.kanji.core.listening.ListeningTaskPackage
@@ -226,13 +227,15 @@ class ListeningTaskFlowTest {
                 screenshot("C-task-based-ready.png")
                 rule.onNodeWithText("Play remaining stages").performScrollTo().performClick()
                 rule.waitUntil(15_000) { vm.attempt?.phase == "answer" && !vm.busy }
-                val number = record.task.options.single { it.id == record.task.answer }.number.toString()
-                rule.onNodeWithText(number).performScrollTo().performClick()
+                val correct = record.task.options.single { it.id == record.task.answer }
+                rule.onNodeWithText(correct.number.toString()).performScrollTo().performClick()
                 rule.waitUntil(5_000) { !vm.busy }
                 rule.onNodeWithText("Check answer").performScrollTo().performClick()
                 rule.waitUntil(10_000) { vm.response != null && !vm.busy }
                 assertEquals(Grade.Good.value, vm.response?.grade)
-                rule.onNodeWithText("Correct - Good").assertIsDisplayed()
+                rule.onNodeWithText(rule.activity.getString(R.string.listening_task_outcome_grade, "Correct", "Good"))
+                    .assertIsDisplayed()
+                rule.onNodeWithText("Correct: ${correct.number}. ${correct.label}").performScrollTo().assertIsDisplayed()
                 screenshot("C-task-based-result.png")
                 rule.onNodeWithText("Read captured word article: 窓").performScrollTo().performClick()
                 rule.onNodeWithText("Captured window article").assertIsDisplayed()
@@ -270,7 +273,8 @@ class ListeningTaskFlowTest {
                 rule.onNodeWithText("Check answer").performScrollTo().performClick()
                 rule.waitUntil(10_000) { vm.response != null && !vm.busy }
                 assertEquals(Grade.Hard.value, vm.response?.grade)
-                rule.onNodeWithText("Correct - Hard").assertIsDisplayed()
+                rule.onNodeWithText(rule.activity.getString(R.string.listening_task_outcome_grade, "Correct", "Hard"))
+                    .assertIsDisplayed()
                 screenshot("C-key-point-help-result.png")
             } finally { finish(vm) }
         }

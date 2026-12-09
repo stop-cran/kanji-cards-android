@@ -88,6 +88,8 @@ The current module inventory lives in `settings.gradle.kts`; build tasks and int
   reachability tests; Compose idleness alone does not wait for the platform animation.
 - Native Kana button selectors should read `kana_remember` from resources: its English apostrophe is curly, unlike
   the Kanji drawing skip label. A shared ASCII literal misses the Kana control even when it is rendered.
+  Listening outcome/result selectors likewise use resource templates (em dash, not ASCII hyphen). Record the
+  emulator's per-app locale before English-only native tests and restore it afterward; #181 exposed both mismatches.
 
 ## Work flow
 

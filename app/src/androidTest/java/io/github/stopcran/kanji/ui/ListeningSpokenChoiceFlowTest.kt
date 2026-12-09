@@ -12,6 +12,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.stopcran.kanji.R
 import io.github.stopcran.kanji.core.content.ContentParser
 import io.github.stopcran.kanji.core.listening.*
 import io.github.stopcran.kanji.core.srs.Grade
@@ -98,7 +99,8 @@ class ListeningSpokenChoiceFlowTest {
                 rule.onNodeWithText("Done").assertIsDisplayed()
                 assertEquals(task.answer, vm.response?.answer)
                 assertEquals(Grade.Good.value, vm.response?.grade)
-                rule.onNodeWithText("Correct - Good").assertIsDisplayed()
+                rule.onNodeWithText(rule.activity.getString(R.string.listening_task_outcome_grade, "Correct", "Good"))
+                    .assertIsDisplayed()
                 rule.onNodeWithText("Correct: ${correct.number}. ${correct.label}").performScrollTo().assertIsDisplayed()
                 task.options.forEach { rule.onNodeWithText(it.rationale).assertExists() }
                 screenshot("D-${type.wire}-result.png")

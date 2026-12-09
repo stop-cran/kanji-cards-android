@@ -14,6 +14,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.stopcran.kanji.R
 import androidx.lifecycle.Lifecycle
 import io.github.stopcran.kanji.core.content.ContentParser
 import io.github.stopcran.kanji.core.listening.*
@@ -150,9 +151,12 @@ class ListeningAssessmentFlowTest {
                 val result = requireNotNull(vm.snapshot!!.result)
                 val firstScored = result.responses.indexOfFirst { !it.example }
                 val response = result.responses[firstScored]
-                val typeLabel = InstrumentationRegistry.getInstrumentation().targetContext.getString(response.type.labelResource())
-                val label = "Scored item 1/${profile.scoredCount} - $typeLabel"
-                rule.onNodeWithText("$label: Correct").performScrollTo().assertIsDisplayed()
+                val context = InstrumentationRegistry.getInstrumentation().targetContext
+                val typeLabel = context.getString(response.type.labelResource())
+                val ordinal = context.getString(R.string.listening_result_scored_item, 1, profile.scoredCount)
+                val label = context.getString(R.string.listening_result_item_type, ordinal, typeLabel)
+                rule.onNodeWithText(context.getString(R.string.listening_result_item_type_outcome, ordinal, typeLabel, "Correct"))
+                    .performScrollTo().assertIsDisplayed()
                 rule.onAllNodesWithText("Feedback and captured transcript")[firstScored].performScrollTo().performClick()
                 rule.waitUntil(10_000) { !vm.busy && vm.detail?.id == response.encounterId }
                 ready(vm)
