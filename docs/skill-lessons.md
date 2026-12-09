@@ -12,6 +12,18 @@ Entry fields:
 - **Outcome**: commit and test for an applied change; otherwise the current state.
 - **Later effect**: what changed in later runs, or `unknown` until observed.
 
+## 2026-12-09 drawing-export-review: paired replay review (#182)
+
+- **Observed → expected → proposed**: #176 selected and inspected 53 newly clean cases manually.
+  Expected a repeatable queue that also surfaces newly flagged drawings, attribution changes and known errors
+  that should stay flagged. Proposed matching replay manifests, private paired sheets and explicit adjudication.
+- **Evidence**: #176 comment `7530723401`; `ComparisonTest` uses synthetic inputs only.
+- **Decision**: owner approved the paired comparison and independent review. No historical gate reconstruction.
+- **Outcome**: `compare_replays.py` and the skill's paired workflow are implemented without changing grading.
+  Independent clarity review found that a missing shell variable could silently omit the export; the example
+  now sets/guards its ZIP and the CLI labels synthetic-only runs. Reference versus operational refusals are distinct.
+- **Later effect**: unknown until a subsequent grading audit.
+
 ## 2026-12-08 drawing-export-review: recognizer precedence in gate diagnostics (#176)
 
 - **Observed -> expected -> proposed**: final review found that Kanji replay omitted saved candidates when calling

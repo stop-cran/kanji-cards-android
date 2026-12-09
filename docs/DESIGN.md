@@ -1034,6 +1034,11 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   cases. `KanjiSyntheticMatchTest` requires every verdict and named issue with no exception lists and no sibling corpus.
   Separate assignment tests compare small sparse matrices against exhaustive search, including a greedy three-cycle trap.
   Public synthetic drawings are not learner fixtures or proof of ML Kit accuracy.
+- **Private paired replay:** the drawing review skill compares code revisions using the same adapter, runtime,
+  selected inputs, gate mode and effective references. The queue shows both directions of verdict change, typed
+  attribution and selected baseline-error controls; paired overlays aid human adjudication, not a ground-truth
+  decision. Keep the manifest, per-record queue and sheets outside Git. The optional all-strokes gate remains an
+  experiment and cannot establish historical accepted-card membership or live recognizer parity.
 
 ### Voice input (opt-in, on-device only)
 

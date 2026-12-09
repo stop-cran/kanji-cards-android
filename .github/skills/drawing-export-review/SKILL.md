@@ -118,6 +118,75 @@ For another JDK location, set `JAVA_HOME` explicitly instead of the discovery li
 - Look at the images yourself before concluding. Describe a position by an unambiguous reference ("the end of stroke 2
   sits right of the loop"), and check direction claims (left/right, up/down on a y-down screen) on a concrete point.
 
+### Compare two code versions
+
+Use the paired queue for **code-only** grading comparisons. Before looking at the after results, select a few
+baseline IDs that you confirmed are genuine mistakes (for example, order and reversal), not just records the
+baseline flagged. Keep these IDs private. Use disposable Kotlin source checkouts and run the **same copy** of
+the comparison-capable adapter from each checkout root. Keep the checkouts, adapter and inputs unchanged
+while each run is active. Run the JDK and Python preflight above and the following block in the **same shell**:
+
+```powershell
+$scripts = Join-Path (Get-Location).Path '.github\skills\drawing-export-review\scripts'
+$synthetic = Join-Path (Get-Location).Path 'core\src\test\resources\kana-synthetic\drawings.json'
+# Set these to the two app checkouts and the one fixed content checkout you prepared.
+$beforeCode = 'C:\scratch\baseline-app'
+$afterCode = 'C:\scratch\candidate-app'
+$content = 'C:\scratch\fixed-learning-japanese'
+$exportZip = Join-Path $env:USERPROFILE 'Downloads\kanji-drawings-YYYYMMDD-HHMMSS.zip'
+if (-not (Test-Path -LiteralPath $exportZip -PathType Leaf)) { throw 'Set exportZip to the fixed export ZIP' }
+$root = Join-Path $env:TEMP ("drawing-comparison-" + [guid]::NewGuid())
+$before = Join-Path $root 'before'
+$after = Join-Path $root 'after'
+function Invoke-PrivateReplay($checkout, $output) {
+    Push-Location -LiteralPath $checkout
+    try {
+        .\gradlew.bat -PcoreOnly -I (Join-Path $scripts 'replay.init.gradle') :core:drawingReplay `
+            "-PreplayOut=$output" "-PreplayExport=$exportZip" "-PreplaySynthetic=$synthetic" `
+            "-PreplayContent=$content" "-PreplayMode=all" "-PreplayGate=false" -q
+        if ($LASTEXITCODE -ne 0) { throw 'Replay failed; stop the comparison' }
+    } finally {
+        Pop-Location
+    }
+}
+Invoke-PrivateReplay $beforeCode $before
+# Read the baseline replay.txt and verify any controls before starting the after run.
+# Use @() if there are no verified controls; otherwise repeat --control for each selected ID.
+$controls = @()
+Invoke-PrivateReplay $afterCode $after
+python (Join-Path $scripts 'compare_replays.py') $before $after (Join-Path $root 'review') @controls
+```
+
+For example, set `$controls = @('--control', 'baseline-error.json')` using an actual baseline ID. Without
+controls the comparison offers no evidence that known errors stayed flagged. For synthetic-only review, skip
+the `$exportZip` assignment/guard and omit `-PreplayExport` on **both** runs. Clear `ONLY` for the full set or keep it fixed for both sides.
+
+- `run.json` records each code/content Git revision where available, source/build and adapter fingerprints,
+  runtime, selected input fingerprints and replay coverage. The comparator checks the overlay against its
+  manifest, then requires the same adapter, runtime, input fingerprints, mode, gate setting, selection, replayed
+  IDs, actual drawing inputs and effective references (including Kana components or Kanji order variants). A refusal means the runs
+  have different matched inputs; rerun with pinned inputs or describe a reference/content change as a separate
+  experiment. Code-only here means identical effective references: changes to `kana-strokes.json`, Kana
+  reference composition or content strokes are deliberately refused. Do not change inputs to force a pass.
+  Other refusals (controls, output paths or malformed files) need their stated operational correction, not
+  new fingerprints. Use an adapter compatible with both revisions; if an older revision
+  cannot build it, disclose the missing comparison. Identical code fingerprints are reported as a self-comparison,
+  not evidence of a grading change.
+- Read `review\review.json` privately. The transition counts cover **all** matched records. The queue includes
+  changed grades, typed issue attribution, matcher/gate diagnostics, wording-only changes and named controls.
+  Change-reason counts can overlap; use the queue length for the number of cases. `pairs-*.png` renders all
+  queue entries, eight pairs per page. A pair shares a scale only if both sides were aligned; a raw panel is
+  labelled and has no reference overlay. A changed fit is not evidence that the learner's drawing changed;
+  fit-only differences with otherwise identical verdicts and attribution do not enter this queue.
+- Inspect changed pairs in **both** directions. Record corrections, newly missed real errors, newly flagged
+  acceptable drawings and unclear cases; also check unchanged-grade attribution. Check that each control stays
+  flagged **for the intended reason**. If sampling, state the selection rule, checked counts and unreviewed counts.
+  A move to Clean alone is not a correction. Report aggregates only; the queue, IDs and sheets stay private.
+  This comparison still uses saved candidates and the selected gate mode, not live ML Kit or an historical cache.
+- Confirm each manifest's `inputs.export` is non-null and `coverage.exportSelected` is positive for an export
+  comparison. The CLI explicitly labels a missing export as synthetic-only. A synthetic-only or zero-selected-export
+  result must not be reported as a review of the learner's drawings.
+
 ## 4. Classify each disputed verdict
 
 For each record the learner or replay disputes, decide one of:
@@ -172,7 +241,7 @@ generator emits it directly. With gate replay, use a content checkout containing
 
 - Change one mechanism at a time; rerun the replay and the synthetic test after each. Record before/after counts of
   private verdicts (aggregates only) and of synthetic passes/known gaps. A change that fixes private cases but adds known
-  gaps is not done.
+  gaps is not done. Use the paired queue above to adjudicate changes and retained-error controls for code-only changes.
 - Pure logic lives in `core/draw` (`StrokeMatcher`, `ComponentMatcher`, `MarkJudge`, `ShapeDiagnosis`, `DrawGrader`);
   references in `core/kana/KanaReference` and `app/src/main/assets/kana-strokes.json`; app wording in EN/RU
   `strings.xml` and `DrawScreen.StrokeIssueText`; export fields in `DrawingLog`.
@@ -217,6 +286,7 @@ owner and say **not saved**.
 | Malformed record or unknown schema warning | Keep its ID/reason in the private report; update the reader before using that record as evidence. |
 | Missing asset or unsupported context | Report the coverage gap, not a clean verdict. |
 | Unknown command/runtime failure | Preserve the command, exit status and observation; do not invent a cause or report success. |
+| Comparator refuses a pair | Input/reference/record mismatches need comparable reruns; control errors need verified baseline IDs; output errors follow the privacy/overwrite rule above. |
 
 The issue report separates verified results from hypotheses, names unperformed checks and deviations with reasons,
 and gives observed -> expected -> proposed for each discrepancy. Anchor private details in the private replay rows/IDs;
@@ -233,5 +303,6 @@ Adapter checks: `python -m unittest discover -s .github\skills\drawing-export-re
 `DrawGrader.outcome` and `LookalikeGate`, including null/empty candidates, captured/content/missing references,
 gate-only rejection, legacy/trace/malformed/unknown-field/unknown-ID handling and overwrite refusal.
 `RenderTest` checks output boundaries, caption widths and an empty-extra gate-only record.
+`ComparisonTest` checks real synthetic replay output, comparable-input refusals, matched pairs, attribution and controls.
 Asset loading mirrors `KanaStudyViewModel.loadReferences` (including dropping empty glyphs); this is not Android
 asset-loader, fresh ML Kit, historical gate-pool/order-variant, full-schema or on-device renderer parity.

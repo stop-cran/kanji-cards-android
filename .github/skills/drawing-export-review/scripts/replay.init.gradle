@@ -6,7 +6,8 @@
 gradle.projectsEvaluated {
     def root = gradle.rootProject
     def p = root.project(':core')
-    def here = new File(buildscript.sourceFile.parentFile, 'replay-src')
+    def adapter = buildscript.sourceFile.parentFile
+    def here = new File(adapter, 'replay-src')
     def ss = p.sourceSets.create('drawingReplay')
     p.kotlin.sourceSets.getByName('drawingReplay').kotlin.srcDir(here)
     ss.compileClasspath += p.sourceSets.main.output + p.configurations.runtimeClasspath
@@ -32,7 +33,7 @@ gradle.projectsEvaluated {
                     throw new GradleException("Refusing to write replay output inside a Git work tree: $o")
                 }
             }
-            ['replay.txt', 'overlay.json'].each { name ->
+            ['replay.txt', 'overlay.json', 'run.json'].each { name ->
                 if (new File(o, name).exists()) throw new GradleException("Refusing to overwrite $name in $o")
             }
             if (!o.isDirectory() && !o.mkdirs()) throw new GradleException("Cannot create replay directory: $o")
@@ -43,7 +44,9 @@ gradle.projectsEvaluated {
                 o.absolutePath,
                 (root.findProperty('replayMode') ?: 'all').toString(),
                 root.file(root.findProperty('replayContent') ?: '../learning-japanese').absolutePath,
-                (root.findProperty('replayGate') ?: 'false').toString()
+                (root.findProperty('replayGate') ?: 'false').toString(),
+                root.projectDir.absolutePath,
+                adapter.absolutePath
             ])
         }
     }

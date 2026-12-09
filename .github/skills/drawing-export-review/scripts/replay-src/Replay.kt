@@ -27,7 +27,7 @@ import java.nio.file.StandardOpenOption.WRITE
 import java.util.zip.ZipFile
 
 // args: kana-strokes.json, synthetic drawings.json, export ZIP (or ""), output directory,
-// mode (all/kana/kanji, default all), content repository (optional), gate (true/false, default false).
+// mode (all/kana/kanji), content repository, gate (true/false), code root, adapter scripts directory.
 // Writes replay.txt (saved issues, legacy match and component match per drawing, skip counts) and overlay.json
 // (for render_overlay.py). Set ONLY=id1,id2 to replay selected drawings. Kana trace attempts are skipped: they are not
 // unaided handwriting. A captured reference that differs from the current composed one is flagged.
@@ -45,8 +45,10 @@ fun strokes(v: JsonElement): List<Stroke> = v.jsonArray.map { s ->
     }
 }
 
-fun loadGlyphs(file: File): Map<String, List<Stroke>> =
-    parse(file.readText()).jsonObject.mapValues { (_, v) ->
+fun loadGlyphs(file: File): Map<String, List<Stroke>> = loadGlyphs(file.readBytes())
+
+private fun loadGlyphs(bytes: ByteArray): Map<String, List<Stroke>> =
+    parse(bytes.decodeToString()).jsonObject.mapValues { (_, v) ->
         strokes(JsonArray(v.jsonObject.required("strokes").jsonArray.map { it.jsonObject.required("points") }))
     }.filterValues { it.isNotEmpty() }
 
@@ -75,14 +77,31 @@ fun main(args: Array<String>) = runReplay(args)
 
 fun runReplay(args: Array<String>, only: List<String>? =
     System.getenv("ONLY")?.split(",")?.map { it.trim() }?.filter { it.isNotEmpty() }) {
-    val glyphs = loadGlyphs(File(args[0]))
+    val glyphBytes = File(args[0]).readBytes()
+    val glyphs = loadGlyphs(glyphBytes)
+    val syntheticBytes = File(args[1]).readBytes()
+    val export = args[2].takeIf { it.isNotEmpty() }?.let(::File)
+    val exportHash = export?.replayHash()
     val mode = args.getOrNull(4) ?: "all"
     require(mode in setOf("all", "kana", "kanji")) { "replayMode must be all, kana or kanji" }
     val gate = args.getOrNull(6) ?: "false"
     require(gate in setOf("true", "false")) { "replayGate must be true or false" }
     require(gate != "true" || mode != "kana") { "replayGate requires Kanji replay" }
     val content = args.getOrNull(5)?.takeIf { it.isNotEmpty() }?.let(::File)
-    val kanjiReferences = if (mode == "kana") emptyMap() else loadKanjiReferences(content)
+    val contentHashes = mutableMapOf<String, String>()
+    val kanjiReferences = if (mode == "kana") emptyMap() else loadKanjiReferences(content, contentHashes)
+    val codeRoot = args.getOrNull(7)?.let(::File)
+    val adapterRoot = args.getOrNull(8)?.let(::File)
+    val codeHash = codeRoot?.let { root ->
+        val files = listOf("build.gradle.kts", "settings.gradle.kts", "gradle.properties",
+            "gradle", "core/build.gradle.kts", "core/src/main")
+        hashFiles(files.flatMap { File(root, it).walkTopDown().filter(File::isFile).toList() }
+            .associate { it.relativeTo(root).invariantSeparatorsPath to it.replayHash() })
+    }
+    val adapterHash = adapterRoot?.let { root ->
+        hashFiles((File(root, "replay-src").walkTopDown().filter { it.isFile && it.extension == "kt" }.toList() +
+            File(root, "replay.init.gradle")).associate { it.relativeTo(root).invariantSeparatorsPath to it.replayHash() })
+    }
     if (gate == "true") require(kanjiReferences.isNotEmpty()) { "replayGate requires a nonempty content strokes directory" }
     val matcher = StrokeMatcher()
     val out = StringBuilder()
@@ -102,13 +121,19 @@ fun runReplay(args: Array<String>, only: List<String>? =
     }
     fun compare(key: String) { comparisons[key] = (comparisons[key] ?: 0) + 1 }
     fun emit(label: String, target: String, reference: List<Stroke>, raw: List<Stroke>, current: MatchResult,
-             note: String, provenance: String, fields: JsonObject) {
+             note: String, provenance: String, referenceContext: JsonArray, fields: JsonObject,
+             candidates: List<String>? = null) {
         overlay[label] = buildJsonObject {
             put("target", target)
             put("ref", arr(reference))
             put("drawn", arr(raw.map { s -> current.fit?.apply(s) ?: s }))
             put("verdict", verdict(current))
             put("referenceSource", provenance)
+            put("referenceSha256", strokeHash(reference, referenceContext))
+            val candidateInput = candidates?.let { JsonArray(it.map(::JsonPrimitive)) } ?: JsonNull
+            put("recordSha256", strokeHash(raw, JsonArray(listOf(candidateInput))))
+            put("fit", current.fit?.let(::exactFit) ?: JsonNull)
+            put("origin", origin)
             put("issues", JsonArray(current.issues.map { issue -> buildJsonObject {
                 put("type", issue.type.name)
                 put("refIndex", issue.refIndex?.let(::JsonPrimitive) ?: JsonNull)
@@ -116,6 +141,8 @@ fun runReplay(args: Array<String>, only: List<String>? =
                 put("faults", JsonArray(issue.faults.map { JsonPrimitive(it.name) }))
                 put("part", issue.part?.name?.let(::JsonPrimitive) ?: JsonNull)
                 put("component", issue.component?.name?.let(::JsonPrimitive) ?: JsonNull)
+                put("otherRef", JsonArray(issue.otherRef.map(::JsonPrimitive)))
+                put("otherDrawn", JsonArray(issue.otherDrawn.map(::JsonPrimitive)))
             } }))
             put("extra", note)
             fields.forEach { (key, value) -> put(key, value) }
@@ -144,7 +171,8 @@ fun runReplay(args: Array<String>, only: List<String>? =
         compare("Kanji candidates ${when { candidates == null -> "unavailable"; candidates.isEmpty() -> "empty"; else -> "saved" }}")
         compare("Kanji ${if (outcome == null) "synthetic" else "saved=$outcome"} -> current=$current gate=$gate")
         match.issues.forEach { compare("Kanji issue ${it.type}") }
-        emit(label, target, reference, raw, match, note, provenance, buildJsonObject {
+        val orderContext = JsonArray(variants.map { JsonArray(it.map(::JsonPrimitive)) })
+        emit(label, target, reference, raw, match, note, provenance, orderContext, buildJsonObject {
             put("matcherClean", match.clean)
             put("outcome", current.name)
             put("gateEnabled", gate == "true")
@@ -154,7 +182,7 @@ fun runReplay(args: Array<String>, only: List<String>? =
             put("orderVariants", variants.size)
             put("verdict", "$current (gate=${if (gate == "true") "all-strokes experiment" else "disabled"}): ${verdict(match)}")
             savedIssues?.let { put("savedIssues", it) }
-        })
+        }, candidates)
         out.appendLine("$label [$target] $note\n   Kanji reference=$provenance orderVariants=${variants.size}" +
             "\n   matcher: ${verdict(match)}\n   outcome: $current gate=$gate lookalike=$lookalike")
         savedIssues?.let { out.appendLine("   saved: $it") }
@@ -185,7 +213,13 @@ fun runReplay(args: Array<String>, only: List<String>? =
             val key = "component issue ${it.type}"
             comparisons[key] = (comparisons[key] ?: 0) + 1
         }
-        emit(label, target, ref.strokes, raw, current, note, "current KanaReference.compose (not captured)", buildJsonObject {
+        val componentContext = JsonArray(ref.components.map { component -> buildJsonObject {
+            put("kind", component.kind.name)
+            put("strokes", JsonArray(component.strokes.map(::JsonPrimitive)))
+            put("owner", component.owner?.let(::JsonPrimitive) ?: JsonNull)
+            put("toSolo", exactFit(component.toSolo))
+        } })
+        emit(label, target, ref.strokes, raw, current, note, "current KanaReference.compose (not captured)", componentContext, buildJsonObject {
             put("legacyClean", legacy.clean)
             put("componentClean", current.clean)
             put("capturedReferenceMatches", captured?.let { sameReference(it, ref.strokes) }?.let(::JsonPrimitive) ?: JsonNull)
@@ -212,7 +246,7 @@ fun runReplay(args: Array<String>, only: List<String>? =
         }
     }
     out.appendLine("=== SYNTHETIC")
-    parse(File(args[1]).readText()).jsonArray.forEach { e ->
+    parse(syntheticBytes.decodeToString()).jsonArray.forEach { e ->
         val o = e.jsonObject
         if (!selected(o.text("id"))) return@forEach
         replay(
@@ -221,10 +255,10 @@ fun runReplay(args: Array<String>, only: List<String>? =
             captured = capturedReference(o),
         )
     }
-    if (args[2].isNotEmpty()) {
+    if (export != null) {
         origin = "export"
         out.appendLine("=== EXPORT")
-        ZipFile(args[2]).use { z ->
+        ZipFile(export).use { z ->
             z.entries().asSequence().filter { it.name.endsWith(".json") }.sortedBy { it.name }.forEach { e ->
                 val label = e.name.substringAfterLast('/')
                 if (!selected(label)) return@forEach
@@ -299,12 +333,36 @@ fun runReplay(args: Array<String>, only: List<String>? =
     out.appendLine("Kanji gate pool: ${if (gate == "true") "all current content strokes (experimental, not accepted-card membership or historical cache)" else "disabled"}")
     out.appendLine("Issue counts are occurrences, not rejected drawings")
     comparisons.forEach { (key, value) -> out.appendLine("$key: $value") }
+    check(export?.replayHash() == exportHash) { "Export changed during replay; use a fixed copy" }
+    val overlayBytes = JsonObject(overlay).toString().toByteArray()
+    val manifest = buildJsonObject {
+        put("version", 1)
+        put("codeHead", gitHead(codeRoot))
+        put("codeSha256", codeHash)
+        put("adapterSha256", adapterHash)
+        put("contentHead", gitHead(content.takeUnless { mode == "kana" }))
+        put("runtime", listOf("java.runtime.version", "os.name", "os.arch").joinToString(" / ") { System.getProperty(it) })
+        put("mode", mode)
+        put("gate", gate == "true")
+        put("only", only?.distinct()?.sorted()?.let { JsonArray(it.map(::JsonPrimitive)) } ?: JsonNull)
+        put("inputs", buildJsonObject {
+            put("glyphs", sha256(glyphBytes))
+            put("synthetic", sha256(syntheticBytes))
+            put("export", exportHash)
+            put("contentStrokes", hashFiles(contentHashes))
+        })
+        put("coverage", buildJsonObject {
+            put("replayed", overlay.size)
+            put("exportSelected", inventory["export records"] ?: 0)
+            put("skippedOrNoted", JsonObject(skipped.mapValues { JsonPrimitive(it.value) }))
+        })
+        put("overlaySha256", sha256(overlayBytes))
+    }
     Files.newBufferedWriter(File(args[3], "replay.txt").toPath(), Charsets.UTF_8, CREATE_NEW, WRITE).use {
         it.write(out.toString())
     }
-    Files.newBufferedWriter(File(args[3], "overlay.json").toPath(), Charsets.UTF_8, CREATE_NEW, WRITE).use {
-        it.write(JsonObject(overlay).toString())
-    }
+    Files.write(File(args[3], "overlay.json").toPath(), overlayBytes, CREATE_NEW, WRITE)
+    Files.writeString(File(args[3], "run.json").toPath(), manifest.toString(), Charsets.UTF_8, CREATE_NEW, WRITE)
     println("Wrote ${overlay.size} replays to ${args[3]}")
 }
 
@@ -321,7 +379,7 @@ private fun capturedReference(record: JsonObject): List<Stroke>? {
 
 private data class KanjiReference(val strokes: List<Stroke>, val orders: List<List<Int>>)
 
-private fun loadKanjiReferences(content: File?): Map<String, KanjiReference> {
+private fun loadKanjiReferences(content: File?, hashes: MutableMap<String, String>): Map<String, KanjiReference> {
     if (content == null || !content.exists()) return emptyMap()
     val directory = File(content, "strokes")
     require(directory.isDirectory) { "replayContent must contain a strokes directory" }
@@ -329,9 +387,12 @@ private fun loadKanjiReferences(content: File?): Map<String, KanjiReference> {
     return requireNotNull(directory.listFiles()) { "Cannot list content strokes" }
         .filter { it.extension == "json" && isSingleHan(it.nameWithoutExtension) }.sortedBy { it.name }
         .associate { file ->
-            val data = json.decodeFromString(io.github.stopcran.kanji.core.content.StrokeData.serializer(), file.readText())
+            val bytes = file.readBytes()
+            hashes[file.name] = sha256(bytes)
+            val text = bytes.decodeToString()
+            val data = json.decodeFromString(io.github.stopcran.kanji.core.content.StrokeData.serializer(), text)
             require(data.kanji == file.nameWithoutExtension) { "content stroke target differs from filename" }
-            val points = strokes(parse(file.readText()).jsonObject.required("strokes").jsonArray.let { entries ->
+            val points = strokes(parse(text).jsonObject.required("strokes").jsonArray.let { entries ->
                 JsonArray(entries.map { it.jsonObject.required("points") })
             })
             require(points.isNotEmpty()) { "empty content reference" }
