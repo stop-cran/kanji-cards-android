@@ -534,6 +534,10 @@ and do not leave the blocker unreported. Content-repository work follows that re
 
 ## Tooling gotchas (Windows / PowerShell)
 
+- Fresh content clones need `git -c core.longpaths=true clone ...` for deeply nested contributor evidence.
+  An interrupted checkout can leave an existing zero-byte asset: restoring only missing files is insufficient.
+  Verify manifest hashes with the parser's per-map raw/LF-normalised rules before treating corpus-test
+  failures as content defects (#182).
 - Drawing replay's Kanji gate uses current content, not a historical cache; record the content commit and reference
   provenance before claiming parity. The skill documents the mode/gate switches and aggregate report contract (#177).
 - Drawing replay must validate and write the same absolute private output path: Gradle init scripts and JavaExec resolve

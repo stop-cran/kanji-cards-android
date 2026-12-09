@@ -228,12 +228,14 @@ class RenderTest(unittest.TestCase):
                 self.assertGreater(image.height, 302)
             entry.update(outcome="Clean", verdict="Clean (gate=disabled): CLEAN")
             (root / "overlay.json").write_text(json.dumps({"clean-kanji": entry}), encoding="utf-8")
-            with patch.object(sys, "argv", ["render_overlay.py", str(root), str(root / "clean.png")]):
+            with patch.object(sys, "argv", ["render_overlay.py", str(root), str(root / "clean.png")]), \
+                    patch.object(self.renderer, "font", return_value=self.renderer.ImageFont.load_default()):
                 self.renderer.main()
             with self.renderer.Image.open(root / "clean.png") as image:
-                colors = {color for _, color in image.getcolors(image.width * image.height)}
-                self.assertIn((0, 136, 0), colors)
-                self.assertNotIn((187, 0, 0), colors)
+                caption = image.crop((0, 302, image.width, image.height))
+                colors = {color for _, color in caption.getcolors(caption.width * caption.height)}
+                self.assertTrue(any(g > r + 20 and g > b + 20 for r, g, b in colors))
+                self.assertFalse(any(r > g + 20 and r > b + 20 for r, g, b in colors))
 
 
 if __name__ == "__main__":

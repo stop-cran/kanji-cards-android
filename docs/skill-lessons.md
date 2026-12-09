@@ -22,6 +22,8 @@ Entry fields:
 - **Outcome**: `compare_replays.py` and the skill's paired workflow are implemented without changing grading.
   Independent clarity review found that a missing shell variable could silently omit the export; the example
   now sets/guards its ZIP and the CLI labels synthetic-only runs. Reference versus operational refusals are distinct.
+  Linux CI exposed a font-dependent exact-RGB assertion in the new caption check. It now renders with Pillow's
+  fallback font and checks caption hue after antialiasing, rather than assuming a fully covered glyph pixel.
 - **Later effect**: unknown until a subsequent grading audit.
 
 ## 2026-12-08 drawing-export-review: recognizer precedence in gate diagnostics (#176)
