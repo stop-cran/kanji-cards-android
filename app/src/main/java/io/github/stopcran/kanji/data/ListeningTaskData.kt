@@ -53,8 +53,11 @@ data class ListeningTaskEncounterEntity(
     val closedAtMs: Long? = null, val closeReason: String? = null,
 )
 
+fun ListeningTaskEncounterEntity.hasShuffleableOptions(task: ListeningTaskPackage): Boolean =
+    kind == "graded" && assessmentId == null && ListeningTaskPolicy.canShuffleOptions(task)
+
 fun ListeningTaskEncounterEntity.presentedOptions(task: ListeningTaskPackage, state: ListeningTaskAttempt): List<TaskOption> =
-    if (kind == "graded" && assessmentId == null) ListeningTaskPolicy.options(task, state.optionOrder) else task.options
+    if (hasShuffleableOptions(task)) ListeningTaskPolicy.options(task, state.optionOrder) else task.options
 
 @Entity(tableName = "listening_assessments", indices = [Index(value = ["sourceId", "closedAtMs"])])
 data class ListeningAssessmentEntity(

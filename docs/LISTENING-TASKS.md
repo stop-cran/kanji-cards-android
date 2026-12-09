@@ -49,9 +49,12 @@ The first two types do **not** acquire an invented N3-style reading-window disti
 Separate fixtures must preserve their objectives even where code and stage order agree.
 Packages retain authored option order and numbering, including numbered maps. Fresh scored guided
 attempts shuffle text choices with no visual, persisting the option-ID permutation separately from
-approved package/media bytes. Each original number remains attached to its choice, even when displayed
-out of numeric order; authors must not rely on text choices' screen positions. Any picture-bearing task,
-spoken/visual choices, unscored Study and diagnostics retain authored order. Legacy dialogue Listening
+approved package/media bytes. These shuffleable standalone graded choices show only authored answer text
+in preview, answer buttons, help and feedback; option-number prefixes are omitted, including for legacy
+captures that fall back to authored order. Numbers within answer text remain unchanged, and original
+option numbers remain in the captured package. Authors must not rely on text choices' screen positions
+or option-number references. Any picture-bearing task, spoken/visual choices, unscored Study and diagnostics
+retain authored order and displayed numbers. Legacy dialogue Listening
 keeps its existing, separate capture-time shuffle.
 Task objectives are author-assigned, not mutually exclusive sentence templates.
 

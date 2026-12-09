@@ -8,11 +8,13 @@ import io.github.stopcran.kanji.R
 import io.github.stopcran.kanji.core.listening.ListeningTaskPackage
 import io.github.stopcran.kanji.core.listening.TaskOption
 import io.github.stopcran.kanji.core.srs.Grade
+import io.github.stopcran.kanji.data.hasShuffleableOptions
 import io.github.stopcran.kanji.data.presentedOptions
 
 @Composable
 internal fun ListeningTaskFeedback(vm: ListeningTaskViewModel, onWord: (String) -> Unit) {
     val task = requireNotNull(vm.task)
+    val row = requireNotNull(vm.encounter)
     vm.response?.let { result ->
         val outcome = when {
             result.giveUp -> stringResource(R.string.listening_given_up)
@@ -30,23 +32,24 @@ internal fun ListeningTaskFeedback(vm: ListeningTaskViewModel, onWord: (String) 
     }
     ListeningTaskFeedbackBody(task, vm.response?.answer, Modifier.listeningEvidence(vm), vm.vocabularyBodies,
         onWord, { vm.play(stage = it) }, !vm.busy && vm.error == null,
-        requireNotNull(vm.encounter).presentedOptions(task, requireNotNull(vm.response ?: vm.attempt)))
+        row.presentedOptions(task, requireNotNull(vm.response ?: vm.attempt)), numbered = !row.hasShuffleableOptions(task))
 }
 
 @Composable
 internal fun ListeningTaskFeedbackBody(
     task: ListeningTaskPackage, answer: String?, evidence: Modifier, words: Map<String, String>,
     onWord: (String) -> Unit, replay: (Int) -> Unit, replayEnabled: Boolean,
-    options: List<TaskOption> = task.options,
+    options: List<TaskOption> = task.options, numbered: Boolean = true,
 ) {
     options.forEach { option ->
         HorizontalDivider()
-        val prefix = when (option.id) {
-            task.answer -> stringResource(R.string.listening_correct_prefix, "")
-            answer -> stringResource(R.string.listening_your_answer_prefix, "")
-            else -> ""
+        val label = if (numbered) stringResource(R.string.listening_numbered_option, "", option.number, option.label) else option.label
+        val text = when (option.id) {
+            task.answer -> stringResource(R.string.listening_correct_prefix, label)
+            answer -> stringResource(R.string.listening_your_answer_prefix, label)
+            else -> label
         }
-        Text(stringResource(R.string.listening_numbered_option, prefix, option.number, option.label), evidence)
+        Text(text, evidence)
         Text(option.translation)
         Text(option.rationale, style = MaterialTheme.typography.bodySmall)
     }

@@ -26,6 +26,22 @@ Entry fields:
   fallback font and checks caption hue after antialiasing, rather than assuming a fully covered glyph pixel.
 - **Later effect**: unknown until a subsequent grading audit.
 
+## 2026-12-09 android-emulator: shared-host validation contention (#181)
+
+- **Observed -> expected -> proposed**: an API 35 instrumentation batch exited before any test completed
+  with a startup ANR; an API 29 batch had readiness/playback timeouts and was stopped before completion.
+  Several independent Gradle builds and two emulators were active, with about 0.6 GB host memory free.
+  Expected attributable native results, not a successful ADB exit mistaken for test success.
+  Proposed coordinating shared build/device ownership and rerunning one emulator at a time after heavy builds,
+  retaining the failed runs and checking each selected test's raw status.
+- **Evidence**: #181 review/validation comments; private `api35-green.txt`, `api35-system-log.txt` and
+  `api29-green.txt` session artifacts. The log establishes startup ANR, not its root cause.
+  The earlier unchanged-production red case completed and found the unwanted numbered label.
+- **Decision**: serialize this task's reruns without changing production behavior or test timeouts;
+  permanent skill guidance remains pending owner review.
+- **Outcome**: failed/incomplete batches excluded from acceptance; rerun results belong to #181.
+- **Later effect**: unknown until the serialized runs complete.
+
 ## 2026-12-08 drawing-export-review: recognizer precedence in gate diagnostics (#176)
 
 - **Observed -> expected -> proposed**: final review found that Kanji replay omitted saved candidates when calling

@@ -256,7 +256,7 @@ class ListeningTaskFlowTest {
             try {
                 awaitReady(vm)
                 rule.onNodeWithText("Key-point comprehension").assertIsDisplayed()
-                rule.onNodeWithText("1. ${record.task.options.first().label}").performScrollTo().assertIsDisplayed()
+                rule.onNodeWithText(record.task.options.first().label).performScrollTo().assertIsDisplayed()
                 rule.onNodeWithText(record.task.explanation).assertDoesNotExist()
                 rule.onNodeWithText("Show transcript and translation (help)").performScrollTo().performClick()
                 rule.waitUntil(5_000) { !vm.busy }
@@ -265,7 +265,7 @@ class ListeningTaskFlowTest {
                 rule.onNodeWithText("Play remaining stages").performScrollTo().performClick()
                 rule.waitUntil(15_000) { vm.attempt?.phase == "answer" && !vm.busy }
                 val option = record.task.options.single { it.id == record.task.answer }
-                rule.onNodeWithText("${option.number}. ${option.label}").performScrollTo().performClick()
+                rule.onNodeWithText(option.label).performScrollTo().performClick()
                 rule.waitUntil(5_000) { !vm.busy }
                 rule.onNodeWithText("Check answer").performScrollTo().performClick()
                 rule.waitUntil(10_000) { vm.response != null && !vm.busy }
@@ -276,7 +276,7 @@ class ListeningTaskFlowTest {
         }
     }
 
-    @Test fun shuffledWrittenChoicesKeepTheirNumbersThroughRecreationHelpAndFeedback() {
+    @Test fun shuffledWrittenChoicesStayUnnumberedThroughRecreationHelpAndFeedback() {
         ListeningUiFixture().use { fixture ->
             val task = fixture.records.single { it.task.taskType == ListeningTaskType.KeyPoint }.task
             val study = fixture.services.listeningTasks
@@ -298,8 +298,9 @@ class ListeningTaskFlowTest {
                 rule.onNodeWithText("Play remaining stages").performScrollTo().performClick()
                 rule.waitUntil(15_000) { original.attempt?.phase == "answer" && !original.busy }
                 val correct = task.options.single { it.id == task.answer }
-                rule.onNodeWithText("${correct.number}. ${correct.label}").performScrollTo().performClick()
+                rule.onNodeWithText(correct.label).performScrollTo().performClick()
                 rule.waitUntil(5_000) { original.attempt?.answer == correct.id && !original.busy }
+                screenshot("listening181-text-choice-selected.png")
                 rule.activityRule.scenario.recreate()
                 val restored = ListeningTaskViewModel(fixture.services, id)
                 rule.activityRule.scenario.onActivity {
@@ -311,6 +312,7 @@ class ListeningTaskFlowTest {
                 assertEquals(order, restored.attempt?.optionOrder)
                 assertEquals(correct.id, restored.attempt?.answer)
                 assertChoiceOrder(task, order)
+                rule.onNodeWithText(correct.label).performScrollTo().assertIsSelected()
                 rule.onNodeWithText("Show transcript and translation (help)").performScrollTo().performClick()
                 rule.waitUntil(5_000) { !restored.busy && "text-help" in requireNotNull(restored.attempt).assistance }
                 assertChoiceOrder(task, order)
@@ -321,11 +323,33 @@ class ListeningTaskFlowTest {
                 assertChoiceOrder(task, order, feedback = true)
                 assertEquals(captured.contentJson, restored.encounter?.contentJson)
                 assertEquals(1, runBlocking { fixture.db.reviews().allLog().size })
-                screenshot("listening129-shuffled-feedback.png")
+                rule.onNodeWithText("Correct: ${correct.label}").performScrollTo().assertIsDisplayed()
+                screenshot("listening181-text-choice-feedback.png")
             } finally {
                 finish(model.value)
                 finish(original)
             }
+        }
+    }
+
+    @Test fun unscoredWrittenStudyKeepsAuthoredNumbers() {
+        ListeningUiFixture().use { fixture ->
+            val task = fixture.records.single { it.task.taskType == ListeningTaskType.KeyPoint }.task
+            val id = runBlocking { fixture.services.listeningTasks.start(fixture.source, task.id, study = true) }
+            val vm = ListeningTaskViewModel(fixture.services, id)
+            rule.setContent { KanjiTheme { ListeningTaskEncounterView(vm, {}) { _, _ -> } } }
+            try {
+                awaitReady(vm)
+                val nodes = task.options.map {
+                    val prefix = if (it.id == task.answer) "Correct: " else ""
+                    rule.onNodeWithText("$prefix${it.number}. ${it.label}").assertExists()
+                }
+                val positions = nodes.map { it.fetchSemanticsNode().positionInRoot.y }
+                assertEquals(positions.sorted(), positions)
+                nodes.first().performScrollTo().assertIsDisplayed()
+                rule.onNodeWithText("Check answer").assertDoesNotExist()
+                assertTrue(runBlocking { fixture.db.reviews().allLog().isEmpty() })
+            } finally { finish(vm) }
         }
     }
 
@@ -334,7 +358,8 @@ class ListeningTaskFlowTest {
         val nodes = order.map { id ->
             val option = options.getValue(id)
             val prefix = if (feedback && id == task.answer) "Correct: " else ""
-            rule.onNodeWithText("$prefix${option.number}. ${option.label}")
+            rule.onNodeWithText("$prefix${option.number}. ${option.label}").assertDoesNotExist()
+            rule.onNodeWithText("$prefix${option.label}")
         }
         nodes.forEach { it.assertExists() }
         val positions = nodes.map { it.fetchSemanticsNode().positionInRoot.y }
@@ -465,7 +490,7 @@ class ListeningTaskFlowTest {
                 rule.waitUntil(5_000) { vm.attempt?.started == true }
                 assertNull(runBlocking { fixture.db.listeningTasks().encounter(id)?.exposedAtMs })
                 val option = fixture.records.single { it.task.taskType == ListeningTaskType.KeyPoint }.task.options.first()
-                rule.onNodeWithText("1. ${option.label}").performScrollTo().assertIsDisplayed()
+                rule.onNodeWithText(option.label).performScrollTo().assertIsDisplayed()
                 rule.waitUntil(5_000) { vm.encounter?.exposedAtMs != null }
                 assertTrue(vm.playing)
                 assertEquals(0, vm.attempt?.stageIndex)

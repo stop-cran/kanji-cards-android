@@ -40,11 +40,14 @@ object ListeningTaskPolicy {
         ListeningTaskType.VerbalExpression, ListeningTaskType.QuickResponse,
     )
 
+    fun canShuffleOptions(task: ListeningTaskPackage): Boolean =
+        task.choiceMode == TaskChoiceMode.Text && task.visual == null
+
     fun shuffledOptions(task: ListeningTaskPackage, random: Random = Random.Default): List<String>? =
-        if (task.choiceMode == TaskChoiceMode.Text && task.visual == null) task.options.map { it.id }.shuffled(random) else null
+        if (canShuffleOptions(task)) task.options.map { it.id }.shuffled(random) else null
 
     fun options(task: ListeningTaskPackage, order: List<String>?): List<TaskOption> {
-        if (task.choiceMode != TaskChoiceMode.Text || task.visual != null || order == null) return task.options
+        if (!canShuffleOptions(task) || order == null) return task.options
         val byId = task.options.associateBy { it.id }
         if (order.size != byId.size || order.toSet() != byId.keys) return task.options
         return order.map { byId.getValue(it) }

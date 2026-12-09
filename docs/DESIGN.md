@@ -736,12 +736,15 @@ with the immutable result; captured word articles retain their source and return
 Scroll ownership sits outside the article and portrait/landscape branches, keyed by encounter/phase.
 Fresh scored guided attempts shuffle text choices only when the task has no picture; scheduled and
 Practice more use the same capture-time rule. The optional captured option-ID order is reused for preview,
-help and feedback, including replay/resume/process recreation. Each authored number stays attached to its
-original option (e.g. displayed 3, 1, 4, 2), preserving spoken number references without rewriting approved
-packages/media. Text-only authors must not rely on fixed screen positions. Study, diagnostics, any
-picture-bearing task and spoken/visual choices stay authored. Old captures without an order, or malformed
+help and feedback, including replay/resume/process recreation. These shuffleable standalone graded
+choices display only the authored answer text in previews, buttons, help and feedback, not option-number
+prefixes. Numbers within the answer text remain untouched. Authored option numbers remain in the captured
+package; no IDs, order, grading or approved packages/media are rewritten. Text-only authors must not rely
+on fixed screen positions or option-number references. Study, diagnostics, any picture-bearing task and
+spoken/visual choices retain authored order and displayed numbers. Old captures without an order, or malformed
 permutations, use the complete authored order; they never shuffle on resume. Submitted responses freeze
-the same order alongside ID-based answers. A new random shuffle may legitimately repeat a prior order.
+the same order alongside ID-based answers. Eligible standalone graded text choices omit ordinal labels
+even with a legacy/fallback order or a shuffle that happens to match the authored order.
 App and Android Back use the same current-state callback: captured articles return locally,
 unscored study and submitted feedback close the encounter, and unfinished scored work pauses
 for resume/discard. Closing study retains exposure/cooldown without an SRS answer. Diagnostic

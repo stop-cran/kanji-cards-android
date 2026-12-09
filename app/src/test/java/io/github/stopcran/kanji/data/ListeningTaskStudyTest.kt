@@ -103,6 +103,7 @@ class ListeningTaskStudyTest {
         val id = study.start(source, fixture.task.id, selection)
         val order = requireNotNull(state(id).optionOrder)
         val captured = row(id)
+        assertTrue(captured.hasShuffleableOptions(fixture.task))
         study = newStudy()
         assertEquals(id, study.start(source, fixture.task.id, selection))
         study.recover(id)
@@ -132,15 +133,26 @@ class ListeningTaskStudyTest {
         study = newStudy()
         assertEquals(id, study.start(source, fixture.task.id, extra = true))
         assertNull(state(id).optionOrder)
+        assertTrue(row(id).hasShuffleableOptions(fixture.task))
         assertEquals(fixture.task.options, row(id).presentedOptions(fixture.task, state(id)))
         val shuffled = ListeningTaskAttempt(optionOrder = fixture.task.options.map { it.id }.reversed())
         listOf(old.copy(kind = "study"), old.copy(kind = "assessment", assessmentId = "parent"),
             old.copy(assessmentId = "parent")).forEach { excluded ->
+            assertFalse(excluded.hasShuffleableOptions(fixture.task))
             assertEquals(fixture.task.options, excluded.presentedOptions(fixture.task, shuffled))
+        }
+        listOf(
+            fixture.task.copy(visual = TaskVisual("context", "Numbered picture")),
+            fixture.task.copy(choiceMode = TaskChoiceMode.Visual),
+            taskFixture("park-invitation").task,
+        ).forEach { numbered ->
+            assertFalse(old.hasShuffleableOptions(numbered))
+            assertEquals(numbered.options, old.presentedOptions(numbered, shuffled))
         }
         study.close(id, discard = true)
         val unscored = study.start(source, fixture.task.id, study = true)
         assertNull(state(unscored).optionOrder)
+        assertFalse(row(unscored).hasShuffleableOptions(fixture.task))
         assertEquals(fixture.task.options, row(unscored).presentedOptions(fixture.task, state(unscored)))
         assertTrue(db.reviews().allLog().isEmpty())
     }
