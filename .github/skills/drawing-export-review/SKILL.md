@@ -19,7 +19,7 @@ description: Review exported Kana and Kanji drawings through the current matcher
 The numbered route below is a default, not an exhaustive list of permitted actions. A missing instruction is not a
 prohibition: deviate within the boundaries when needed, and report what changed and why.
 Use it for disputed grading, tolerance/reference/feedback changes, export-format changes (#168, #174), or a
-reference-only Kanji sweep (no export: start at section 5, "Any generated Kanji set").
+[reference-only Kanji sweep](#reference-only-kanji-sweep) (no export needed).
 Read `docs/DESIGN.md` section 6 first; it owns the schema, grading rules and rationale.
 
 ## 1. Locate and unpack
@@ -235,25 +235,29 @@ To replay a Kanji set through this adapter, pass `-PreplaySynthetic=<file>` with
 otherwise the target's current content reference is used. This is the adapter format, not a promise that every
 generator emits it directly. With gate replay, use a content checkout containing the relevant comparison references.
 
-Any generated Kanji set, including a corpus-wide sweep:
+For any generated Kanji set, keep the reference in 109 units and map only the drawing onto the canvas, as in
+`DrawViewModel`. See the Inputs bullet in the [kanji-synthetic README](../../../core/src/test/resources/kanji-synthetic/README.md#broad-sweep).
 
-- **Frame:** references stay in 109 units and only the drawing is mapped onto the canvas, as in `DrawViewModel`
-  (the README `#broad-sweep` Inputs bullet owns this rule). Never scale the reference to canvas pixels: #180's
-  first sweep did, so every verdict was measured in the wrong frame, and only review caught it.
-- **Frame check:** exact-copy controls do not detect a wrong frame: in #180's wrong-frame run all 2117 were Clean,
-  hiding #183. The sweep's frame-parity check is its `午|lookalike:牛` guard (matcher-clean and gated by 牛); a run
-  without both kanji has no frame check.
-- **Controls before counts:** read `summary.md`'s control failures (exact copies not Clean with the target on
-  top) before interpreting any category. Each failure must map to a filed issue (currently #183) or be reported
-  as a new finding about the grader or the reference. The test does not fail on control failures.
-- **Production path:** grade through the production call sequence (matcher with order variants, `LookalikeGate`,
-  `DrawGrader.outcome`), and report each candidate mode separately. Erroneous Clean means a variant other than
-  `control` or `declared-order` graded Clean with candidates absent, empty or a lookalike on top; target-on-top
-  Clean is #176's design. A matcher-only pass with
-  candidates absent is the `match.recognizable` fallback, reported separately and not as a false accept.
-- For a reference-only sweep of every Kanji in a content checkout, use `KanjiGradingSweepTest`. The
-  [kanji-synthetic README](../../../core/src/test/resources/kanji-synthetic/README.md#broad-sweep) owns its
-  procedure, categories, revision-comparison rules and limitations.
+### Reference-only Kanji sweep
+
+Skip the export and replay steps. Follow the README's Broad sweep procedure for `KanjiGradingSweepTest`: it shows
+how to pin the inputs, defines categories and explains how to compare revisions. The adapter mirrors `DrawViewModel.check`
+using the matcher with authored order variants, the same-stroke-count lookalike gate for matcher-clean drawings,
+and `DrawGrader.outcome` with simulated candidate lists. This is not a live recognizer or device check.
+
+- **Verify execution and the frame separately.** Check the test exit status and XML skip count before using the
+  report. Verify the 109-unit reference / canvas-pixel drawing split in the sweep inputs; exact-copy controls
+  can pass even in the wrong frame, as #180 found. If 午 is selected and 牛 is in the corpus, the harness also
+  asserts that `午|lookalike:牛` is matcher-clean and gated by 牛. A limited sweep can miss that guard, and its
+  success checks one pair, not general frame or on-device parity.
+- **Read controls before interpreting counts.** `summary.md` lists exact reference copies not graded Clean with
+  the target on top. The test reports those failures without failing on them. Match each to a known issue
+  (e.g. #183) or investigate and report a new grader/reference discrepancy.
+- **Distinguish candidate modes.** In this sweep an erroneous Clean is a variant other than `control` or
+  `declared-order` graded Clean with candidates null (recognizer unavailable), empty, or the lookalike on top
+  (lookalike variants only). Target-on-top Clean is excluded from this metric: #176 deliberately defers the
+  lookalike gate to the recognizer's top choice. A null-candidate Mistakes pass is a separate
+  `match.recognizable` fallback, not a Clean false accept.
 
 ## 6. Change, then re-measure
 
@@ -312,18 +316,22 @@ owner and say **not saved**.
 
 The issue report separates verified results from hypotheses, names unperformed checks and deviations with reasons,
 and gives observed -> expected -> proposed for each discrepancy. For export evidence, anchor private details in the
-private replay rows/IDs; public comments contain aggregates and code/test anchors only (sweep exception below). Check all reported counts and examples against artifacts.
+private replay rows/IDs; public comments contain aggregates and code/test anchors only. Check all reported counts
+and examples against artifacts.
 Use this aggregate report shape: export/selected/replayed/skipped counts (with trace and missing-reference counts),
 reference-source counts and content commit, mode/gate/candidate limitations, saved -> current outcome counts (Kanji)
 or clean-state cross-tabs (Kana), issue occurrences (not rejected drawings), and named synthetic cases with
 pass/known-gap counts before -> after. State which regrades were already pinned, which are new, and which remain
 unexplained; do not make a parity claim from a total alone. Keep IDs, raw candidates, per-record rows and overlays private.
-A reference-only sweep report gives the content and app commits, kanji and variant counts, control failures, and
-attempts and erroneous Clean per category, ambiguity bucket and candidate mode (`control` and `declared-order`
-excluded). List and
-inspect every erroneous Clean. Report the matcher-only fallback rate separately: `pass null` minus `Clean null` per
-category. Unlike export record IDs, sweep recipe IDs and `summary.md` rows are synthetic data from publishable
-references and may be posted when the content revision carries no suffix.
+
+For a reference-only sweep, report the content and app revisions, kanji and variant counts, control failures,
+and attempts and erroneous Clean per category, ambiguity bucket and applicable candidate mode. List and inspect
+every erroneous Clean. Use only rows other than `control` and `declared-order` for error numerators and denominators.
+Report the null-candidate Mistakes count separately: in each eligible `summary.md` row, subtract `Clean null`
+from `pass null` and divide that difference by the same row's `attempts` for the rate. To combine rows, sum
+their counts and attempts before dividing. For no-export sweeps on verified public content revisions, synthetic
+recipe IDs and public-reference summary rows may be posted; private content and export records are not covered
+by this allowance.
 
 Adapter checks: `python -m unittest discover -s .github\skills\drawing-export-review\scripts -p test_tools.py`
 (also run in CI). `ReplayGuardTest` covers relative paths and another Git checkout.

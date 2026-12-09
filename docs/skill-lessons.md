@@ -20,7 +20,8 @@ Entry fields:
      not the skill.
   2. No step for reading control failures. Exact-reference controls exposed 幼/琉 `MissingHook` (#183) after
      the frame fix (in `615ad48`); in the wrong-frame run all 2117 controls were Clean (private session summary,
-     not published), so controls do not detect a frame error; the `午|lookalike:牛` guard does.
+     not published). Exact-copy controls are not a frame check; the `午|lookalike:牛` guard checks one pair's
+     expected matcher/gate behavior when 午 is swept and 牛 is in the corpus.
   3. No pointer from the skill to the sweep procedure, its definition of erroneous Clean (by candidate mode),
      or its report shape.
   Expected the skill to prevent the frame error and route a corpus sweep. Proposed a short section 5 addition
@@ -29,9 +30,11 @@ Entry fields:
   the sweep frame, DESIGN section 6 the schema units; the skill only routes to them and adds what an agent must
   check before trusting counts.
 - **Evidence**: #180 comments `7548454674` and `7551685124`; `KanjiGradingSweepTest` (commit `615ad48`).
-- **Decision**: pending owner decision.
-- **Outcome**: not applied: proposed for #187 in an unmerged pull request; adapter checks not run (skill text only).
-- **Later effect**: unknown until the next synthetic sweep.
+- **Decision**: accepted by the owner to prevent a repeat of the #180 frame error and make the sweep route
+  discoverable; see [the reconciliation plan on #187](https://github.com/stop-cran/kanji-cards-android/issues/187#issuecomment-7555693735).
+- **Outcome**: skill guidance in [#188](https://github.com/stop-cran/kanji-cards-android/pull/188); no changes
+  to the sweep or replay tools. The reviewed revision and usage evidence are recorded on #187.
+- **Later effect**: unknown beyond the review run until the next independent synthetic sweep.
 
 ## 2026-12-09 drawing-export-review: paired replay review (#182)
 

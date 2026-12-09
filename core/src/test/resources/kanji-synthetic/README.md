@@ -58,7 +58,9 @@ check after Kanji matcher or lookalike-gate changes.
   `LookalikeGate` over same-count references for every matcher-clean drawing, `DrawGrader.outcome`). Each variant
   is graded with candidates `null` (recogniser unavailable), empty and the target on top; lookalike variants also
   with the lookalike on top.
-  An erroneous Clean is one in the first three modes; target-on-top Clean is #176's design, not a false accept.
+  An erroneous Clean is one with candidates `null`, empty or the lookalike on top, excluding `control` and
+  `declared-order` variants. Target-on-top Clean is excluded: #176 lets the recognizer's top choice bypass
+  the lookalike gate.
   To replay on an older commit, copy both files there and adapt only the adapter.
 - **Ambiguity buckets** are reported separately rather than excluded: missing/reversed strokes shorter than
   14 units, reversals of near-closed strokes, swaps whose strokes are close (mean point distance under 0.17 of
