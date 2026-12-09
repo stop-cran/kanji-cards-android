@@ -393,7 +393,12 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
 - **Typed words** (`WordType`, `core/words/TypedAnswer.kt`): English prompt, free-text answer, no options. Gate is `WordDirection.gate` (established Review memory in EnToJp).
   Exact written form or a same-title/same-type synonym = Good; an explicitly authored `typing_alternatives` spelling is also Good for
   that prompt, without recording progress for the alternate word. Alternatives are exact, prompt-specific word IDs; no gloss inference,
-  reciprocity or transitive closure. Kana reading of a kanji word = Hard (re-asked); else Again. IME conversion is accepted as typed;
+  reciprocity or transitive closure. Kana reading of a kanji word = Hard (re-asked); else Again. Exception (#191): in a JLPT level
+  deck, when every ideograph of the asked word is eligible for the JP→EN reading tip (unclassified or above the selected cumulative
+  level, `WordKanjiHelp.allIdeographsHelped`), its own kana reading is Good (`KanaAccepted`) and the question says so instead of
+  "Reading alone counts as partial recall". Mixed words, All and tag decks, and an alternative's reading keep Hard; the tip policy
+  and SRS thresholds are unchanged. A borrowed padding word never gets this credit: it is recorded in its owner stack,
+  where the selected deck's level scope does not apply. IME conversion is accepted as typed;
   kana-to-kanji recall is left to other modes. No first-success cap. Its new items share the daily `newBudget`.
   A content-supplied `typing_hint` (#153) appears only below the Type prompt (`WordTypingHint`), never in the shared `WordQuizPrompt`:
   EnToJp shows the same title/tags beside choices such as 搾る/絞る, so a hint or an ordinary tag there would reveal the answer.

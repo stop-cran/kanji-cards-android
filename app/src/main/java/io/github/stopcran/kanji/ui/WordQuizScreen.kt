@@ -311,7 +311,8 @@ private fun TypeQuestion(s: WordQuizUi.TypeQuestion, vm: WordQuizViewModel) {
     WordTypingHint(s.word)
     Text(stringResource(R.string.word_type_spelling_prompt), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     if (s.word.word != s.word.reading) {
-        Text(stringResource(R.string.word_type_reading_partial), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
+        val hint = if (s.kanaAccepted) R.string.word_type_reading_full else R.string.word_type_reading_partial
+        Text(stringResource(hint), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
     }
     androidx.compose.material3.OutlinedTextField(
         value = vm.draft,
@@ -343,12 +344,13 @@ private fun TypeAnswer(s: WordQuizUi.TypeAnswer, vm: WordQuizViewModel, onOpenDo
             verdict == TypedVerdict.Exact -> stringResource(R.string.answer_correct)
             verdict == TypedVerdict.Alternative -> stringResource(R.string.word_type_answer_alternative, s.typed)
             verdict == TypedVerdict.KanaOnly -> stringResource(R.string.word_type_answer_kana_only)
+            verdict == TypedVerdict.KanaAccepted -> stringResource(R.string.word_type_answer_kana_accepted)
             else -> stringResource(R.string.answer_not_quite)
         },
         color = when (verdict) {
             TypedVerdict.Wrong -> wrongTextColor()
             TypedVerdict.KanaOnly -> MaterialTheme.colorScheme.onSurface
-            TypedVerdict.Exact, TypedVerdict.Alternative -> correctTextColor()
+            TypedVerdict.Exact, TypedVerdict.Alternative, TypedVerdict.KanaAccepted -> correctTextColor()
         },
         style = MaterialTheme.typography.titleMedium,
         modifier = Modifier.fillMaxWidth(),

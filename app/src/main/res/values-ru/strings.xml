@@ -1018,8 +1018,10 @@
     <string name="word_type_spelling_prompt">Введите японское написание слова.</string>
     <string name="word_type_spelling_hint">Подсказка к написанию: %1$s</string>
     <string name="word_type_reading_partial">Одно только чтение считается частичным воспоминанием.</string>
+    <string name="word_type_reading_full">Кандзи этого слова сложнее уровня колоды или без классификации: чтение каной засчитывается как полный ответ.</string>
     <string name="word_type_answer_give_up">Ничего страшного — вот ответ</string>
     <string name="word_type_answer_kana_only">Чтение вспомнили — написание нужно повторить</string>
+    <string name="word_type_answer_kana_accepted">Правильно — в этой колоде достаточно каны</string>
     <string name="word_type_answer_alternative">Правильно — допустимый вариант ответа: %1$s</string>
     <string name="word_review_spelling">Проверьте написание выше, затем нажмите «Далее».</string>
     <string name="word_review_alternative_spelling">Повторите написание: %1$s</string>

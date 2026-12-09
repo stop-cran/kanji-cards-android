@@ -88,8 +88,11 @@ sealed interface WordQuizUi {
     }
     data class Done(val answered: Int, val correct: Int, val suggestion: WordDirection? = null) : WordQuizUi
 
-    /** Typed mode: the English prompt and a free-text answer; the draft text lives in the view model. */
-    data class TypeQuestion(val word: WordEntity, val remaining: Int, val font: KanjiFont) : WordQuizUi
+    /**
+     * Typed mode: the English prompt and a free-text answer; the draft text lives in the view model.
+     * [kanaAccepted]: every kanji is beyond the selected level deck or unclassified and the word is not borrowed, so the kana reading is a full answer (#191).
+     */
+    data class TypeQuestion(val word: WordEntity, val remaining: Int, val font: KanjiFont, val kanaAccepted: Boolean = false) : WordQuizUi
     data class TypeAnswer(
         val word: WordEntity, val typed: String, val result: TypedResult, val remaining: Int, val font: KanjiFont, val gaveUp: Boolean,
     ) : WordQuizUi
@@ -302,7 +305,9 @@ class WordQuizViewModel(
         val entity = words.getValue(word)
         if (direction == WordDirection.Type) {
             draft = ""
-            ui = WordQuizUi.TypeQuestion(entity, session.pending + 1, nextFont(word))
+            // A borrowed word is graded in its owner stack, where the selected deck's level scope does not apply.
+            val kanaAccepted = word !in owners && kanjiHelp[word]?.allIdeographsHelped == true
+            ui = WordQuizUi.TypeQuestion(entity, session.pending + 1, nextFont(word), kanaAccepted)
             return
         }
         if (direction.usesPictures) {
@@ -424,7 +429,7 @@ class WordQuizViewModel(
         val q = ui as? WordQuizUi.TypeQuestion ?: return
         val typed = if (giveUp) "" else draft
         if (!giveUp && typed.isBlank()) return
-        val result = TypedAnswer.grade(typed, q.word.toCard(), cards, typingPeers::get)
+        val result = TypedAnswer.grade(typed, q.word.toCard(), cards, typingPeers::get, kanaAccepted = q.kanaAccepted)
         ui = WordQuizUi.TypeAnswer(q.word, typed, result, q.remaining, q.font, giveUp)
     }
 
@@ -434,7 +439,8 @@ class WordQuizViewModel(
             a.word.word,
             a.result.ok,
             weak = verdict == TypedVerdict.KanaOnly,
-            countsAsCorrect = verdict == TypedVerdict.Exact || verdict == TypedVerdict.Alternative,
+            countsAsCorrect = verdict == TypedVerdict.Exact || verdict == TypedVerdict.Alternative ||
+                verdict == TypedVerdict.KanaAccepted,
         )
         if (result.record) record(a.word.word, result.grade, null) else confirmOnly(a.word.word, result.grade)
         showNext()

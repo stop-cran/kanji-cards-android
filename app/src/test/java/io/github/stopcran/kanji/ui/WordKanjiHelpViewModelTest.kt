@@ -510,6 +510,96 @@ class WordKanjiHelpViewModelTest {
     }
 
     @Test
+    fun aboveLevelKanaTypingIsAFullAnswerOnlyWhenEveryKanjiIsAboveTheLevelDeck() = runBlocking {
+        db.content().insertKanji(mapOf("音" to 5, "難" to 3, "京" to null).map { (kanji, level) ->
+            KanjiEntity(source, kanji, "Character meaning", level, "", null, null, null, "", "", "", "", null, 0)
+        })
+        val above = "難京"
+        val mixed = "音難"
+        db.content().insertWords(listOf(
+            WordEntity(source, above, "なんきょう", "hard capital", "noun", "", "", "above body", 5),
+            WordEntity(source, mixed, "おとなん", "sound trouble", "noun", "", "", "mixed body", 5),
+        ))
+        suspend fun ask(deck: String, word: String): Pair<WordQuizUi.TypeQuestion, WordQuizViewModel> {
+            services.settings.setWordStack(deck)
+            for (w in listOf(above, mixed)) {
+                for (mode in listOf("WordJpEn", "WordEnJp")) {
+                    db.reviews().putState(ReviewStateEntity(source, deck, w, mode, "Review", 3.0, 5.0, 999, 500, 2, 0))
+                }
+                val due = if (w == word) 999L else Long.MAX_VALUE / 2
+                db.reviews().putState(ReviewStateEntity(source, deck, w, "WordType", "Review", 3.0, 5.0, due, 500, 2, 0))
+            }
+            val vm = WordQuizViewModel(services)
+            vm.ensureStarted(WordDirection.Type, false)
+            withTimeout(10_000) { while (vm.ui is WordQuizUi.Loading) delay(10) }
+            val q = vm.ui as WordQuizUi.TypeQuestion
+            assertEquals(word, q.word.word)
+            vm.onDraft(q.word.reading)
+            vm.submit()
+            return q to vm
+        }
+        suspend fun logs(deck: String) = db.reviews().allLog().filter { it.stack == deck && it.mode == "WordType" }
+
+        val (accepted, fullVm) = ask(stack, above)
+        assertTrue(accepted.kanaAccepted)
+        val answer = fullVm.ui as WordQuizUi.TypeAnswer
+        assertEquals(io.github.stopcran.kanji.core.words.TypedVerdict.KanaAccepted, answer.result.verdict)
+        fullVm.next(origin = answer)
+        withTimeout(10_000) { db.withTransaction {} }
+        assertEquals(listOf(above to 3), logs(stack).map { it.kanji to it.grade })
+        val done = fullVm.ui as WordQuizUi.Done
+        assertEquals(1 to 1, done.answered to done.correct)
+        fullVm.leaveSession()
+
+        val (partial, mixedVm) = ask(stack, mixed)
+        assertTrue(!partial.kanaAccepted)
+        val mixedAnswer = mixedVm.ui as WordQuizUi.TypeAnswer
+        assertEquals(io.github.stopcran.kanji.core.words.TypedVerdict.KanaOnly, mixedAnswer.result.verdict)
+        mixedVm.next(origin = mixedAnswer)
+        withTimeout(10_000) { db.withTransaction {} }
+        assertEquals(listOf(above to 3, mixed to 2), logs(stack).map { it.kanji to it.grade })
+        mixedVm.leaveSession()
+
+        val (allDeck, allVm) = ask(WordStacks.all.id, above)
+        assertTrue(!allDeck.kanaAccepted)
+        assertEquals(io.github.stopcran.kanji.core.words.TypedVerdict.KanaOnly, (allVm.ui as WordQuizUi.TypeAnswer).result.verdict)
+        allVm.leaveSession()
+        db.withTransaction {}
+    }
+
+    @Test
+    fun borrowedTypeWordKeepsPartialCreditInItsOwnerStack() = runBlocking {
+        install()
+        gate()
+        val borrowed = "開難"
+        db.content().insertWords(listOf(WordEntity(source, borrowed, "かいなん", "open trouble", "noun", "", "", "borrowed body", 5)))
+        for (mode in listOf("WordJpEn", "WordEnJp", "WordType")) {
+            db.reviews().putState(ReviewStateEntity(source, WordStacks.n4.id, borrowed, mode, "Review", 3.0, 5.0, 999, 500, 2, 0))
+        }
+        val vm = WordQuizViewModel(services)
+        vm.ensureStarted(WordDirection.Type, true)
+        withTimeout(10_000) { while (vm.ui is WordQuizUi.Loading) delay(10) }
+        var seen = false
+        while (!seen) {
+            val q = vm.ui as WordQuizUi.TypeQuestion
+            vm.onDraft(q.word.reading)
+            vm.submit()
+            val answer = vm.ui as WordQuizUi.TypeAnswer
+            if (q.word.word == borrowed) {
+                seen = true
+                assertTrue(!q.kanaAccepted)
+                assertEquals(io.github.stopcran.kanji.core.words.TypedVerdict.KanaOnly, answer.result.verdict)
+            }
+            vm.next(origin = answer)
+            withTimeout(10_000) { db.withTransaction {} }
+        }
+        val log = db.reviews().allLog().single { it.kanji == borrowed }
+        assertEquals(WordStacks.n4.id to 2, log.stack to log.grade)
+        vm.leaveSession()
+        db.withTransaction {}
+    }
+
+    @Test
     fun readingTypingAllAndThematicDecksDoNotOfferAnswerHelp() {
         install()
         gate()

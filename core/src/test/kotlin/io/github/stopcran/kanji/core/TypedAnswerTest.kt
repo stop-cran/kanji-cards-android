@@ -87,6 +87,29 @@ class TypedAnswerTest {
     }
 
     @Test
+    fun aboveLevelKanaAcceptanceUpgradesOnlyTheAskedWordsOwnReading() {
+        fun grade(input: String, target: WordCard, cards: List<WordCard> = all) =
+            TypedAnswer.grade(input, target, cards, kanaAccepted = true)
+        for (input in listOf("じょうだん", "ジョウダン")) {
+            val accepted = grade(input, joke)
+            assertEquals(TypedVerdict.KanaAccepted, accepted.verdict)
+            assertEquals(joke, accepted.matched)
+            assertTrue(accepted.ok)
+        }
+        assertEquals(TypedVerdict.Exact, grade("冗談", joke).verdict)
+        assertEquals(TypedVerdict.Exact, grade("観る", look).verdict)
+        assertEquals(TypedVerdict.Wrong, grade("だんわ", joke).verdict)
+
+        val target = card("一寸", "ちょっと", "a little; somewhat", alternatives = listOf("少し"))
+        val alternative = card("少し", "すこし", "a little; a bit")
+        val cards = listOf(target, alternative)
+        assertEquals(TypedVerdict.Alternative, grade("少し", target, cards).verdict)
+        val partial = grade("すこし", target, cards)
+        assertEquals(TypedVerdict.KanaOnly, partial.verdict)
+        assertEquals(alternative, partial.matched)
+    }
+
+    @Test
     fun partialCreditForADistinctReadingDoesNotRequireAKanjiSpelling() {
         val shirt = card("Tシャツ", "ティーシャツ", "T-shirt")
         val target = card("ティー", "ティー", "tee", alternatives = listOf(shirt.word))

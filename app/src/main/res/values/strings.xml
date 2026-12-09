@@ -1008,8 +1008,10 @@
     <string name="word_type_spelling_prompt">Type the word’s Japanese spelling.</string>
     <string name="word_type_spelling_hint">Spelling hint: %1$s</string>
     <string name="word_type_reading_partial">Reading alone counts as partial recall.</string>
+    <string name="word_type_reading_full">This word\'s kanji are beyond this deck\'s level or unclassified: the reading in kana counts as a full answer.</string>
     <string name="word_type_answer_give_up">No problem — here it is</string>
     <string name="word_type_answer_kana_only">Reading recalled — spelling needs practice</string>
+    <string name="word_type_answer_kana_accepted">Correct — kana is enough in this deck</string>
     <string name="word_type_answer_alternative">Correct — accepted alternative: %1$s</string>
     <string name="word_review_spelling">Review the spelling above, then choose Next.</string>
     <string name="word_review_alternative_spelling">Review the spelling: %1$s</string>

@@ -154,6 +154,10 @@ class WordsTest {
         assertEquals(n5.ranges.drop(1), n4.ranges)
         assertEquals(n5.reading, n4.reading)
         assertNull(WordKanjiHelp.build("音開", "おとかい", WordStacks.n4, levels))
+        assertFalse(n5.allIdeographsHelped)
+        assertFalse(WordKanjiHelp.build("音難", "おとなん", WordStacks.n5, levels)!!.allIdeographsHelped)
+        assertTrue(WordKanjiHelp.build("開難京", "かいなんきょう", WordStacks.n5, levels)!!.allIdeographsHelped)
+        assertFalse(n4.allIdeographsHelped)
     }
 
     @Test
