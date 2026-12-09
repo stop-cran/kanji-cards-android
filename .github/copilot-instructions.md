@@ -101,6 +101,7 @@ Code review: give each feature at least one bounded read-only review. Select all
 [the review-facet routing table](agents/README.md); use its handoff/report contract, including intent, a fixed diff snapshot
 and neighbouring implementation. Record facet selection, coverage gaps and adjudication on the issue. Review the uncommitted
 snapshot, then confirm the commit contains that same reviewed content; changes require renewed review.
+Changes to skills (including scripts their `SKILL.md` runs) or agent profiles also follow [the skill review route](instructions/skill-review.instructions.md).
 Adjudicate findings yourself: a reviewer's claim about direction or sign semantics
 (left/right, clockwise, up/down on a y-down screen) must be checked against a concrete example before acting. If the claim is only
 ambiguous wording, reword the user-facing text instead of flipping the logic.

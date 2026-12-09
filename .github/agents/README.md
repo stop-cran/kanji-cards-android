@@ -26,7 +26,8 @@ Do not run every agent for every change.
 | [review-instructions](review-instructions.agent.md) | Agent/skill instructions, workflows or contributor/acceptance policy | any affected behavioral facet |
 
 Instruction-only changes use review-instructions; add a behavioral facet if the
-instructions change its contract. For changes not covered by this table, use a
+instructions change its contract. Skill and agent changes follow
+[the skill review route](../instructions/skill-review.instructions.md). For changes not covered by this table, use a
 generic read-only reviewer with the contract and neighboring implementation.
 Every feature gets at least one reviewer; a missing matching profile is not a waiver.
 
