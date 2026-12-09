@@ -12,6 +12,27 @@ Entry fields:
 - **Outcome**: commit and test for an applied change; otherwise the current state.
 - **Later effect**: what changed in later runs, or `unknown` until observed.
 
+## 2026-12-09 drawing-export-review: reference-only Kanji grading sweep (#180, #187)
+
+- **Observed → expected → proposed**: #180 used only sections 5–6 because it had no learner data. Three gaps:
+  1. The skill never states the grading frame. The first sweep scaled references into canvas pixels, which
+     invalidated every verdict; the learning-facet review caught it (recorded in #180 comment `7548454674`),
+     not the skill.
+  2. No step for reading control failures. Exact-reference controls exposed 幼/琉 `MissingHook` (#183) after
+     the frame fix (in `615ad48`); in the wrong-frame run all 2117 controls were Clean (private session summary,
+     not published), so controls do not detect a frame error; the `午|lookalike:牛` guard does.
+  3. No pointer from the skill to the sweep procedure, its definition of erroneous Clean (by candidate mode),
+     or its report shape.
+  Expected the skill to prevent the frame error and route a corpus sweep. Proposed a short section 5 addition
+  (frame, frame check, controls before counts, production path, README link), a sweep entry point and a report
+  line. The procedure stays in the README. No separate skill: the README `#broad-sweep` owns the procedure and
+  the sweep frame, DESIGN section 6 the schema units; the skill only routes to them and adds what an agent must
+  check before trusting counts.
+- **Evidence**: #180 comments `7548454674` and `7551685124`; `KanjiGradingSweepTest` (commit `615ad48`).
+- **Decision**: pending owner decision.
+- **Outcome**: not applied: proposed for #187 in an unmerged pull request; adapter checks not run (skill text only).
+- **Later effect**: unknown until the next synthetic sweep.
+
 ## 2026-12-09 drawing-export-review: paired replay review (#182)
 
 - **Observed → expected → proposed**: #176 selected and inspected 53 newly clean cases manually.
