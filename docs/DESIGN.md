@@ -1042,6 +1042,17 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   attribution and selected baseline-error controls; paired overlays aid human adjudication, not a ground-truth
   decision. Keep the manifest, per-record queue and sheets outside Git. The optional all-strokes gate remains an
   experiment and cannot establish historical accepted-card membership or live recognizer parity.
+- **Broad synthetic Kanji sweep (#180):** the opt-in `KanjiGradingSweepTest` grades every plain reference of a content
+  checkout plus deterministic missing/extra/swapped/reversed/joined variants and every same-count lookalike with the
+  production grading calls, through a test adapter mirroring `DrawViewModel.check`, under simulated recogniser
+  answers (unavailable, empty, lookalike on top, target on top). An erroneous Clean counts only the first three modes;
+  target-on-top Clean is #176's design. At content `stop-cran/learning-japanese@2529b6d6` (2117 kanji,
+  424,262 variants) no erroneous variant was Clean on `7bbbc02` or on its parent `ca4a207` (adapter without gate
+  candidates). The gate caught all 50 matcher-clean lookalikes (48 on the parent). Without a recogniser, the matcher-only
+  fallback passes 58% of lookalike drawings as Mistakes (66% on the parent). Exact references of 幼 and 琉 are not
+  graded Clean (`MissingHook`) on both commits (#183). The sweep cannot see hand-noise escapes, which remain
+  `KanjiSyntheticMatchTest`'s job; procedure and limitations are in
+  [the kanji-synthetic README](../core/src/test/resources/kanji-synthetic/README.md#broad-sweep).
 
 ### Voice input (opt-in, on-device only)
 

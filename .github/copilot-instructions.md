@@ -544,6 +544,8 @@ and do not leave the blocker unreported. Content-repository work follows that re
   provenance before claiming parity. The skill documents the mode/gate switches and aggregate report contract (#177).
 - Drawing replay must validate and write the same absolute private output path: Gradle init scripts and JavaExec resolve
   relative paths against different working directories. The skill's guard and synthetic regression tests enforce this.
+- The opt-in broad Kanji grading sweep (#180) and its Windows content-clone setup are documented in
+  [the kanji-synthetic README](../core/src/test/resources/kanji-synthetic/README.md#broad-sweep).
 - Run Gradle with `$env:JAVA_HOME` set explicitly; new shells don't inherit it.
 - Non-ASCII output from Python/PowerShell needs `$env:PYTHONIOENCODING='utf-8'`.
 - `uiautomator dump` can print `ERROR: null root node returned by UiTestAutomationBridge` yet exit successfully and leave old XML behind.
