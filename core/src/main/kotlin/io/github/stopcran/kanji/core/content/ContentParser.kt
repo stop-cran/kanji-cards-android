@@ -1,5 +1,6 @@
 package io.github.stopcran.kanji.core.content
 
+import io.github.stopcran.kanji.core.kana.KanaCatalog
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -86,6 +87,9 @@ object ContentParser {
     const val KANJI_MEANING_PARSER_EPOCH = 1
     /** Advances when newly retained word metadata (e.g. `typing_hint`, `typing_alternatives`) needs reimport. */
     const val WORD_PARSER_EPOCH = 2
+    const val ARTICLE_PARSER_EPOCH = 1
+    private const val MAX_NOTE_KANA = 80
+    private val catalogKana = KanaCatalog.cards.values.flatten().mapTo(hashSetOf()) { it.kana }
     const val MAX_TYPING_HINT_CODE_POINTS = 32
     /** Characters that would make `typing_hint` anything other than one plain YAML scalar. */
     const val TYPING_HINT_FORBIDDEN = "[]{}'\"#:&*!|>%@`\\"
@@ -106,10 +110,7 @@ object ContentParser {
         val words = text.words
         val problems = text.problems
         resolveWordReferences(words, problems)
-        val titles = HashSet<String>()
-        val unique = text.kanji.filter { c ->
-            titles.add(c.title).also { if (!it) problems += "kanji/${c.kanji}.md: duplicate title '${c.title}'" }
-        }.toMutableList()
+        val unique = text.uniqueKanji()
         KanjiMeaningMetadata.resolveReferences(unique, problems)
         val listeningCatalog = io.github.stopcran.kanji.core.listening.ListeningContent.read(manifest, files)
         val verified = verifiedImages(manifest, files, problems, imageValidator)
@@ -157,6 +158,7 @@ object ContentParser {
             listening.records, listening.audio, listening.problems, curriculum, tasks, rejectedCounterQuestions, reading,
             grammarEvidence = DomainEvidence.grammar(grammarResolution.sets, vocabularySets, problems, words),
             counterEvidence = DomainEvidence.counters(counters, problems),
+            kanaNotes = text.kanaNotes(),
         )
     }
 
@@ -198,19 +200,50 @@ object ContentParser {
         val kanji = mutableListOf<KanjiCard>()
         val words = mutableListOf<WordArticle>()
         val articles = mutableListOf<Article>()
+        private val kanaClaims = mutableMapOf<String, List<String>>()
         val strokes = mutableMapOf<String, StrokeData>()
         val counters = mutableListOf<CounterFile>()
         val grammar = mutableListOf<GrammarSet>()
         val problems = mutableListOf<String>()
 
+        fun uniqueKanji(): MutableList<KanjiCard> {
+            val titles = HashSet<String>()
+            return kanji.filter { c ->
+                titles.add(c.title).also { if (!it) problems += "kanji/${c.kanji}.md: duplicate title '${c.title}'" }
+            }.toMutableList()
+        }
+
         fun add(path: String, text: String, baseLanguage: String) {
             when (path.substringBefore('/') to path.substringAfterLast('.')) {
                 "kanji" to "md" -> kanji += parseKanji(path, text)
                 "words" to "md" -> words += parseWord(path, text)
-                "articles" to "md" -> articles += parseArticle(path, text)
+                "articles" to "md" -> {
+                    val fm = FrontMatter.parse(text) { header ->
+                        if (header.lineSequence().any { it.substringBefore(':').trim().trim('\'', '"') == "kana" }) {
+                            problems += "$path: invalid front matter for 'kana' mapping"
+                        }
+                    }
+                    val article = parseArticle(path, text, fm)
+                    articles += article
+                    // Room stores articles by basename. Only the surviving body can supply its mapping.
+                    kanaClaims.remove(article.slug)
+                    if (fm != null && path == "articles/${article.slug}.md") {
+                        val glyphs = fm.noteKana(path, problems)
+                        if (glyphs.isNotEmpty()) kanaClaims[article.slug] = glyphs
+                    }
+                }
                 "counters" to "json" -> counters += parseCounter(path, text, baseLanguage)
                 "grammar" to "json" -> grammar += parseGrammar(path, text)
                 "strokes" to "json" -> parseStrokes(text).let { strokes[it.kanji] = it }
+            }
+        }
+
+        fun kanaNotes(): Map<String, String> = buildMap {
+            for ((slug, glyphs) in kanaClaims.toSortedMap()) {
+                for (glyph in glyphs) {
+                    val winner = putIfAbsent(glyph, slug)
+                    if (winner != null) problems += "articles/$slug.md: $glyph already mapped by articles/$winner.md"
+                }
             }
         }
     }
@@ -657,8 +690,21 @@ object ContentParser {
         )
     }
 
-    fun parseArticle(path: String, text: String): Article {
-        val fm = FrontMatter.parse(text)
+    private fun FrontMatter.Parsed.noteKana(path: String, problems: MutableList<String>): List<String> {
+        val claims = entries.filter { it.key.trim('\'', '"') == "kana" }
+        if (claims.isEmpty()) return emptyList()
+        val raw = claims.singleOrNull()?.takeIf { it.key == "kana" && !it.indented }
+        val list = raw?.let { FrontMatter.parseStringList(it.rawValue) }
+        if (list == null || list.size !in 1..MAX_NOTE_KANA) {
+            problems += "$path: 'kana' must be one top-level inline list of 1 to $MAX_NOTE_KANA strings"
+            return emptyList()
+        }
+        return list.distinct().filter { it in catalogKana }
+    }
+
+    fun parseArticle(path: String, text: String): Article = parseArticle(path, text, FrontMatter.parse(text))
+
+    private fun parseArticle(path: String, text: String, fm: FrontMatter.Parsed?): Article {
         val body = fm?.body ?: text.removePrefix("\uFEFF").replace("\r\n", "\n")
         val slug = path.substringAfterLast('/').removeSuffix(".md")
         val title = fm?.fields?.str("title")

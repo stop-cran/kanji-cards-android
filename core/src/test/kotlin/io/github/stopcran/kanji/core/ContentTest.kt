@@ -19,6 +19,51 @@ import java.io.ByteArrayOutputStream
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
+private fun manifest(files: Map<String, ByteArray>, schema: Int = 1, tamper: String? = null): ByteArray {
+    val entries = files.entries.joinToString(",") { (p, b) ->
+        val hash = if (p == tamper) "0".repeat(64) else ContentParser.sha256(b)
+        "\"$p\":\"$hash\""
+    }
+    return """{"schemaVersion":$schema,"contentVersion":"v1","files":{$entries}}""".toByteArray()
+}
+
+class KanaNoteContentTest {
+    @Test fun kanaNotesResolveFromImportedArticlesNotNamesOrManifestOrder() {
+        fun note(header: String) = "---\ntitle: Shared note\n$header\n---\n# Shared note\n\n[Details](x.md)".toByteArray()
+        val files = mapOf(
+            "articles/kana-z.md" to note("kana: [は, ピョ]"),
+            "articles/first.md" to note("extra: ignored\nkana: [は, ヲ, は, きゃ, unknown]"),
+            "articles/kana-a.md" to note("kana: [ピョ]"),
+            "articles/kana-guide.md" to note("extra: no mapping"),
+        )
+        val parsed = ContentParser.parse(files + ("manifest.json" to manifest(files, tamper = "articles/kana-a.md")))
+        assertEquals(mapOf("は" to "first", "ヲ" to "first", "きゃ" to "first", "ピョ" to "kana-z"), parsed.kanaNotes)
+        assertEquals("# Shared note\n\n[Details](x.md)", parsed.articles.single { it.slug == "first" }.body)
+        assertEquals(2, parsed.problems.size)
+        assertTrue(parsed.problems.any { "は" in it && "first" in it && "kana-z" in it })
+    }
+
+    @Test fun malformedKanaDeclarationsCostOnlyTheMapping() {
+        for (header in listOf(
+            "kana: []", "kana: は", "kana: [は, true]", "  kana: [は]", "\"kana\": [は]", "kana: [は]\nkana: [を]",
+            "kana: [${List(81) { "は" }.joinToString(",")}]",
+        )) {
+            val files = mapOf("articles/kana-note.md" to "---\ntitle: Note\n$header\n---\nBody".toByteArray())
+            val parsed = ContentParser.parse(files + ("manifest.json" to manifest(files)))
+            assertEquals(header, "Body", parsed.articles.single { it.slug == "kana-note" }.body)
+            assertEquals(header, emptyMap<String, String>(), parsed.kanaNotes)
+            assertEquals(header, 1, parsed.problems.size)
+            assertTrue(parsed.rejectedContent().files.isEmpty())
+        }
+        val block = "---\ntitle: Note\nkana:\n  - は\n---\nBody"
+        val files = mapOf("articles/kana-block.md" to block.toByteArray())
+        val parsed = ContentParser.parse(files + ("manifest.json" to manifest(files)))
+        assertEquals(block, parsed.articles.single { it.slug == "kana-block" }.body)
+        assertTrue(parsed.kanaNotes.isEmpty())
+        assertEquals(1, parsed.problems.size)
+    }
+}
+
 class ContentTest {
     private val kanjiMd = """
         ---
@@ -62,14 +107,6 @@ class ContentTest {
 
         # ねこ
     """.trimIndent()
-
-    private fun manifest(files: Map<String, ByteArray>, schema: Int = 1, tamper: String? = null): ByteArray {
-        val entries = files.entries.joinToString(",") { (p, b) ->
-            val hash = if (p == tamper) "0".repeat(64) else ContentParser.sha256(b)
-            "\"$p\":\"$hash\""
-        }
-        return """{"schemaVersion":$schema,"contentVersion":"v1","files":{$entries}}""".toByteArray()
-    }
 
     private fun sample(): Map<String, ByteArray> = mapOf(
         "kanji/日.md" to kanjiMd.toByteArray(),

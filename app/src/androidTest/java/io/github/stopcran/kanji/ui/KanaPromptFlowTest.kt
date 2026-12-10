@@ -16,6 +16,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performClick
+import io.github.stopcran.kanji.R
 import androidx.lifecycle.ViewModelStore
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
@@ -69,7 +71,7 @@ class KanaPromptFlowTest {
                 ) {
                     MaterialTheme {
                         current.value?.let { (route, vm) ->
-                            key(route) { KanaStudyScreen(route, {}, { _, _ -> }, vm) }
+                            key(route) { KanaStudyScreen(route, {}, { _, _ -> }, { _, _ -> }, vm) }
                         }
                     }
                 }
@@ -81,6 +83,8 @@ class KanaPromptFlowTest {
                     models.put(route, vm)
                     current.value = route to vm
                 }
+                rule.waitUntil(30_000) { vm.ui is KanaStudyUi.Study }
+                rule.onNodeWithText(context.getString(R.string.got_it_quiz_me)).performScrollTo().performClick()
                 rule.waitUntil(30_000) {
                     when (mode) {
                         KanaMode.Draw -> vm.ui is KanaStudyUi.DrawQuestion

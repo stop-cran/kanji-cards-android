@@ -414,6 +414,7 @@ private fun LegacyRouteBody(
             KanaStudyScreen(
                 sessionKey = route,
                 onBack = pop,
+                onOpenDoc = { source, path -> push(sourceDocRoute(source, path)) },
                 onPracticeMore = { script, mode ->
                     pop()
                     push("kana-study:${script.id}:${mode.name}:${System.currentTimeMillis()}:extra")

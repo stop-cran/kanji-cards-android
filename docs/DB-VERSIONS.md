@@ -49,6 +49,7 @@ Historical rows below are not claims that every version was shipped.
 | 29 | 1d520df65f86fbcc3c55f2d48865b1a6 | Scheduling telemetry (#165) | romanko-ms-implement-scheduling-fairness-163-165 | reserved | yes |
 | 30 | 284edb91ffb74898c4fe40f42dbe2c57 | Domain content fingerprints (#165 Phase B) | romanko-ms-implement-scheduling-fairness-163-165 | reserved | yes |
 | 31 | 3095e69da04a7266d1e8d96e462368eb | Scheduling ledger (#165 Phase B) | romanko-ms-implement-scheduling-fairness-163-165 | reserved | yes |
+| 32 | ca6f0fe0a80912302f0fd4dca60b1c8d | Source-scoped Kana article notes (#193) | romanko-ms-kana-study-view | reserved | yes |
 
 Version 26 is published in **main's source and schema export**, including Reading integration `03cd1d91`.
 V23's debug/test APK native integration and preservation acceptance passed; the signed release remains uninstalled

@@ -108,6 +108,7 @@ class KanjiApp : Application() {
                 io.github.stopcran.kanji.data.MIGRATION_28_29,
                 io.github.stopcran.kanji.data.MIGRATION_29_30,
                 io.github.stopcran.kanji.data.MIGRATION_30_31,
+                io.github.stopcran.kanji.data.MIGRATION_31_32,
             )
             .build()
     }

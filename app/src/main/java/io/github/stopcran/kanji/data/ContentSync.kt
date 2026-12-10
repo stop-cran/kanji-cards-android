@@ -125,6 +125,7 @@ private fun io.github.stopcran.kanji.core.content.ParsedContent.toSyncMeta(sourc
     kanjiReadingParserEpoch = ContentParser.KANJI_READING_PARSER_EPOCH,
     kanjiMeaningParserEpoch = ContentParser.KANJI_MEANING_PARSER_EPOCH,
     wordParserEpoch = ContentParser.WORD_PARSER_EPOCH,
+    articleParserEpoch = ContentParser.ARTICLE_PARSER_EPOCH,
     baseLanguage = manifest.baseLanguage,
     targetLanguage = manifest.targetLanguage,
     readingParserEpoch = io.github.stopcran.kanji.core.readingtext.ReadingContent.PARSER_EPOCH,
@@ -166,6 +167,7 @@ private fun io.github.stopcran.kanji.core.content.ParsedContent.toRows(sourceId:
         LazyRows(reading.images.keys.toList()) { path ->
             reading.images.getValue(path).let { bytes -> ReadingImageEntity(sourceId, path, ContentParser.rawSha256(bytes), bytes) }
         },
+        kanaNotes.map { (kana, slug) -> KanaNoteEntity(sourceId, kana, slug) },
     )
 }
 
@@ -316,7 +318,8 @@ class ContentSync(
         return (meta?.kanjiReadingParserEpoch ?: 0) < ContentParser.KANJI_READING_PARSER_EPOCH ||
             (meta?.readingParserEpoch ?: 0) < io.github.stopcran.kanji.core.readingtext.ReadingContent.PARSER_EPOCH ||
             (meta?.kanjiMeaningParserEpoch ?: 0) < ContentParser.KANJI_MEANING_PARSER_EPOCH ||
-            (meta?.wordParserEpoch ?: 0) < ContentParser.WORD_PARSER_EPOCH
+            (meta?.wordParserEpoch ?: 0) < ContentParser.WORD_PARSER_EPOCH ||
+            (meta?.articleParserEpoch ?: 0) < ContentParser.ARTICLE_PARSER_EPOCH || meta?.importedBranch != source.branch
     }
 
     private suspend fun needsParserRefresh(source: RepoSource): Boolean =
@@ -495,8 +498,10 @@ class ContentSync(
         if (db.content().meta(source.id) != null && db.reviews().grammarReadinessStatus(source.id)?.complete != true) {
             db.rebuildGrammarReadiness(source.id)
         }
-        val maySkipImport = !force && !needsParserRefresh(source)
         val head = headCommit(source)
+        // After a branch-archive fallback a matching version is not proof of the pinned revision.
+        val maySkipImport = !force && !needsParserRefresh(source) &&
+            (head == null || db.content().meta(source.id)?.contentRevision != null)
         // Rate-limited or offline: fall back to the branch archive (never a package set: without a resolved commit there is no
         // trust anchor), but at most once per interval so launches and worker retries cannot hammer codeload.
         if (!force && head == null && db.content().meta(source.id) != null) {
@@ -586,7 +591,8 @@ class ContentSync(
         val parsed = staged.parsed
         if (!isCurrent()) throw StaleSourceCandidateException()
         val rows = parsed.toRows(source.id)
-        val meta = parsed.toSyncMeta(source.id).copy(contentRevision = head).withFingerprints(parsed, rows, source)
+        val meta = parsed.toSyncMeta(source.id).copy(contentRevision = head, importedBranch = source.branch)
+            .withFingerprints(parsed, rows, source)
         val tasks = db.importListeningTasks(parsed, source, head)
         db.content().replaceContent(source.id, rows, meta.copy(problems = meta.problems + tasks.problems.size))
         db.cancelUnavailableTransitionChecks(source.id, System.currentTimeMillis())

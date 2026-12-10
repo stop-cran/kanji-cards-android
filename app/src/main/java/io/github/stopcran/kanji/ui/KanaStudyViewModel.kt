@@ -6,6 +6,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewModelScope
 import io.github.stopcran.kanji.Services
 import io.github.stopcran.kanji.core.content.StrokeData
+import io.github.stopcran.kanji.core.content.RepoSource
 import io.github.stopcran.kanji.core.draw.DrawGrader
 import io.github.stopcran.kanji.core.draw.DrawOutcome
 import io.github.stopcran.kanji.core.draw.DrawGate
@@ -34,7 +35,9 @@ import io.github.stopcran.kanji.core.telemetry.QueueMeta
 import io.github.stopcran.kanji.core.srs.CardPhase
 import androidx.room.withTransaction
 import io.github.stopcran.kanji.data.practiceMinimum
+import io.github.stopcran.kanji.data.isOrdinaryEntryAllowed
 import io.github.stopcran.kanji.data.toSrs
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -45,6 +48,7 @@ sealed interface KanaStudyUi {
     data object Loading : KanaStudyUi
     data class Empty(val reason: KanaEmptyReason) : KanaStudyUi
     data class Done(val answered: Int, val correct: Int) : KanaStudyUi
+    data class Study(val card: KanaCard, val remaining: Int) : KanaStudyUi
     data class QuizQuestion(val card: KanaCard, val options: List<String>, val remaining: Int) : KanaStudyUi
     data class QuizAnswer(val card: KanaCard, val options: List<String>, val picked: String, val remaining: Int) : KanaStudyUi
     data class TypeQuestion(val card: KanaCard, val remaining: Int) : KanaStudyUi
@@ -69,11 +73,17 @@ enum class KanaEmptyReason { NoPractice, PracticeMore, NothingDue }
 class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.sessionStore) {
     private val fsrs = Fsrs()
     private val matcher = StrokeMatcher()
-    private val recognizer = InkRecognizer()
+    private val recognition = lazy { InkRecognizer() }
+    private val recognizer by recognition
     private val references = mutableMapOf<String, List<Stroke>>()
     private val states = mutableMapOf<String, SrsState>()
     private var open: Set<String> = emptySet()
     private val traced = mutableSetOf<String>()
+    private val familiar = mutableSetOf<String>()
+    private lateinit var cardsById: Map<String, KanaCard>
+    val selectedSource get() = app.settings.source
+    private lateinit var noteSource: RepoSource
+    private var noteRevision: String? = null
     private var script = KanaScript.Hiragana
     private var mode = KanaMode.QuizKanaToRomaji
     private var session = QuizSession<String>(emptyList(), { it }, confirm = false)
@@ -96,6 +106,7 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
         started = true
         this.script = script
         this.mode = mode
+        noteSource = selectedSource.value
         if (mode == KanaMode.Draw) {
             modelState = ModelState.Downloading
             viewModelScope.launch { modelState = recognizer.prepare() }
@@ -105,9 +116,13 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
 
     private suspend fun start(extra: Boolean) {
         val cards = KanaCatalog.all(script)
+        cardsById = cards.associateBy { it.kana }
         val now = Instant.now()
-        app.db.reviews().states(KANA_SOURCE_ID, script.id, mode.name).forEach { states[it.kanji] = it.toSrs() }
-        if (mode == KanaMode.Draw) loadReferences(cards)
+        app.db.withTransaction {
+            app.db.reviews().states(KANA_SOURCE_ID, script.id, mode.name).forEach { states[it.kanji] = it.toSrs() }
+            familiar += app.db.reviews().startedItems(KANA_SOURCE_ID, script.id)
+            noteRevision = app.db.content().meta(noteSource.id)?.takeIf { it.importedBranch == noteSource.branch }?.contentRevision
+        }
         val capture = app.db.allowanceCapture(app.settings, KANA_SOURCE_ID, now)
         val allowance = capture.allowance.remaining
         open = KanaCatalog.unlocked(script, states).mapTo(HashSet()) { it.kana }
@@ -122,10 +137,15 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
             ui = KanaStudyUi.Empty(if (extra) KanaEmptyReason.NoPractice else KanaEmptyReason.PracticeMore)
             return
         }
+        if (mode == KanaMode.Draw || ids.any { it !in familiar }) loadReferences(cards)
         val telemetry = app.db.sessionTelemetry(KANA_SOURCE_ID, extra, QueueMeta.of(queued), capture)
         session = trackSession(QuizSession(ids, { it }, confirm = false), KANA_SOURCE_ID, script.id, mode.name, extra, telemetry)
-        showNext(cards.associateBy { it.kana })
+        showNext()
     }
+
+    internal fun note(source: RepoSource, language: String, kana: String) = noteRevision?.takeIf {
+        source == noteSource && isOrdinaryEntryAllowed(source)
+    }?.let { app.db.content().observeKanaNote(source.id, source.branch, it, language, kana) } ?: flowOf(null)
 
     private suspend fun loadReferences(cards: List<KanaCard>) {
         val data = withContext(Dispatchers.IO) {
@@ -145,7 +165,7 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
     private fun composed(card: KanaCard): KanaReference =
         KanaReference.compose(card.kana, references) ?: KanaReference(emptyList(), emptyList())
 
-    private fun showNext(cards: Map<String, KanaCard>) {
+    private fun showNext() {
         ink.clear()
         draft = ""
         val id = session.take()
@@ -154,18 +174,23 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
             ui = if (session.answered == 0) KanaStudyUi.Empty(KanaEmptyReason.NothingDue) else KanaStudyUi.Done(session.answered, session.correct)
             return
         }
-        val card = cards.getValue(id)
+        val card = cardsById.getValue(id)
         val remaining = session.pending + 1
-        ui = when (mode) {
-            KanaMode.QuizKanaToRomaji -> KanaStudyUi.QuizQuestion(card, options(card, cards.values, KanaMode.QuizKanaToRomaji), remaining)
-            KanaMode.QuizRomajiToKana -> KanaStudyUi.QuizQuestion(card, options(card, cards.values, KanaMode.QuizRomajiToKana), remaining)
-            KanaMode.Draw -> {
-                val trace = DrawGate.shouldTrace(true, states[id], traced, id)
-                if (trace) traced += id
-                KanaStudyUi.DrawQuestion(card, remaining, trace)
-            }
-            KanaMode.TypeKanaToRomaji, KanaMode.TypeRomajiToKana -> KanaStudyUi.TypeQuestion(card, remaining)
+        ui = if (familiar.add(id)) KanaStudyUi.Study(card, remaining) else question(card, remaining)
+    }
+
+    fun startQuestion(study: KanaStudyUi.Study) {
+        if (ui === study) ui = question(study.card, study.remaining)
+    }
+
+    private fun question(card: KanaCard, remaining: Int): KanaStudyUi = when (mode) {
+        KanaMode.QuizKanaToRomaji, KanaMode.QuizRomajiToKana -> KanaStudyUi.QuizQuestion(card, options(card, cardsById.values, mode), remaining)
+        KanaMode.Draw -> {
+            val trace = DrawGate.shouldTrace(true, states[card.kana], traced, card.kana)
+            if (trace) traced += card.kana
+            KanaStudyUi.DrawQuestion(card, remaining, trace)
         }
+        KanaMode.TypeKanaToRomaji, KanaMode.TypeRomajiToKana -> KanaStudyUi.TypeQuestion(card, remaining)
     }
 
     private fun options(card: KanaCard, all: Collection<KanaCard>, mode: KanaMode): List<String> {
@@ -258,7 +283,7 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
                 id = current.card.kana
                 if (current.trace) {
                     session.defer(id, 3)
-                    showNext(KanaCatalog.all(script).associateBy { it.kana })
+                    showNext()
                     return
                 }
                 correct = current.outcome != DrawOutcome.NotRecognized
@@ -267,7 +292,7 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
             else -> return
         }
         record(id, correct, weak, countsAsCorrect = correct && !weak)
-        showNext(KanaCatalog.all(script).associateBy { it.kana })
+        showNext()
     }
 
     private fun record(id: String, correct: Boolean, weak: Boolean, countsAsCorrect: Boolean) {
@@ -305,7 +330,7 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
     }
 
     override fun onCleared() {
-        recognizer.close()
+        if (recognition.isInitialized()) recognizer.close()
         super.onCleared()
     }
 }

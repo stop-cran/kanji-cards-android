@@ -30,13 +30,29 @@ class TypingHintMigrationTest {
 
     private suspend fun withDatabase(block: suspend (AppDatabase) -> Unit) {
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31)
+            .addMigrations(MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32)
             .allowMainThreadQueries()
             .build()
         try {
             block(db)
         } finally {
             db.close()
+        }
+    }
+
+    @Test
+    fun version31UpgradePreservesArticleAndLeavesMappingUnclaimed() = runBlocking {
+        createMigrationSchema(context, name, 31) { sqlite ->
+            sqlite.execSQL("INSERT INTO articles VALUES (?, 'kana-example', 'Title', 'Body')", arrayOf(source))
+            sqlite.execSQL("INSERT INTO sync_meta (sourceId, contentVersion, syncedAtMs, problems) VALUES (?, 'v1', 42, 0)", arrayOf(source))
+        }
+        repeat(2) {
+            withDatabase { db ->
+                assertEquals("Body", db.content().article(source, "kana-example")?.body)
+                val meta = requireNotNull(db.content().meta(source))
+                assertEquals(0, meta.articleParserEpoch)
+                assertNull(meta.importedBranch)
+            }
         }
     }
 
@@ -56,7 +72,7 @@ class TypingHintMigrationTest {
         }
         repeat(2) {
             withDatabase { db ->
-                assertEquals(31, db.openHelper.writableDatabase.version)
+                assertEquals(32, db.openHelper.writableDatabase.version)
                 val word = db.content().word(source, "搾る")!!
                 assertEquals("squeeze", word.title)
                 assertNull(word.typingHint)
@@ -97,7 +113,7 @@ class TypingHintMigrationTest {
             )
         }
         withDatabase { db ->
-            assertEquals(31, db.openHelper.writableDatabase.version)
+            assertEquals(32, db.openHelper.writableDatabase.version)
             val word = db.content().word(source, "ちょっと")!!
             assertEquals("扌", word.typingHint)
             assertEquals("", word.typingAlternatives)

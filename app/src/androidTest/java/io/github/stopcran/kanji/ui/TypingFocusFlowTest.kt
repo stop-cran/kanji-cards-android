@@ -127,14 +127,19 @@ class TypingFocusFlowTest {
         val vm = KanaStudyViewModel(fixture.services)
         val route = "kana:${script.id}:${mode.name}:${UUID.randomUUID()}"
         fixture.models.put(route, vm)
-        show { KanaStudyScreen(route, {}, { _, _ -> }, vm) }
+        show { KanaStudyScreen(route, {}, { _, _ -> }, { _, _ -> }, vm) }
         val seen = mutableListOf<String>()
         repeat(3) { step ->
+            rule.waitUntil(10_000) { vm.ui !is KanaStudyUi.Loading }
+            if (vm.ui is KanaStudyUi.Study) {
+                rule.onNodeWithText(rule.activity.getString(io.github.stopcran.kanji.R.string.got_it_quiz_me)).performScrollTo().performClick()
+            }
             rule.waitUntil(10_000) { vm.ui is KanaStudyUi.TypeQuestion }
             seen += rule.runOnIdle { (vm.ui as KanaStudyUi.TypeQuestion).card.kana }
-            assertAutomaticKeyboard("I don't remember")
+            val unsure = rule.activity.getString(io.github.stopcran.kanji.R.string.kana_remember)
+            assertAutomaticKeyboard(unsure)
             if (step == 0) assertDismissalSurvivesDraftChange { vm.onDraft("test") }
-            giveUpAndAdvance("I don't remember")
+            giveUpAndAdvance(unsure)
         }
         assertEquals(seen[0], seen[2])
     }

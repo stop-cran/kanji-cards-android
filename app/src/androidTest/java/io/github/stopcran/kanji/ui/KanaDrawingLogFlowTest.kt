@@ -69,7 +69,7 @@ class KanaDrawingLogFlowTest {
                     LocalConfiguration provides context.resources.configuration,
                 ) { MaterialTheme {
                     active.value?.let { (route, vm) ->
-                        key(route) { KanaStudyScreen(route, {}, { _, _ -> }, vm) }
+                        key(route) { KanaStudyScreen(route, {}, { _, _ -> }, { _, _ -> }, vm) }
                     }
                 } }
             }

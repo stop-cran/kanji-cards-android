@@ -1166,6 +1166,20 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   daily-count help stay below the row at full available width, with independent visibility. Settings keeps its
   standalone daily-count help. No wizard, new curriculum, extra study mode or progress reset.
 - **Kana progression:** Hiragana and katakana have independent review state. Yōon cards unlock per script and per mode only when both plain component kana are in Review with at least seven days of FSRS stability; voiced and semi-voiced kana (が, ぱ…) unlock the same way once their unvoiced base (か, は) is in Review with at least three days (`VOICED_UNLOCK_STABILITY_DAYS`; a first Good already gives about 3.2 days, so this is deliberately light, tune it from real use). A card already started in that mode stays available. Locked cards are excluded from that mode's study queues, quiz distractors and new-card counts, and the Kana page reports one total of locked kana per mode. In Kana drawing, a card with no prior Draw review is first shown with the faint numbered reference; this is a practice-only trace, then the card returns later to be drawn from memory without recording the trace attempt.
+- **Kana exposure before testing (#193):** before a glyph's first question in either regular or extra practice, show its
+  script-specific form, catalog romaji and accepted typing alternatives, plus the bundled numbered strokes when available.
+  “Got it — quiz me” asks that held question. One prior review state in **any mode of that script** suffices to skip
+  introduction; an in-session guard covers Again and the ungraded Draw trace. Leaving without an answer ends the session
+  with zero answers, consumes no allowance, and does not make the glyph familiar in a later session. Draw still teaches
+  the first trace in its own mode even when the learner already knows the glyph. No grading or scheduling rule changes.
+- **Optional Kana notes:** an ordinary article may declare one unindented `kana: [...]` string list (1–80 entries).
+  Retain exact built-in glyphs across both scripts, ignoring unknowns and repeated items; an invalid declaration warns
+  without rejecting the article. Competing slugs warn and the lexically first wins. Room replaces the source's mapping,
+  article bodies, imported branch, content revision and article parser epoch in the same transaction. An old epoch forces
+  a same-head reimport; do not infer a pinned revision from a branch-only download. The study session pins its optional
+  note source/branch/revision, independent of the built-in Kana progress source. Render offline only while the pin matches
+  the admitted selected content and composed language. Without a note there is no section. Study shows the ordinary
+  Markdown body; wrong answers offer it collapsed. Links are relative to the article and use normal document admission.
 - **Kana session prompts (#150):** romaji-to-kana choice/typing instructions (including session titles) and
   drawing/tracing prompts and canvas descriptions name the captured hiragana/katakana script.
   Localized sentence templates share a script subject with the appropriate English article/Russian case.

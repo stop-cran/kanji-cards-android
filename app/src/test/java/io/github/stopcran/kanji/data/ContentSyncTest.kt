@@ -728,6 +728,51 @@ class KanjiReadingSyncTest {
         assertEquals(downloads + 1, http.downloads)
     }
 
+    @Test
+    fun kanaNoteRefreshAndReplacementAreBoundToAcceptedSnapshot() = runBlocking {
+        val note = "---\ntitle: Fixture note\nkana: [は, へ, を, ヲ]\n---\n# Fixture note\n\n[Details](details.md)"
+        http.archiveBytes = archiveFiles("v1", mapOf(
+            "kanji/日.md" to kanjiMd("日", "sun").toByteArray(),
+            "articles/kana-particles.md" to note.toByteArray(),
+            "articles/details.md" to "# Details".toByteArray(),
+        ))
+        suspend fun lookup(id: String = source.id, branch: String = source.branch, revision: String = SHA_A,
+            language: String = "en", glyph: String = "は") = db.content().observeKanaNote(id, branch, revision, language, glyph).first()
+        assertNull(lookup())
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        val meta = requireNotNull(db.content().meta(source.id))
+        db.content().clearKanaNotes(source.id)
+        db.content().putMeta(meta.copy(articleParserEpoch = 0, importedBranch = null))
+        assertNull(lookup())
+        val downloads = http.downloads
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertEquals(downloads + 1, http.downloads)
+        assertEquals(meta.contentRevision, db.content().meta(source.id)?.contentRevision)
+        assertEquals("# Fixture note\n\n[Details](details.md)", lookup()?.body)
+        assertEquals("kana-particles", lookup(glyph = "ヲ")?.slug)
+        assertNull(lookup(glyph = "ハ"))
+        assertNull(lookup(branch = "other"))
+        assertNull(lookup(id = "other/source"))
+        assertNull(lookup(revision = SHA_B))
+        assertNull(lookup(language = "ru"))
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
+        assertEquals(downloads + 1, http.downloads)
+        http.headFails = true
+        assertTrue(sync.sync(source, force = true) is SyncResult.Updated)
+        assertNull(db.content().meta(source.id)?.contentRevision)
+        assertNull(lookup())
+        http.headFails = false
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        assertEquals("kana-particles", lookup()?.slug)
+        assertTrue(sync.sync(source) is SyncResult.UpToDate)
+        http.headSha = SHA_B
+        http.archiveBytes = archive("v2", mapOf("日" to "sun"))
+        assertTrue(sync.sync(source.copy(branch = "other")) is SyncResult.Updated)
+        assertNull(lookup())
+        assertNull(lookup(branch = "other", revision = SHA_B))
+        assertNull(db.content().article(source.id, "kana-particles"))
+    }
+
     /** #153/#155: a same-head, same-version deck is reimported once when word typing metadata is newly retained. */
     @Test
     fun wordEpochRefreshesTypingMetadataOnceForSameHeadVersionThroughFullAndLiteMappings() = runBlocking {

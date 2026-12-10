@@ -100,7 +100,7 @@ class KanaPacingFlowTest {
                 assertEquals(Triple(KanaScript.Katakana, mode, false), starts.last())
                 rule.onNodeWithText("← Back").performClick()
                 rule.onNodeWithText("Katakana").performScrollTo().assertIsSelected()
-                rule.onNodeWithText("How does Kana progression work?").assertIsDisplayed()
+                rule.onNodeWithText("How does Kana progression work?").performScrollTo().assertIsDisplayed()
             }
             assertEquals(KanaMode.entries.size, starts.size)
             assertEquals(0, runBlocking { fixture.db.reviews().allLog().size })
@@ -181,7 +181,7 @@ class KanaPacingFlowTest {
                     } else {
                         KanaStudyScreen(current.first, onBack = {
                             scope.launch { home.value = fixture.overview(); active.value = null }
-                        }, onPracticeMore = { _, _ -> open(true) }, vm = current.second)
+                        }, onPracticeMore = { _, _ -> open(true) }, onOpenDoc = { _, _ -> }, vm = current.second)
                     }
                 }
             }
@@ -230,7 +230,7 @@ class KanaPacingFlowTest {
                 rule.onNodeWithText("This count includes queued repeats.", substring = true).assertDoesNotExist()
                 if (index == 1) assertTrue(seen[0] != seen[1])
                 if (index == 4) assertEquals(seen[0], question.card.kana)
-                rule.onNodeWithText(if (index == 0) "I don't know" else question.card.kana)
+                rule.onNodeWithText(if (index == 0) dontKnowLabel() else question.card.kana)
                     .performScrollTo().performClick()
                 assertEquals(index, recorded(fixture))
                 rule.onNodeWithText("Next").performScrollTo().performClick()
@@ -260,7 +260,7 @@ class KanaPacingFlowTest {
             rule.waitUntil(10_000) { recorded(fixture) == 2 }
             assertEquals(first.card.kana, question(vm).card.kana)
             rule.onNodeWithText("Questions left: 1").assertIsDisplayed()
-            rule.onNodeWithText("I don't know").performScrollTo().performClick()
+            rule.onNodeWithText(dontKnowLabel()).performScrollTo().performClick()
             assertEquals(2, recorded(fixture))
             rule.onNodeWithText("Next").performScrollTo().performClick()
             rule.onNodeWithText("Session complete").assertIsDisplayed()
@@ -273,7 +273,7 @@ class KanaPacingFlowTest {
 
     private fun showSession(fixture: Fixture): KanaStudyViewModel {
         val (route, vm) = fixture.session(false)
-        rule.setContent { MaterialTheme { KanaStudyScreen(route, {}, { _, _ -> }, vm) } }
+        rule.setContent { MaterialTheme { KanaStudyScreen(route, {}, { _, _ -> }, { _, _ -> }, vm) } }
         return vm
     }
 
@@ -281,6 +281,8 @@ class KanaPacingFlowTest {
         rule.waitUntil(10_000) { vm.ui is KanaStudyUi.QuizQuestion }
         return rule.runOnIdle { vm.ui as KanaStudyUi.QuizQuestion }
     }
+
+    private fun dontKnowLabel() = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.kana_dont_know)
 
     private fun recorded(fixture: Fixture): Int = runBlocking {
         fixture.db.reviews().allLog().count { it.mode == fixture.mode.name }

@@ -6,30 +6,39 @@ object FrontMatter {
     data class Parsed(val fields: Map<String, Any>, val body: String, val entries: List<Entry>)
     private val plainKey = Regex("[A-Za-z_][A-Za-z0-9_-]*")
 
-    fun parse(text: String, requirePlainKeys: Boolean = false): Parsed? {
+    fun parse(text: String, requirePlainKeys: Boolean = false, onInvalidHeader: (String) -> Unit = {}): Parsed? {
         val normalized = text.removePrefix("\uFEFF").replace("\r\n", "\n")
         if (!normalized.startsWith("---\n")) return null
-        // Search from the newline that ends the opening delimiter so an empty header (`---\n---`) is recognised.
-        var end = normalized.indexOf("\n---", 3)
-        if (!requirePlainKeys) {
-            while (end >= 0) {
-                val lineEnd = normalized.indexOf('\n', end + 1).let { if (it < 0) normalized.length else it }
-                if (normalized.substring(end + 4, lineEnd).isBlank()) break
-                end = normalized.indexOf("\n---", end + 1)
-            }
-        }
+        val end = closingMarker(normalized, requirePlainKeys)
         if (end < 0) return null
         val header = if (end <= 4) "" else normalized.substring(4, end)
-        val markerEnd = normalized.indexOf('\n', end + 1).let { if (it < 0) normalized.length else it }
-        if (requirePlainKeys) {
-            // A delimiter prefix must not conceal unsupported keys from word-header validation.
-            val suffix = normalized.substring(end + 4, markerEnd)
-            if (suffix.isNotBlank() && (!suffix.first().isWhitespace() || !suffix.trimStart().startsWith("#"))) {
+        val entries = parseEntries(header, requirePlainKeys) ?: run {
+            onInvalidHeader(header)
+            return null
+        }
+        val markerEnd = lineEnd(normalized, end + 1)
+        val body = normalized.substring((markerEnd + 1).coerceAtMost(normalized.length)).trimStart('\n')
+        return Parsed(entries.associate { it.key to parseValue(it.rawValue) }, body, entries)
+    }
+
+    private fun lineEnd(text: String, from: Int) = text.indexOf('\n', from).let { if (it < 0) text.length else it }
+
+    private fun closingMarker(normalized: String, requirePlainKeys: Boolean): Int {
+        // An empty header shares the opening delimiter's newline with the closing marker.
+        var end = normalized.indexOf("\n---", 3)
+        while (end >= 0) {
+            val suffix = normalized.substring(end + 4, lineEnd(normalized, end + 1))
+            if (suffix.isBlank()) return end
+            if (requirePlainKeys) {
+                if (suffix.first().isWhitespace() && suffix.trimStart().startsWith("#")) return end
                 throw ContentException("word front matter must end with a standalone '---' delimiter")
             }
+            end = normalized.indexOf("\n---", end + 1)
         }
-        val afterMarker = if (markerEnd < normalized.length) markerEnd + 1 else markerEnd
-        val body = normalized.substring(afterMarker).trimStart('\n')
+        return end
+    }
+
+    private fun parseEntries(header: String, requirePlainKeys: Boolean): List<Entry>? {
         val entries = mutableListOf<Entry>()
         for (line in header.split('\n')) {
             if (line.isBlank() || line.trimStart().startsWith("#")) continue
@@ -42,9 +51,7 @@ object FrontMatter {
             val raw = line.substring(colon + 1).trim()
             entries += Entry(key, raw, line.first().isWhitespace(), line)
         }
-        val fields = LinkedHashMap<String, Any>()
-        for (entry in entries) fields[entry.key] = parseValue(entry.rawValue)
-        return Parsed(fields, body, entries)
+        return entries
     }
 
     private fun parseValue(raw: String): Any {

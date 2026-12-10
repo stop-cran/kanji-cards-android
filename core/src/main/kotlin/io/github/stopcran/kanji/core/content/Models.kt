@@ -238,4 +238,6 @@ data class ParsedContent(
     /** Fingerprint inputs (#165 §2.4); a test-built value without parsing is conservatively a drop. */
     val grammarEvidence: DomainEvidence = DomainEvidence(dropped = true),
     val counterEvidence: DomainEvidence = DomainEvidence(dropped = true),
+    /** Exact built-in glyph to the winning imported article slug. */
+    val kanaNotes: Map<String, String> = emptyMap(),
 )

@@ -74,9 +74,13 @@ class DrawingDisclosureFlowTest {
                 ))
             }
             rule.setContent { MaterialTheme {
-                if (script != null) KanaStudyScreen(route, {}, { _, _ -> }, requireNotNull(kana))
+                if (script != null) KanaStudyScreen(route, {}, { _, _ -> }, { _, _ -> }, requireNotNull(kana))
                 else DrawScreen(AppDestination.parse(route) as AppDestination.Draw, {}, {}, {}, requireNotNull(kanji))
             } }
+            if (kana != null) {
+                rule.waitUntil(10_000) { kana.ui is KanaStudyUi.Study }
+                rule.onNodeWithText(context.getString(R.string.got_it_quiz_me)).performScrollTo().performClick()
+            }
             rule.waitUntil(10_000) { questionTrace() == trace }
             rule.onNodeWithText("Check").performScrollTo().assertIsNotEnabled()
             if (trace) {
