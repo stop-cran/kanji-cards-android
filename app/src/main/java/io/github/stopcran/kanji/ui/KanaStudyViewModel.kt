@@ -70,7 +70,7 @@ sealed interface KanaStudyUi {
 
 enum class KanaEmptyReason { NoPractice, PracticeMore, NothingDue }
 
-class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.sessionStore) {
+class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.sessionStore, app.kanaWrites) {
     private val fsrs = Fsrs()
     private val matcher = StrokeMatcher()
     private val recognition = lazy { InkRecognizer() }
@@ -115,6 +115,7 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
     }
 
     private suspend fun start(extra: Boolean) {
+        app.kanaWrites.awaitPending()
         val cards = KanaCatalog.all(script)
         cardsById = cards.associateBy { it.kana }
         val now = Instant.now()

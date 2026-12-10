@@ -17,10 +17,12 @@ import io.github.stopcran.kanji.data.ReviewStateEntity
 import io.github.stopcran.kanji.data.Settings
 import io.github.stopcran.kanji.data.SyncMetaEntity
 import io.github.stopcran.kanji.data.newAllowance
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -54,6 +56,7 @@ class KanaStudyViewModelTest {
         val context: Application = RuntimeEnvironment.getApplication()
         context.getSharedPreferences("settings", 0).edit().clear().commit()
         services = Services(Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build(), Settings(context), context)
+        db.openHelper.writableDatabase
         services.settings.setDailyNewCards(2)
         services.settings.setWeekPlan("FFFFFFF")
     }
@@ -149,5 +152,50 @@ class KanaStudyViewModelTest {
         assertTrue(gated.ui is KanaStudyUi.Study)
         assertNull(gated.note(ru, "ru", "は").first())
         leave(gated)
+    }
+
+    @Test fun newModeSeesBothGradesQueuedByThePreviousRoute() = runBlocking {
+        val forward = KanaMode.QuizKanaToRomaji
+        val reverse = KanaMode.QuizRomajiToKana
+        suspend fun seed(glyph: String, mode: KanaMode) = db.reviews().putState(
+            ReviewStateEntity(KANA_SOURCE_ID, script.id, glyph, mode.name, "Review", 10.0, 5.0,
+                Instant.now().plusSeconds(86_400).toEpochMilli(), 123, 2, 0)
+        )
+        db.withTransaction {
+            for (card in KanaCatalog.all(script).filterNot { it.kana in setOf("あ", "い") }) {
+                seed(card.kana, forward)
+                seed(card.kana, reverse)
+            }
+        }
+        val previous = start()
+        val first = previous.ui as KanaStudyUi.Study
+        seed(first.card.kana, reverse) // The second glyph will be the only fresh reverse question.
+        val locked = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val hold = launch { db.withTransaction { locked.complete(Unit); release.await() } }
+        locked.await()
+        val next = KanaStudyViewModel(services)
+        val second = try {
+            previous.startQuestion(first)
+            previous.pick(first.card.romaji)
+            previous.next()
+            val study = previous.ui as KanaStudyUi.Study
+            previous.startQuestion(study)
+            previous.pick(study.card.romaji)
+            previous.next()
+            previous.leaveSession()
+            next.ensureStarted(script, reverse, extra = true)
+            study.card
+        } finally {
+            release.complete(Unit)
+            hold.join()
+        }
+        withTimeout(10_000) { while (next.ui is KanaStudyUi.Loading) delay(10) }
+        try {
+            assertEquals(second, (next.ui as? KanaStudyUi.QuizQuestion)?.card)
+            assertEquals(2, db.reviews().allLog().size)
+        } finally {
+            leave(next)
+        }
     }
 }

@@ -27,7 +27,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-/** Orders Kanji session writes even when one route is replaced before its previous writes finish. */
+/** Orders one study section's writes across route replacement. */
 class StudyWriteCoordinator {
     private var tail: Job? = null
 
@@ -36,7 +36,7 @@ class StudyWriteCoordinator {
             val previous = tail
             scope.launch(NonCancellable, start = CoroutineStart.LAZY) {
                 previous?.join()
-                check(previous?.isCancelled != true) { "Previous kanji write failed" }
+                check(previous?.isCancelled != true) { "Previous study write failed" }
                 block()
             }.also { tail = it }
         }
@@ -47,7 +47,7 @@ class StudyWriteCoordinator {
     suspend fun awaitPending() {
         val previous = synchronized(this) { tail }
         previous?.join()
-        check(previous?.isCancelled != true) { "Previous kanji write failed" }
+        check(previous?.isCancelled != true) { "Previous study write failed" }
     }
 }
 

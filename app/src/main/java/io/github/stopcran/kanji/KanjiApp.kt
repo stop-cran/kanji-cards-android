@@ -56,6 +56,7 @@ class Services(
 ) {
     val studySessions = StudySessionRegistry()
     internal val kanjiWrites = StudyWriteCoordinator()
+    internal val kanaWrites = StudyWriteCoordinator()
     val sessionStore: io.github.stopcran.kanji.data.StudySessionStore = io.github.stopcran.kanji.data.RoomStudySessionStore(db, schedulingEvents)
     /** #165 Phase B shadow evaluator; answers outside the approved source/branch/fingerprint are recorded unverified (`v`). */
     val shadows = io.github.stopcran.kanji.data.ShadowConceptEvaluator(db)

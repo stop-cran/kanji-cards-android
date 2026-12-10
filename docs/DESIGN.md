@@ -1169,7 +1169,8 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
 - **Kana exposure before testing (#193):** before a glyph's first question in either regular or extra practice, show its
   script-specific form, catalog romaji and accepted typing alternatives, plus the bundled numbered strokes when available.
   “Got it — quiz me” asks that held question. One prior review state in **any mode of that script** suffices to skip
-  introduction; an in-session guard covers Again and the ungraded Draw trace. Leaving without an answer ends the session
+  introduction. A new Kana route waits for the previous route's queued grades before reading that history; switching modes
+  cannot reintroduce a glyph whose answer is still being saved. An in-session guard covers Again and the ungraded Draw trace. Leaving without an answer ends the session
   with zero answers, consumes no allowance, and does not make the glyph familiar in a later session. Draw still teaches
   the first trace in its own mode even when the learner already knows the glyph. No grading or scheduling rule changes.
 - **Optional Kana notes:** an ordinary article may declare one unindented `kana: [...]` string list (1–80 entries).
