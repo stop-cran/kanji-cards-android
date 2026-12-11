@@ -88,6 +88,9 @@ data class ArticleEntity(val sourceId: String, val slug: String, val title: Stri
 @Entity(tableName = "kana_notes", primaryKeys = ["sourceId", "kana"])
 data class KanaNoteEntity(val sourceId: String, val kana: String, val slug: String)
 
+@Entity(tableName = "article_entries", primaryKeys = ["sourceId", "entry"])
+data class ArticleEntryEntity(val sourceId: String, val entry: String, val slug: String)
+
 /** One counters/<id>.json file stored as its original JSON; decoded by the counter quiz. */
 @Entity(tableName = "counters", primaryKeys = ["sourceId", "id"])
 data class CounterEntity(val sourceId: String, val id: String, val json: String, val position: Int)
@@ -267,6 +270,7 @@ data class ContentRows(
     val reading: List<ReadingEntity> = emptyList(),
     val readingImages: List<ReadingImageEntity> = emptyList(),
     val kanaNotes: List<KanaNoteEntity> = emptyList(),
+    val articleEntries: List<ArticleEntryEntity> = emptyList(),
 )
 
 /** Rows built on access from [keys]; with a read-through media map each row's bytes are read only when Room inserts it. */
@@ -338,10 +342,19 @@ interface ContentDao {
         "SELECT a.* FROM kana_notes n JOIN articles a USING(sourceId, slug) JOIN sync_meta m USING(sourceId) " +
             "WHERE n.sourceId = :sourceId AND n.kana = :kana AND m.importedBranch = :branch " +
             "AND m.contentRevision = :revision AND m.baseLanguage = :language AND m.articleParserEpoch >= " +
-            io.github.stopcran.kanji.core.content.ContentParser.ARTICLE_PARSER_EPOCH +
+            io.github.stopcran.kanji.core.content.ContentParser.KANA_NOTE_PARSER_EPOCH +
             " AND NOT EXISTS (SELECT 1 FROM accepted_source WHERE sourceId != :sourceId OR branch != :branch)",
     )
     fun observeKanaNote(sourceId: String, branch: String, revision: String, language: String, kana: String): Flow<ArticleEntity?>
+
+    @Query(
+        "SELECT a.* FROM article_entries e JOIN articles a USING(sourceId, slug) JOIN sync_meta m USING(sourceId) " +
+            "WHERE e.sourceId = :sourceId AND e.entry = :entry AND m.importedBranch = :branch " +
+            "AND m.baseLanguage = :language AND m.articleParserEpoch >= " +
+            io.github.stopcran.kanji.core.content.ContentParser.ARTICLE_ENTRY_PARSER_EPOCH +
+            " AND NOT EXISTS (SELECT 1 FROM accepted_source WHERE sourceId != :sourceId OR branch != :branch)",
+    )
+    fun observeArticleEntry(sourceId: String, branch: String, language: String, entry: String): Flow<ArticleEntity?>
 
     @Query("SELECT COUNT(*) FROM words WHERE sourceId = :sourceId")
     fun observeWordCount(sourceId: String): Flow<Int>
@@ -385,6 +398,9 @@ interface ContentDao {
 
     @Query("DELETE FROM counters WHERE sourceId = :sourceId")
     suspend fun clearCounters(sourceId: String)
+
+    @Query("DELETE FROM article_entries WHERE sourceId = :sourceId")
+    suspend fun clearArticleEntries(sourceId: String)
 
     @Query("DELETE FROM grammar_sets WHERE sourceId = :sourceId")
     suspend fun clearGrammar(sourceId: String)
@@ -464,6 +480,9 @@ interface ContentDao {
     @Insert
     suspend fun insertKanaNotes(items: List<KanaNoteEntity>)
 
+    @Insert
+    suspend fun insertArticleEntries(items: List<ArticleEntryEntity>)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun putMeta(meta: SyncMetaEntity)
 
@@ -480,6 +499,7 @@ interface ContentDao {
         clearWords(sourceId)
         clearArticles(sourceId)
         clearKanaNotes(sourceId)
+        clearArticleEntries(sourceId)
         clearCounters(sourceId)
         clearGrammar(sourceId)
         clearImages(sourceId)
@@ -491,6 +511,7 @@ interface ContentDao {
         insertWords(rows.words)
         insertArticles(rows.articles)
         insertKanaNotes(rows.kanaNotes)
+        insertArticleEntries(rows.articleEntries)
         insertCounters(rows.counters)
         insertGrammar(rows.grammar)
         rows.images.inBatches().forEach { insertImages(it) }
@@ -777,9 +798,9 @@ interface ReviewDao {
         AcceptedSourceEntity::class,
         ReadingEntity::class, ReadingImageEntity::class, ReadingReaderEntity::class, ReadingReaderImageEntity::class, ReadingReaderWordEntity::class,
         ReadingWordIntentEntity::class, ReadingProgressEntity::class, ReadingQuizEntity::class,
-        SchedulingEventEntity::class, SchedulingLedgerEntity::class, KanaNoteEntity::class,
+        SchedulingEventEntity::class, SchedulingLedgerEntity::class, KanaNoteEntity::class, ArticleEntryEntity::class,
     ],
-    version = 32,
+    version = 33,
     exportSchema = true,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -857,6 +878,15 @@ val MIGRATION_31_32 = object : androidx.room.migration.Migration(31, 32) {
         db.execSQL("ALTER TABLE sync_meta ADD COLUMN articleParserEpoch INTEGER NOT NULL DEFAULT 0")
         db.execSQL("ALTER TABLE sync_meta ADD COLUMN importedBranch TEXT")
         db.execSQL("CREATE TABLE kana_notes (sourceId TEXT NOT NULL, kana TEXT NOT NULL, slug TEXT NOT NULL, PRIMARY KEY(sourceId, kana))")
+    }
+}
+
+val MIGRATION_32_33 = object : androidx.room.migration.Migration(32, 33) {
+    override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE article_entries (sourceId TEXT NOT NULL, entry TEXT NOT NULL, slug TEXT NOT NULL, " +
+                "PRIMARY KEY(sourceId, entry))",
+        )
     }
 }
 

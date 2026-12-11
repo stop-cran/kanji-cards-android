@@ -2,10 +2,12 @@
     <string name="starting_guide_title">Начало работы</string>
     <string name="starting_guide_hide">Скрыть руководство</string>
     <string name="starting_guide_choices">Впервые занимаетесь каной? Выберите «Кана». Уже читаете кану? Откройте «Слова» или «Грамматику» и выберите N5 на этой странице. Ваши текущие настройки не изменятся.</string>
+    <string name="starting_guide_writing">Не знакомы с японской письменностью? Начните с коротких статей.</string>
     <string name="starting_guide_recording">Это не демонстрация без оценки. В этих трёх разделах после отзыва нажимайте «Далее» или «Я угадал». Сохранённые ответы обновляют интервалы повторения; кнопка «Назад» их не отменяет. Само открытие вопроса или статьи ответом не считается.</string>
     <string name="starting_guide_kana">Открыть кану</string>
     <string name="starting_guide_words">Открыть слова</string>
     <string name="starting_guide_grammar">Открыть грамматику</string>
+    <string name="writing_system_entry_open">Чтение и письмо по-японски</string>
     <string name="kana_intro">Выберите хирагану или катакану, затем нажмите «Начать» в режиме «Кана → ромадзи» (запись звуков латиницей).</string>
     <string name="kana_help_show">Как устроено изучение каны?</string>
     <string name="kana_help_hide">Скрыть справку по кане</string>

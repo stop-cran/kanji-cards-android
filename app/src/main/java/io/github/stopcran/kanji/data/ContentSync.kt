@@ -168,6 +168,7 @@ private fun io.github.stopcran.kanji.core.content.ParsedContent.toRows(sourceId:
             reading.images.getValue(path).let { bytes -> ReadingImageEntity(sourceId, path, ContentParser.rawSha256(bytes), bytes) }
         },
         kanaNotes.map { (kana, slug) -> KanaNoteEntity(sourceId, kana, slug) },
+        articleEntries.map { (entry, slug) -> ArticleEntryEntity(sourceId, entry, slug) },
     )
 }
 

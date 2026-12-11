@@ -310,7 +310,11 @@ and do not leave the blocker unreported. Content-repository work follows that re
   outside the captured-card conditional and its holder across Loading; serialize position/furigana/completion writes.
   Chunk long vocabulary-reference queries below SQLite's portable 999-bind limit (the source parameter also counts).
   Select a newly added regression by its exact method at least once: Kotlin permits an annotated local function that JUnit
-  never discovers, so an otherwise green class run can omit it.
+  never discovers, so an otherwise green class run can omit it. Test files can hold several classes: Kana-note/entry sync
+  cases in `ContentSyncTest.kt` belong to `KanjiReadingSyncTest`, so `--tests ContentSyncTest` skips them; check XML names.
+- Advancing a shared parser epoch must not hide still-valid rows retained by an earlier epoch while an offline cache awaits
+  reimport. Article features gate on the oldest epoch whose rows are still valid (`KANA_NOTE_PARSER_EPOCH`,
+  `ARTICLE_ENTRY_PARSER_EPOCH`); raise it when a fix invalidates older rows. Refresh uses `ARTICLE_PARSER_EPOCH` (#194).
 - **Manifest hashes** are computed over LF-normalised bytes (`tools/build_manifest.py` in the content repo and `ContentParser.sha256`). Keep
   both in sync, otherwise files fail with "hash mismatch" on Windows checkouts with CRLF.
 - Raw stroke provenance is separate from normalized manifest hashes: verify the actual public export against frozen source

@@ -34,7 +34,7 @@ internal fun homePreferences(settings: Settings, clock: Clock = Clock.systemDefa
 
 internal class HomeOverview(
     val kana: String, val counters: String, val grammar: String, val listening: String,
-    val kanaAllowance: NewAllowance?, val startingGuideVisible: Boolean,
+    val kanaAllowance: NewAllowance?, val startingGuideVisible: Boolean, val writing: WritingSystemLookup,
 )
 
 /** Data/platform boundary; the scoped Home, Kanji and Words presentation only sees state and actions. */
@@ -73,16 +73,19 @@ internal fun HomeRoute(app: KanjiApp, route: String, onBack: () -> Unit, actions
                 }
             }
         } else if (route == "kana-home") {
-            KanaPage(app, onBack, actions.onKanaStudy)
+            KanaPage(app, onBack, actions.onKanaStudy) {
+                actions.onOpenWriting(it.sourceId, it.path)
+            }
         } else {
             val kana = rememberKanaOverview(app)
+            val writing = rememberWritingSystemEntry(app)
             val guideVisible by app.settings.startingGuideVisible.collectAsState()
             val readings by remember(source.id) { app.db.reading().observeTexts(source.id) }.collectAsState(null)
             MainPage(
                 safeState,
                 HomeOverview(
                     kana.summary(), rememberCounterHome(app).localizedSummary(), rememberGrammarHome(app).value.summary(),
-                    rememberListeningHome(app).value.localizedSummary(), kana.allowance, guideVisible,
+                    rememberListeningHome(app).value.localizedSummary(), kana.allowance, guideVisible, writing,
                 ),
                 preferences, actions, retry,
                 readings?.let { androidx.compose.ui.res.stringResource(io.github.stopcran.kanji.R.string.reading_count, it.size) }

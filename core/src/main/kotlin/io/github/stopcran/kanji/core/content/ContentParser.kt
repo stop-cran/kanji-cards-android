@@ -87,7 +87,12 @@ object ContentParser {
     const val KANJI_MEANING_PARSER_EPOCH = 1
     /** Advances when newly retained word metadata (e.g. `typing_hint`, `typing_alternatives`) needs reimport. */
     const val WORD_PARSER_EPOCH = 2
-    const val ARTICLE_PARSER_EPOCH = 1
+    /** Current article import epoch: caches below it are reimported once (1: Kana notes, #193; 2: `app_entry`, #194). */
+    const val ARTICLE_PARSER_EPOCH = 2
+    /** Oldest epochs whose rows are valid: a later article epoch must not hide earlier metadata from an offline cache. */
+    const val KANA_NOTE_PARSER_EPOCH = 1
+    const val ARTICLE_ENTRY_PARSER_EPOCH = 2
+    private const val WRITING_SYSTEM_ENTRY = "writing-system"
     private const val MAX_NOTE_KANA = 80
     private val catalogKana = KanaCatalog.cards.values.flatten().mapTo(hashSetOf()) { it.kana }
     const val MAX_TYPING_HINT_CODE_POINTS = 32
@@ -159,6 +164,7 @@ object ContentParser {
             grammarEvidence = DomainEvidence.grammar(grammarResolution.sets, vocabularySets, problems, words),
             counterEvidence = DomainEvidence.counters(counters, problems),
             kanaNotes = text.kanaNotes(),
+            articleEntries = text.articleEntries(),
         )
     }
 
@@ -201,6 +207,7 @@ object ContentParser {
         val words = mutableListOf<WordArticle>()
         val articles = mutableListOf<Article>()
         private val kanaClaims = mutableMapOf<String, List<String>>()
+        private val entryClaims = mutableMapOf<String, String>()
         val strokes = mutableMapOf<String, StrokeData>()
         val counters = mutableListOf<CounterFile>()
         val grammar = mutableListOf<GrammarSet>()
@@ -222,14 +229,23 @@ object ContentParser {
                         if (header.lineSequence().any { it.substringBefore(':').trim().trim('\'', '"') == "kana" }) {
                             problems += "$path: invalid front matter for 'kana' mapping"
                         }
+                        if (header.lineSequence().any { it.substringBefore(':').trim().trim('\'', '"') == "app_entry" }) {
+                            problems += "$path: invalid front matter for 'app_entry' declaration"
+                        }
                     }
                     val article = parseArticle(path, text, fm)
                     articles += article
                     // Room stores articles by basename. Only the surviving body can supply its mapping.
                     kanaClaims.remove(article.slug)
+                    entryClaims.remove(article.slug)
                     if (fm != null && path == "articles/${article.slug}.md") {
                         val glyphs = fm.noteKana(path, problems)
                         if (glyphs.isNotEmpty()) kanaClaims[article.slug] = glyphs
+                        fm.appEntry(path, problems)?.let { entry ->
+                            // The entry becomes a document route, so only names other article references accept may claim it.
+                            if (article.slug.matches(Regex("[a-z0-9-]+"))) entryClaims[article.slug] = entry
+                            else problems += "$path: 'app_entry' needs an article name matching [a-z0-9-]+"
+                        }
                     }
                 }
                 "counters" to "json" -> counters += parseCounter(path, text, baseLanguage)
@@ -244,6 +260,13 @@ object ContentParser {
                     val winner = putIfAbsent(glyph, slug)
                     if (winner != null) problems += "articles/$slug.md: $glyph already mapped by articles/$winner.md"
                 }
+            }
+        }
+
+        fun articleEntries(): Map<String, String> = buildMap {
+            for ((slug, entry) in entryClaims.toSortedMap()) {
+                val winner = putIfAbsent(entry, slug)
+                if (winner != null) problems += "articles/$slug.md: $entry already mapped by articles/$winner.md"
             }
         }
     }
@@ -700,6 +723,18 @@ object ContentParser {
             return emptyList()
         }
         return list.distinct().filter { it in catalogKana }
+    }
+
+    private fun FrontMatter.Parsed.appEntry(path: String, problems: MutableList<String>): String? {
+        val claims = entries.filter { it.key.trim('\'', '"') == "app_entry" }
+        if (claims.isEmpty()) return null
+        val raw = claims.singleOrNull()?.takeIf { it.key == "app_entry" && !it.indented }
+        val value = raw?.rawValue
+            ?.takeIf { it.matches(Regex("[a-z0-9-]+")) }
+            ?.takeIf { it == WRITING_SYSTEM_ENTRY }
+        if (value == null && raw != null && raw.rawValue.matches(Regex("[a-z0-9-]+"))) return null
+        if (value == null) problems += "$path: 'app_entry' must be a single top-level key with one kebab-case value"
+        return value
     }
 
     fun parseArticle(path: String, text: String): Article = parseArticle(path, text, FrontMatter.parse(text))

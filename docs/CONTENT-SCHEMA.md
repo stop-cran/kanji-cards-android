@@ -49,6 +49,11 @@ What the app enforces when importing (`core/content/ContentParser.kt`, `FrontMat
 - Front matter is a restricted subset: `key: value` scalars and inline `[a, b]` lists (commas inside quotes are kept; an unterminated quote
   makes the value a scalar). A scalar in a list field (`tags`, `onyomi`, `kunyomi`, `distractors`, word `kanji`/`tags`) rejects the file.
   The closing `---` must be a standalone line; `---\n---` is a valid empty header.
+- Optional article `app_entry: writing-system` declares a content-owned app entry point for the writing-system series.
+  It must be one top-level, unquoted, unindented kebab-case scalar in `articles/<name>.md`, where `<name>` matches `[a-z0-9-]+`
+  (the same rule as Grammar and Counter article references). Unknown values are ignored; malformed or duplicate declarations, or
+  a claim from another article name, report a problem and drop only that mapping, never the article body. If several imported
+  articles claim `writing-system`, the lexically first slug wins and a problem is reported for the others.
 - Optional kanji `quizOnyomi` / `quizKunyomi` select exact raw-string subsets of the matching full reading list.
   Omission retains that full list; `[]` disables questions of that kind. Preserve full readings for articles and wrong-option
   exclusion. Curated order still uses the first three distinct stems per kind and existing reading IDs.

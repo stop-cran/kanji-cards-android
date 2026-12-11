@@ -1159,6 +1159,8 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   Durable listening encounter routes are retained and restore their captured package and playback/answer state.
 - **Starting guide (#88):** Home offers optional short guidance to existing Kana, Words and Grammar pages, without
   replacing or gating any section. It recommends choosing N5 explicitly rather than changing saved N4/All selections.
+  When admitted content declares `app_entry: writing-system`, the guide also offers one short "Reading and writing Japanese"
+  entry button to that article; absent/old/mismatched content hides this entry instead of showing a dead-end control.
   The guide distinguishes practice from an unscored demo and finishing feedback from merely opening a question or
   article. Hide/reopen is an app-wide SharedPreferences choice, surviving process and source changes; Home retains
   a Starting guide control for revisiting it. Collapsed guide and daily-count help controls share a wrapping row;
@@ -1181,6 +1183,19 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   note source/branch/revision, independent of the built-in Kana progress source. Render offline only while the pin matches
   the admitted selected content and composed language. Without a note there is no section. Study shows the ordinary
   Markdown body; wrong answers offer it collapsed. Links are relative to the article and use normal document admission.
+- **Writing-system entry article (#194):** content may declare one app entry with article front matter
+  `app_entry: writing-system`. The parser keeps this mapping separate from `kana:` notes; unknown values are ignored,
+  malformed declarations warn and drop only the mapping, and competing slugs resolve by lexical order with warnings.
+  Only `[a-z0-9-]+` article names may claim it, because the entry becomes a document route.
+  The imported mapping is source-scoped in Room and guarded by selected branch/language admission and parser epoch.
+  Article epoch 2 reimports an unchanged head once to retain it. Each article feature checks the oldest epoch whose rows are
+  still valid (Kana notes 1, entry 2), so an offline epoch-1 cache keeps valid notes and hides only the entry until reimport.
+  Unlike a captured note, the entry is not revision-pinned: a branch-only snapshot keeps the article it imported. If that
+  one reimport has to use the branch archive because the commit lookup failed, the revision pin is cleared, so notes stay
+  hidden until a later sync resolves the head (the existing #193 rule; the entry remains available).
+  Kana page and Starting guide show the entry only when that admitted mapping resolves to an imported article; tapping
+  opens the existing document route and records no study/scheduling state. Both pages keep scrolling disabled until the
+  first lookup emits, so a late button cannot clamp restored scroll.
 - **Kana session prompts (#150):** romaji-to-kana choice/typing instructions (including session titles) and
   drawing/tracing prompts and canvas descriptions name the captured hiragana/katakana script.
   Localized sentence templates share a script subject with the appropriate English article/Russian case.

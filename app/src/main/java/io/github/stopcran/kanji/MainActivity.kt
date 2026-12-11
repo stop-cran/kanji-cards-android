@@ -450,6 +450,7 @@ private fun LegacyRouteBody(
                     onDraw = { extra -> push(AppDestination.Draw(extra = extra).route) },
                     onReadings = { extra -> push("kreading:${System.currentTimeMillis()}" + if (extra) ":extra" else "") },
                     onWords = { dir, extra -> push("wquiz:${System.currentTimeMillis()}:${dir.code}" + if (extra) ":extra" else "") },
+                    onOpenWriting = { sourceId, path -> push(sourceDocRoute(sourceId, path)) },
                 ),
             )
         }

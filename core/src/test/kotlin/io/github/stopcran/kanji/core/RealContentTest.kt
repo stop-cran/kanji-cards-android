@@ -113,6 +113,13 @@ class RealContentTest {
         val files = PublishableContentFixture.load(root)
         val parsed = ContentParser.parse(files)
         assertEquals(emptyList<String>(), parsed.problems)
+        val entryArticles = files.filterKeys { Regex("articles/[^/]+\\.md").matches(it) }.filterValues { bytes ->
+            val text = bytes.decodeToString().removePrefix("\uFEFF").replace("\r\n", "\n")
+            text.startsWith("---\n") && "app_entry: writing-system" in text.substringAfter("---\n").substringBefore("\n---").lines()
+        }.keys.map { it.removePrefix("articles/").removeSuffix(".md") }
+        assertTrue("At most one writing-system entry", entryArticles.size <= 1)
+        assertEquals(entryArticles.associateBy { "writing-system" }, parsed.articleEntries)
+        assertTrue(parsed.articleEntries.values.all { slug -> parsed.articles.any { it.slug == slug } })
         assertTrue(parsed.kanji.size >= 20)
         assertTrue(parsed.words.size >= 20)
         assertEquals(parsed.kanji.size, parsed.strokes.size)

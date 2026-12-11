@@ -32,6 +32,7 @@ internal fun HomeHelp(
     onGrammar: () -> Unit,
     kana: NewAllowance?,
     content: NewAllowance?,
+    onWriting: (() -> Unit)? = null,
 ) {
     var countsExpanded by rememberSaveable { mutableStateOf(false) }
     FlowRow(
@@ -39,16 +40,23 @@ internal fun HomeHelp(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (!guideVisible) StartingGuide(false, onGuideVisibility, onKana, onWords, onGrammar)
+        if (!guideVisible) StartingGuide(false, onGuideVisibility, onKana, onWords, onGrammar, onWriting)
         DailyCountsHelpToggle(countsExpanded) { countsExpanded = !countsExpanded }
     }
-    if (guideVisible) StartingGuide(true, onGuideVisibility, onKana, onWords, onGrammar)
+    if (guideVisible) StartingGuide(true, onGuideVisibility, onKana, onWords, onGrammar, onWriting)
     if (countsExpanded) DailyCountsHelpContent(kana, content)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun StartingGuide(visible: Boolean, onVisibility: (Boolean) -> Unit, onKana: () -> Unit, onWords: () -> Unit, onGrammar: () -> Unit) {
+internal fun StartingGuide(
+    visible: Boolean,
+    onVisibility: (Boolean) -> Unit,
+    onKana: () -> Unit,
+    onWords: () -> Unit,
+    onGrammar: () -> Unit,
+    onWriting: (() -> Unit)? = null,
+) {
     if (!visible) {
         TextButton(onClick = { onVisibility(true) }) {
             Text(stringResource(R.string.starting_guide_title))
@@ -65,10 +73,16 @@ internal fun StartingGuide(visible: Boolean, onVisibility: (Boolean) -> Unit, on
             }
             Text(stringResource(R.string.starting_guide_choices))
             Text(stringResource(R.string.starting_guide_recording))
+            if (onWriting != null) {
+                Text(stringResource(R.string.starting_guide_writing))
+            }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 TextButton(onClick = onKana) { Text(stringResource(R.string.starting_guide_kana)) }
                 TextButton(onClick = onWords) { Text(stringResource(R.string.starting_guide_words)) }
                 TextButton(onClick = onGrammar) { Text(stringResource(R.string.starting_guide_grammar)) }
+                if (onWriting != null) {
+                    TextButton(onClick = onWriting) { Text(stringResource(R.string.writing_system_entry_open)) }
+                }
             }
         }
     }

@@ -1,17 +1,27 @@
 package io.github.stopcran.kanji.ui
 
 import android.app.Application
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.unit.dp
 import io.github.stopcran.kanji.core.kana.KanaScript
 import io.github.stopcran.kanji.core.srs.ProgressCount
 import io.github.stopcran.kanji.core.srs.StudyProgress
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -88,5 +98,55 @@ class LevelFilterProgressTest {
             assertEquals(true, started)
             assertEquals(true, deferred)
         }
+    }
+
+    @Test
+    fun kanaPageShowsWritingEntryOnlyWhenProvided() {
+        val overview = KanaOverview(emptyMap(), null, Instant.parse("2026-01-01T00:00:00Z"))
+        var opened: WritingSystemEntry? = null
+        val entry = WritingSystemEntry("owner/repo", "articles/japanese-writing-system-overview.md")
+        val writing = mutableStateOf(WritingSystemLookup(true, entry))
+        rule.setContent {
+            MaterialTheme {
+                KanaPage(
+                    overview = overview,
+                    onBack = {},
+                    onStudy = { _, _, _ -> },
+                    writing = writing.value,
+                    onOpenWriting = { opened = it },
+                )
+            }
+        }
+        rule.onNodeWithText("Reading and writing Japanese").performClick()
+        rule.runOnIdle { assertEquals(entry, opened) }
+
+        rule.runOnIdle { writing.value = WritingSystemLookup.Absent }
+        rule.onNodeWithText("Reading and writing Japanese").assertDoesNotExist()
+    }
+
+    /** A restored Kana page must not let the entry's first, still-empty lookup frame clamp its saved scroll. */
+    @Test
+    fun kanaPageHoldsRestoredScrollUntilWritingEntryLoads() {
+        val overview = KanaOverview(emptyMap(), null, Instant.parse("2026-01-01T00:00:00Z"))
+        val loaded = WritingSystemLookup(true, WritingSystemEntry("owner/repo", "articles/japanese-writing-system-overview.md"))
+        val writing = mutableStateOf(loaded)
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            MaterialTheme {
+                Box(Modifier.size(360.dp, 400.dp)) {
+                    KanaPage(overview, {}, { _, _, _ -> }, writing.value, {})
+                }
+            }
+        }
+        val vertical = SemanticsMatcher.keyIsDefined(SemanticsProperties.VerticalScrollAxisRange)
+        fun range() = rule.onNode(vertical).fetchSemanticsNode().config[SemanticsProperties.VerticalScrollAxisRange]
+        rule.onNode(vertical).performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, 100_000f) }
+        val bottom = range().value()
+        assertTrue(bottom > 0f)
+        assertEquals(range().maxValue(), bottom)
+        rule.runOnIdle { writing.value = WritingSystemLookup.Loading }
+        restoration.emulateSavedInstanceStateRestore()
+        rule.runOnIdle { writing.value = loaded }
+        assertEquals(bottom, range().value())
     }
 }

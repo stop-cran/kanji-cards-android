@@ -62,6 +62,63 @@ class KanaNoteContentTest {
         assertTrue(parsed.kanaNotes.isEmpty())
         assertEquals(1, parsed.problems.size)
     }
+
+    @Test
+    fun articleEntryResolvesFromImportedArticlesAndKeepsLexicalWinner() {
+        fun article(slug: String, entry: String) = "---\ntitle: $slug\napp_entry: $entry\n---\n# $slug".toByteArray()
+        val files = mapOf(
+            "articles/z-last.md" to article("z-last", "writing-system"),
+            "articles/m-mid.md" to article("m-mid", "writing-system"),
+            "articles/a-first.md" to article("a-first", "writing-system"),
+            // An empty name sorts first but cannot form a document route, so it must not displace a real article.
+            "articles/.md" to article("empty", "writing-system"),
+            "articles/ignored.md" to "---\ntitle: ignored\napp_entry: another-entry\n---\n# ignored".toByteArray(),
+        )
+        val parsed = ContentParser.parse(files + ("manifest.json" to manifest(files, tamper = "articles/z-last.md")))
+        assertEquals(mapOf("writing-system" to "a-first"), parsed.articleEntries)
+        assertEquals(setOf("", "m-mid", "a-first", "ignored"), parsed.articles.map { it.slug }.toSet())
+        assertEquals(3, parsed.problems.size)
+        assertTrue(parsed.problems.contains("articles/m-mid.md: writing-system already mapped by articles/a-first.md"))
+        assertTrue(parsed.problems.any { it.startsWith("articles/.md: 'app_entry' needs an article name") })
+        assertTrue(parsed.problems.any { it.startsWith("articles/z-last.md") })
+    }
+
+    @Test
+    fun publishedEntryHeaderWithoutTitleKeepsHeadingAndMapping() {
+        val text = "---\napp_entry: writing-system\n---\n\n# Four ways to write Japanese\n\nWhy would someone write 猫?\n"
+        for (bytes in listOf(text, text.replace("\n", "\r\n")).map { it.toByteArray() }) {
+            val files = mapOf("articles/japanese-writing-system-overview.md" to bytes)
+            val parsed = ContentParser.parse(files + ("manifest.json" to manifest(files)))
+            val article = parsed.articles.single()
+            assertEquals("Four ways to write Japanese", article.title)
+            assertTrue(article.body.startsWith("# Four ways to write Japanese"))
+            assertEquals(mapOf("writing-system" to "japanese-writing-system-overview"), parsed.articleEntries)
+            assertEquals(emptyList<String>(), parsed.problems)
+        }
+        val broken = mapOf("articles/entry.md" to "---\napp_entry: writing-system\nno colon\n---\n# Entry".toByteArray())
+        val parsed = ContentParser.parse(broken + ("manifest.json" to manifest(broken)))
+        assertEquals("entry", parsed.articles.single().slug)
+        assertTrue(parsed.articleEntries.isEmpty())
+        assertEquals(listOf("articles/entry.md: invalid front matter for 'app_entry' declaration"), parsed.problems)
+    }
+
+    @Test
+    fun malformedArticleEntryCostsOnlyTheMapping() {
+        val malformed = listOf(
+            "app_entry: [writing-system]",
+            "app_entry: writing system",
+            "app_entry: writing-system\napp_entry: writing-system",
+            "\"app_entry\": writing-system",
+            "  app_entry: writing-system",
+        )
+        for (header in malformed) {
+            val files = mapOf("articles/entry.md" to "---\ntitle: Entry\n$header\n---\nBody".toByteArray())
+            val parsed = ContentParser.parse(files + ("manifest.json" to manifest(files)))
+            assertEquals("Body", parsed.articles.single().body)
+            assertEquals(emptyMap<String, String>(), parsed.articleEntries)
+            assertEquals(1, parsed.problems.size)
+        }
+    }
 }
 
 class ContentTest {

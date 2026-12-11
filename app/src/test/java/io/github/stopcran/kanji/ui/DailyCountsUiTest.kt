@@ -21,6 +21,7 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -93,6 +94,37 @@ class DailyCountsUiTest {
         rule.onNodeWithText("Kana allowance: 7 of 10 left today").performScrollTo().assertIsDisplayed()
         rule.runOnIdle { content.value = allowance(0).copy(total = 0, note = PacingNote.RestDay) }
         rule.onNodeWithText("Rest day in your weekly rhythm", substring = true).performScrollTo().assertIsDisplayed()
+    }
+
+    @Test fun startingGuideShowsWritingEntryOnlyWhenProvided() {
+        val visited = mutableListOf<String>()
+        val available = mutableStateOf(true)
+        rule.setContent {
+            MaterialTheme {
+                Page("Home") {
+                    HomeHelp(
+                        guideVisible = true,
+                        onGuideVisibility = {},
+                        onKana = {},
+                        onWords = {},
+                        onGrammar = {},
+                        kana = allowance(7),
+                        content = allowance(3),
+                        onWriting = if (available.value) ({ visited += "writing" }) else null,
+                    )
+                }
+            }
+        }
+        rule.onNodeWithText("New to Japanese writing? Start with the short articles.").performScrollTo().assertIsDisplayed()
+        // The articles line follows the "these three sections" paragraph so that phrase still means Kana, Words and Grammar.
+        fun top(text: String) = rule.onNodeWithText(text, substring = true).getUnclippedBoundsInRoot().top
+        assertTrue(top("In these three sections") < top("New to Japanese writing?"))
+        assertTrue(top("New to Japanese writing?") < top("Reading and writing Japanese"))
+        rule.onNodeWithText("Reading and writing Japanese").performScrollTo().performClick()
+        assertEquals(listOf("writing"), visited)
+        rule.runOnIdle { available.value = false }
+        rule.onNodeWithText("New to Japanese writing? Start with the short articles.").assertDoesNotExist()
+        rule.onNodeWithText("Reading and writing Japanese").assertDoesNotExist()
     }
 
     @Test

@@ -773,6 +773,96 @@ class KanjiReadingSyncTest {
         assertNull(db.content().article(source.id, "kana-particles"))
     }
 
+    @Test
+    fun writingEntryRefreshAndAdmissionFollowSelectedSnapshot() = runBlocking {
+        val overview = "---\ntitle: Writing\napp_entry: writing-system\n---\n# Writing overview"
+        http.archiveBytes = archiveFiles("v1", mapOf(
+            "kanji/日.md" to kanjiMd("日", "sun").toByteArray(),
+            "articles/japanese-writing-system-overview.md" to overview.toByteArray(),
+        ))
+        suspend fun lookup(
+            id: String = source.id, branch: String = source.branch, language: String = "en", entry: String = "writing-system",
+        ) = db.content().observeArticleEntry(id, branch, language, entry).first()
+        assertNull(lookup())
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        val meta = requireNotNull(db.content().meta(source.id))
+        db.content().clearArticleEntries(source.id)
+        db.content().putMeta(meta.copy(articleParserEpoch = 0, importedBranch = null))
+        assertNull(lookup())
+        val downloads = http.downloads
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertEquals(downloads + 1, http.downloads)
+        assertEquals("japanese-writing-system-overview", lookup()?.slug)
+        assertNull(lookup(language = "ru"))
+        assertNull(lookup(entry = "another-entry"))
+        assertNull(lookup(branch = "other"))
+        assertNull(lookup(id = "other/source"))
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
+        assertEquals(downloads + 1, http.downloads)
+        // Unlike a captured Kana question, the entry is not revision-bound: an unknown head keeps the accepted article.
+        http.headFails = true
+        assertTrue(sync.sync(source, force = true) is SyncResult.Updated)
+        assertNull(db.content().meta(source.id)?.contentRevision)
+        assertEquals("japanese-writing-system-overview", lookup()?.slug)
+        http.headFails = false
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        assertEquals("japanese-writing-system-overview", lookup()?.slug)
+        http.headSha = SHA_B
+        http.archiveBytes = archive("v2", mapOf("日" to "sun"))
+        assertTrue(sync.sync(source.copy(branch = "other")) is SyncResult.Updated)
+        assertNull(lookup())
+    }
+
+    /** #194: like #193 notes, a committed-but-unmirrored candidate for another source or branch hides the entry. */
+    @Test
+    fun writingEntryHonoursTheDurableAcceptedSource() = runBlocking {
+        val meta = SyncMetaEntity(source.id, "v1", 1, 0, contentRevision = SHA_A, importedBranch = source.branch,
+            articleParserEpoch = ContentParser.ARTICLE_PARSER_EPOCH)
+        db.content().replaceContent(source.id, ContentRows(emptyList(), emptyList(),
+            listOf(ArticleEntity(source.id, "overview", "Overview", "Body")),
+            articleEntries = listOf(ArticleEntryEntity(source.id, "writing-system", "overview"))), meta)
+        suspend fun lookup() = db.content().observeArticleEntry(source.id, source.branch, "en", "writing-system").first()
+        fun accepted(id: String, branch: String) = AcceptedSourceEntity(token = "t", sourceId = id, url = "https://github.com/$id",
+            branch = branch, baseLanguage = "en", head = SHA_A, grammarParserEpoch = 0, counterParserEpoch = 0,
+            sceneParserEpoch = 0, listeningParserEpoch = 0, acceptedAtMs = 0)
+        assertEquals("overview", lookup()?.slug)
+        db.sourceAcceptance().put(accepted("other/source", source.branch))
+        assertNull(lookup())
+        db.sourceAcceptance().put(accepted(source.id, "other"))
+        assertNull(lookup())
+        db.sourceAcceptance().put(accepted(source.id, source.branch))
+        assertEquals("overview", lookup()?.slug)
+    }
+
+    /** #194: the writing-entry epoch must not hide #193 notes from an epoch-1 cache that cannot be refreshed offline. */
+    @Test
+    fun epochOneKanaNotesStayVisibleOfflineWhileWritingEntryAwaitsReimport() = runBlocking {
+        val note = "---\ntitle: Fixture note\nkana: [は]\n---\n# Fixture note"
+        val overview = "---\ntitle: Writing\napp_entry: writing-system\n---\n# Writing overview"
+        http.archiveBytes = archiveFiles("v1", mapOf(
+            "kanji/日.md" to kanjiMd("日", "sun").toByteArray(),
+            "articles/kana-particles.md" to note.toByteArray(),
+            "articles/japanese-writing-system-overview.md" to overview.toByteArray(),
+        ))
+        suspend fun note() = db.content().observeKanaNote(source.id, source.branch, SHA_A, "en", "は").first()
+        suspend fun entry() = db.content().observeArticleEntry(source.id, source.branch, "en", "writing-system").first()
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        db.content().clearArticleEntries(source.id)
+        db.content().putMeta(requireNotNull(db.content().meta(source.id)).copy(articleParserEpoch = 1))
+        assertEquals("kana-particles", note()?.slug)
+        assertNull(entry())
+        http.archiveFails = true
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.Failed)
+        assertEquals(1, db.content().meta(source.id)?.articleParserEpoch)
+        assertEquals("kana-particles", note()?.slug)
+        assertNull(entry())
+        http.archiveFails = false
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertEquals(ContentParser.ARTICLE_PARSER_EPOCH, db.content().meta(source.id)?.articleParserEpoch)
+        assertEquals("kana-particles", note()?.slug)
+        assertEquals("japanese-writing-system-overview", entry()?.slug)
+    }
+
     /** #153/#155: a same-head, same-version deck is reimported once when word typing metadata is newly retained. */
     @Test
     fun wordEpochRefreshesTypingMetadataOnceForSameHeadVersionThroughFullAndLiteMappings() = runBlocking {

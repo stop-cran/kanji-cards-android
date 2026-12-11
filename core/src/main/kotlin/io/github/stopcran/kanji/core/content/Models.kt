@@ -240,4 +240,6 @@ data class ParsedContent(
     val counterEvidence: DomainEvidence = DomainEvidence(dropped = true),
     /** Exact built-in glyph to the winning imported article slug. */
     val kanaNotes: Map<String, String> = emptyMap(),
+    /** Named app entry points declared by content, mapped to imported article slugs. */
+    val articleEntries: Map<String, String> = emptyMap(),
 )

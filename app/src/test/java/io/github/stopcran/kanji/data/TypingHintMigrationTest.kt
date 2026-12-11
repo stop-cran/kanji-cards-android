@@ -3,6 +3,7 @@ package io.github.stopcran.kanji.data
 import android.app.Application
 import androidx.room.Room
 import io.github.stopcran.kanji.core.content.ContentParser
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -30,7 +31,7 @@ class TypingHintMigrationTest {
 
     private suspend fun withDatabase(block: suspend (AppDatabase) -> Unit) {
         val db = Room.databaseBuilder(context, AppDatabase::class.java, name)
-            .addMigrations(MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32)
+            .addMigrations(MIGRATION_26_27, MIGRATION_27_28, MIGRATION_28_29, MIGRATION_29_30, MIGRATION_30_31, MIGRATION_31_32, MIGRATION_32_33)
             .allowMainThreadQueries()
             .build()
         try {
@@ -56,6 +57,43 @@ class TypingHintMigrationTest {
         }
     }
 
+    /** #194: the v33 upgrade keeps an epoch-1 #193 note visible offline; only the new entry waits for a reimport. */
+    @Test
+    fun version32UpgradeKeepsEpochOneKanaNotesVisibleAndTheEntryHidden() = runBlocking {
+        val revision = "a".repeat(40)
+        createMigrationSchema(context, name, 32) { sqlite ->
+            sqlite.execSQL("INSERT INTO articles VALUES (?, 'kana-particles', 'Particles', 'Note body')", arrayOf(source))
+            sqlite.execSQL("INSERT INTO articles VALUES (?, 'overview', 'Overview', 'Overview body')", arrayOf(source))
+            sqlite.execSQL("INSERT INTO kana_notes VALUES (?, 'は', 'kana-particles')", arrayOf(source))
+            sqlite.execSQL(
+                "INSERT INTO sync_meta (sourceId, contentVersion, syncedAtMs, problems, contentRevision, articleParserEpoch, " +
+                    "importedBranch) VALUES (?, 'v1', 42, 0, ?, 1, 'main')",
+                arrayOf(source, revision),
+            )
+            sqlite.execSQL(
+                "INSERT INTO review_log (sourceId, stack, kanji, mode, grade, atMs) VALUES ('kana', 'hiragana', 'は', 'Draw', 3, 500)",
+            )
+        }
+        repeat(2) {
+            withDatabase { db ->
+                assertEquals(33, db.openHelper.writableDatabase.version)
+                assertEquals("Note body", db.content().observeKanaNote(source, "main", revision, "en", "は").first()?.body)
+                assertNull(db.content().observeArticleEntry(source, "main", "en", "writing-system").first())
+                val meta = requireNotNull(db.content().meta(source))
+                assertEquals(1, meta.articleParserEpoch)
+                assertEquals(revision, meta.contentRevision)
+                assertEquals(1, db.reviews().allLog().size)
+            }
+        }
+        withDatabase { db ->
+            db.content().insertArticleEntries(listOf(ArticleEntryEntity(source, "writing-system", "overview")))
+            assertNull(db.content().observeArticleEntry(source, "main", "en", "writing-system").first())
+            db.content().putMeta(requireNotNull(db.content().meta(source)).copy(articleParserEpoch = ContentParser.ARTICLE_PARSER_EPOCH))
+            assertEquals("overview", db.content().observeArticleEntry(source, "main", "en", "writing-system").first()?.slug)
+            assertEquals("kana-particles", db.content().observeKanaNote(source, "main", revision, "en", "は").first()?.slug)
+        }
+    }
+
     @Test
     fun version26UpgradeKeepsWordsAndMarksTheWordParserEpochStale() = runBlocking {
         createMigrationSchema(context, name, 26) { sqlite ->
@@ -72,7 +110,7 @@ class TypingHintMigrationTest {
         }
         repeat(2) {
             withDatabase { db ->
-                assertEquals(32, db.openHelper.writableDatabase.version)
+                assertEquals(33, db.openHelper.writableDatabase.version)
                 val word = db.content().word(source, "搾る")!!
                 assertEquals("squeeze", word.title)
                 assertNull(word.typingHint)
@@ -113,7 +151,7 @@ class TypingHintMigrationTest {
             )
         }
         withDatabase { db ->
-            assertEquals(32, db.openHelper.writableDatabase.version)
+            assertEquals(33, db.openHelper.writableDatabase.version)
             val word = db.content().word(source, "ちょっと")!!
             assertEquals("扌", word.typingHint)
             assertEquals("", word.typingAlternatives)
