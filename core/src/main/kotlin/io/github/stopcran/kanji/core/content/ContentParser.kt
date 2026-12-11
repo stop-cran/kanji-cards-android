@@ -1,6 +1,5 @@
 package io.github.stopcran.kanji.core.content
 
-import io.github.stopcran.kanji.core.kana.KanaCatalog
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -92,9 +91,6 @@ object ContentParser {
     /** Oldest epochs whose rows are valid: a later article epoch must not hide earlier metadata from an offline cache. */
     const val KANA_NOTE_PARSER_EPOCH = 1
     const val ARTICLE_ENTRY_PARSER_EPOCH = 2
-    private const val WRITING_SYSTEM_ENTRY = "writing-system"
-    private const val MAX_NOTE_KANA = 80
-    private val catalogKana = KanaCatalog.cards.values.flatten().mapTo(hashSetOf()) { it.kana }
     const val MAX_TYPING_HINT_CODE_POINTS = 32
     /** Characters that would make `typing_hint` anything other than one plain YAML scalar. */
     const val TYPING_HINT_FORBIDDEN = "[]{}'\"#:&*!|>%@`\\"
@@ -206,12 +202,11 @@ object ContentParser {
         val kanji = mutableListOf<KanjiCard>()
         val words = mutableListOf<WordArticle>()
         val articles = mutableListOf<Article>()
-        private val kanaClaims = mutableMapOf<String, List<String>>()
-        private val entryClaims = mutableMapOf<String, String>()
         val strokes = mutableMapOf<String, StrokeData>()
         val counters = mutableListOf<CounterFile>()
         val grammar = mutableListOf<GrammarSet>()
         val problems = mutableListOf<String>()
+        private val metadata = ArticleMetadata(problems)
 
         fun uniqueKanji(): MutableList<KanjiCard> {
             val titles = HashSet<String>()
@@ -225,28 +220,10 @@ object ContentParser {
                 "kanji" to "md" -> kanji += parseKanji(path, text)
                 "words" to "md" -> words += parseWord(path, text)
                 "articles" to "md" -> {
-                    val fm = FrontMatter.parse(text) { header ->
-                        if (header.lineSequence().any { it.substringBefore(':').trim().trim('\'', '"') == "kana" }) {
-                            problems += "$path: invalid front matter for 'kana' mapping"
-                        }
-                        if (header.lineSequence().any { it.substringBefore(':').trim().trim('\'', '"') == "app_entry" }) {
-                            problems += "$path: invalid front matter for 'app_entry' declaration"
-                        }
-                    }
+                    val fm = FrontMatter.parse(text) { header -> metadata.invalidHeader(path, header) }
                     val article = parseArticle(path, text, fm)
                     articles += article
-                    // Room stores articles by basename. Only the surviving body can supply its mapping.
-                    kanaClaims.remove(article.slug)
-                    entryClaims.remove(article.slug)
-                    if (fm != null && path == "articles/${article.slug}.md") {
-                        val glyphs = fm.noteKana(path, problems)
-                        if (glyphs.isNotEmpty()) kanaClaims[article.slug] = glyphs
-                        fm.appEntry(path, problems)?.let { entry ->
-                            // The entry becomes a document route, so only names other article references accept may claim it.
-                            if (article.slug.matches(Regex("[a-z0-9-]+"))) entryClaims[article.slug] = entry
-                            else problems += "$path: 'app_entry' needs an article name matching [a-z0-9-]+"
-                        }
-                    }
+                    metadata.record(path, article.slug, fm)
                 }
                 "counters" to "json" -> counters += parseCounter(path, text, baseLanguage)
                 "grammar" to "json" -> grammar += parseGrammar(path, text)
@@ -254,21 +231,9 @@ object ContentParser {
             }
         }
 
-        fun kanaNotes(): Map<String, String> = buildMap {
-            for ((slug, glyphs) in kanaClaims.toSortedMap()) {
-                for (glyph in glyphs) {
-                    val winner = putIfAbsent(glyph, slug)
-                    if (winner != null) problems += "articles/$slug.md: $glyph already mapped by articles/$winner.md"
-                }
-            }
-        }
+        fun kanaNotes(): Map<String, String> = metadata.kanaNotes()
 
-        fun articleEntries(): Map<String, String> = buildMap {
-            for ((slug, entry) in entryClaims.toSortedMap()) {
-                val winner = putIfAbsent(entry, slug)
-                if (winner != null) problems += "articles/$slug.md: $entry already mapped by articles/$winner.md"
-            }
-        }
+        fun articleEntries(): Map<String, String> = metadata.articleEntries()
     }
 
     private fun parseStrokes(text: String): StrokeData {
@@ -711,30 +676,6 @@ object ContentParser {
             typingHint = fm.wordTypingHint(),
             typingAlternatives = fm.wordIdList("typing_alternatives", word),
         )
-    }
-
-    private fun FrontMatter.Parsed.noteKana(path: String, problems: MutableList<String>): List<String> {
-        val claims = entries.filter { it.key.trim('\'', '"') == "kana" }
-        if (claims.isEmpty()) return emptyList()
-        val raw = claims.singleOrNull()?.takeIf { it.key == "kana" && !it.indented }
-        val list = raw?.let { FrontMatter.parseStringList(it.rawValue) }
-        if (list == null || list.size !in 1..MAX_NOTE_KANA) {
-            problems += "$path: 'kana' must be one top-level inline list of 1 to $MAX_NOTE_KANA strings"
-            return emptyList()
-        }
-        return list.distinct().filter { it in catalogKana }
-    }
-
-    private fun FrontMatter.Parsed.appEntry(path: String, problems: MutableList<String>): String? {
-        val claims = entries.filter { it.key.trim('\'', '"') == "app_entry" }
-        if (claims.isEmpty()) return null
-        val raw = claims.singleOrNull()?.takeIf { it.key == "app_entry" && !it.indented }
-        val value = raw?.rawValue
-            ?.takeIf { it.matches(Regex("[a-z0-9-]+")) }
-            ?.takeIf { it == WRITING_SYSTEM_ENTRY }
-        if (value == null && raw != null && raw.rawValue.matches(Regex("[a-z0-9-]+"))) return null
-        if (value == null) problems += "$path: 'app_entry' must be a single top-level key with one kebab-case value"
-        return value
     }
 
     fun parseArticle(path: String, text: String): Article = parseArticle(path, text, FrontMatter.parse(text))

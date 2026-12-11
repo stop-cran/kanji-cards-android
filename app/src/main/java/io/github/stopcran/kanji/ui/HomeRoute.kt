@@ -34,8 +34,14 @@ internal fun homePreferences(settings: Settings, clock: Clock = Clock.systemDefa
 
 internal class HomeOverview(
     val kana: String, val counters: String, val grammar: String, val listening: String,
-    val kanaAllowance: NewAllowance?, val startingGuideVisible: Boolean, val writing: WritingSystemLookup,
+    val kanaAllowance: NewAllowance?, val guide: HomeGuide,
 )
+
+/**
+ * Starting-guide visibility and the content-declared writing-system article it may offer (#194).
+ * `writing.loaded` also gates Home scroll restoration, so keep the lookup even while the guide is hidden.
+ */
+internal class HomeGuide(val visible: Boolean, val writing: WritingSystemLookup)
 
 /** Data/platform boundary; the scoped Home, Kanji and Words presentation only sees state and actions. */
 @Composable
@@ -85,7 +91,7 @@ internal fun HomeRoute(app: KanjiApp, route: String, onBack: () -> Unit, actions
                 safeState,
                 HomeOverview(
                     kana.summary(), rememberCounterHome(app).localizedSummary(), rememberGrammarHome(app).value.summary(),
-                    rememberListeningHome(app).value.localizedSummary(), kana.allowance, guideVisible, writing,
+                    rememberListeningHome(app).value.localizedSummary(), kana.allowance, HomeGuide(guideVisible, writing),
                 ),
                 preferences, actions, retry,
                 readings?.let { androidx.compose.ui.res.stringResource(io.github.stopcran.kanji.R.string.reading_count, it.size) }

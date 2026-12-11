@@ -863,6 +863,40 @@ class KanjiReadingSyncTest {
         assertEquals("japanese-writing-system-overview", entry()?.slug)
     }
 
+    /**
+     * #194 degraded case (owner decision: keep the #193 rule): when the epoch reimport's head lookup fails but the branch
+     * archive downloads, no revision is pinned, so Kana notes wait for a resolved sync while the unpinned entry appears.
+     */
+    @Test
+    fun epochReimportWithUnresolvedHeadHidesPinnedNotesUntilAResolvedSync() = runBlocking {
+        val note = "---\ntitle: Fixture note\nkana: [は]\n---\n# Fixture note"
+        val overview = "---\ntitle: Writing\napp_entry: writing-system\n---\n# Writing overview"
+        http.archiveBytes = archiveFiles("v1", mapOf(
+            "kanji/日.md" to kanjiMd("日", "sun").toByteArray(),
+            "articles/kana-particles.md" to note.toByteArray(),
+            "articles/japanese-writing-system-overview.md" to overview.toByteArray(),
+        ))
+        suspend fun note() = db.content().observeKanaNote(source.id, source.branch, SHA_A, "en", "は").first()
+        suspend fun entry() = db.content().observeArticleEntry(source.id, source.branch, "en", "writing-system").first()
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        db.content().clearArticleEntries(source.id)
+        db.content().putMeta(requireNotNull(db.content().meta(source.id)).copy(articleParserEpoch = 1))
+        assertEquals("kana-particles", note()?.slug)
+        assertNull(entry())
+        http.headFails = true
+        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        val degraded = requireNotNull(db.content().meta(source.id))
+        assertEquals(ContentParser.ARTICLE_PARSER_EPOCH, degraded.articleParserEpoch)
+        assertNull(degraded.contentRevision)
+        assertNull(note())
+        assertEquals("japanese-writing-system-overview", entry()?.slug)
+        http.headFails = false
+        assertTrue(sync.sync(source) is SyncResult.Updated)
+        assertEquals(SHA_A, db.content().meta(source.id)?.contentRevision)
+        assertEquals("kana-particles", note()?.slug)
+        assertEquals("japanese-writing-system-overview", entry()?.slug)
+    }
+
     /** #153/#155: a same-head, same-version deck is reimported once when word typing metadata is newly retained. */
     @Test
     fun wordEpochRefreshesTypingMetadataOnceForSameHeadVersionThroughFullAndLiteMappings() = runBlocking {

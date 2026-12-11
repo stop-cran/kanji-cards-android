@@ -1191,8 +1191,9 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   Article epoch 2 reimports an unchanged head once to retain it. Each article feature checks the oldest epoch whose rows are
   still valid (Kana notes 1, entry 2), so an offline epoch-1 cache keeps valid notes and hides only the entry until reimport.
   Unlike a captured note, the entry is not revision-pinned: a branch-only snapshot keeps the article it imported. If that
-  one reimport has to use the branch archive because the commit lookup failed, the revision pin is cleared, so notes stay
-  hidden until a later sync resolves the head (the existing #193 rule; the entry remains available).
+  one reimport has to use the branch archive because the commit lookup failed, the revision pin is cleared (the archive does
+  not prove which commit it came from), so notes stay hidden until a later sync resolves the head (the existing #193 rule;
+  the entry remains available).
   Kana page and Starting guide show the entry only when that admitted mapping resolves to an imported article; tapping
   opens the existing document route and records no study/scheduling state. Both pages keep scrolling disabled until the
   first lookup emits, so a late button cannot clamp restored scroll.

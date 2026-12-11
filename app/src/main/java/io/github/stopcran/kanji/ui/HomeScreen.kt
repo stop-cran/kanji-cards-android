@@ -82,7 +82,7 @@ internal fun MainPage(
     val content = state.content
     val context = LocalContext.current
     Page(
-        stringResource(R.string.app_name), scrollable = !data.loading && content.ready != null && overview.writing.loaded,
+        stringResource(R.string.app_name), scrollable = !data.loading && content.ready != null && overview.guide.writing.loaded,
         actions = {
             IconButton(onClick = a.onSettings) {
                 Image(painterResource(R.drawable.settings_brush), stringResource(R.string.settings_title), Modifier.size(27.dp))
@@ -95,9 +95,9 @@ internal fun MainPage(
         if (data.sourceId != defaultId) Text(stringResource(R.string.cards_from, data.sourceId))
         PacingHint(data)
         HomeHelp(
-            overview.startingGuideVisible, preferences.showStartingGuide, a.onKanaPage, a.onWordsPage, a.onGrammarPage,
+            overview.guide.visible, preferences.showStartingGuide, a.onKanaPage, a.onWordsPage, a.onGrammarPage,
             overview.kanaAllowance, data.pacing,
-            overview.writing.entry?.let { { a.onOpenWriting(it.sourceId, it.path) } },
+            overview.guide.writing.entry?.let { { a.onOpenWriting(it.sourceId, it.path) } },
         )
         Entry(stringResource(R.string.home_kana), overview.kana, R.drawable.kana_sumi, a.onKanaPage)
         val kanjiSummary = data.summary(HomeMode.Meaning, HomeMode.Drawing, HomeMode.Readings)
