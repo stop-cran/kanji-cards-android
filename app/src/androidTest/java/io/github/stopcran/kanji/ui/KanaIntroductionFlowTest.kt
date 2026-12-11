@@ -11,11 +11,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.stopcran.kanji.R
@@ -25,6 +27,7 @@ import io.github.stopcran.kanji.core.kana.KANA_SOURCE_ID
 import io.github.stopcran.kanji.core.kana.KanaCatalog
 import io.github.stopcran.kanji.core.kana.KanaMode
 import io.github.stopcran.kanji.core.kana.KanaScript
+import io.github.stopcran.kanji.core.srs.Grade
 import io.github.stopcran.kanji.data.AppDatabase
 import io.github.stopcran.kanji.data.ArticleEntity
 import io.github.stopcran.kanji.data.ContentRows
@@ -50,9 +53,11 @@ class KanaIntroductionFlowTest {
     @Test fun katakanaWithNote() = introduction(KanaScript.Katakana, true)
     @Test fun katakanaWithoutNote() = introduction(KanaScript.Katakana, false)
     @Test fun typedMissOffersTargetNote() = introduction(KanaScript.Hiragana, true, KanaMode.TypeKanaToRomaji)
+    @Test fun hiraganaStudyThenTypeO() = introduction(KanaScript.Hiragana, false, KanaMode.TypeKanaToRomaji, typed = "o")
+    @Test fun katakanaStudyThenTypeO() = introduction(KanaScript.Katakana, false, KanaMode.TypeKanaToRomaji, typed = "o")
     @Test fun traceDefersToUnaidedDrawWithoutRepeatingStudy() = introduction(KanaScript.Katakana, true, KanaMode.Draw)
 
-    private fun introduction(script: KanaScript, withNote: Boolean, mode: KanaMode = KanaMode.QuizKanaToRomaji) {
+    private fun introduction(script: KanaScript, withNote: Boolean, mode: KanaMode = KanaMode.QuizKanaToRomaji, typed: String? = null) {
         val target = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = "kana-introduction-${UUID.randomUUID()}"
         val context = object : ContextWrapper(target) {
@@ -67,7 +72,7 @@ class KanaIntroductionFlowTest {
         val services = Services(db, settings, context)
         val vm = KanaStudyViewModel(services)
         val source = settings.source.value
-        val glyph = if (script == KanaScript.Hiragana) "ぢ" else "ヂ"
+        val glyph = with(KanaCatalog) { script.form(if (typed == null) "ぢ" else "を") }
         val quizMe = context.getString(R.string.got_it_quiz_me)
         val title = "Fixture note"
         val article = ArticleEntity(source.id, "kana-example", title, "# $title\n\n[Details](guide.md)\n\n[Blocked](../private/missing.md)")
@@ -95,8 +100,8 @@ class KanaIntroductionFlowTest {
             }
             rule.waitUntil(20_000) { vm.ui is KanaStudyUi.Study }
             rule.onNodeWithText(glyph).assertIsDisplayed()
-            val romaji = context.getString(R.string.kana_study_romaji, "di")
-            val alternate = context.getString(R.string.kana_study_also_accepted, "ji")
+            val romaji = context.getString(R.string.kana_study_romaji, if (typed == null) "di" else "wo")
+            val alternate = context.getString(R.string.kana_study_also_accepted, typed ?: "ji")
             rule.onNodeWithText(romaji).assertIsDisplayed()
             rule.onNodeWithText(alternate).assertIsDisplayed()
             if (withNote) rule.waitUntil(10_000) { countText(title) == 1 }
@@ -132,7 +137,13 @@ class KanaIntroductionFlowTest {
                 }
                 KanaMode.TypeKanaToRomaji -> {
                     assertEquals(glyph, (vm.ui as KanaStudyUi.TypeQuestion).card.kana)
-                    rule.onNodeWithText(context.getString(R.string.kana_remember)).performScrollTo().performClick()
+                    if (typed == null) {
+                        rule.onNodeWithText(context.getString(R.string.kana_remember)).performScrollTo().performClick()
+                    } else {
+                        rule.onNode(hasSetTextAction()).performTextInput(typed)
+                        rule.onNodeWithText(context.getString(R.string.check)).performScrollTo().performClick()
+                        rule.onNodeWithText(context.getString(R.string.kana_correct)).performScrollTo().assertIsDisplayed()
+                    }
                 }
                 else -> {
                     assertEquals(glyph, (vm.ui as KanaStudyUi.QuizQuestion).card.kana)
@@ -146,7 +157,22 @@ class KanaIntroductionFlowTest {
                 reveal.performScrollTo().performClick()
                 rule.onNodeWithText(title).performScrollTo().assertIsDisplayed()
             } else reveal.assertDoesNotExist()
-            assertTrue(runBlocking { db.reviews().allLog().isEmpty() })
+            assertTrue(runBlocking {
+                withTimeout(10_000) { services.kanaWrites.awaitPending() }
+                db.reviews().allLog().isEmpty()
+            })
+            if (typed != null) {
+                rule.onNodeWithText(context.getString(R.string.next)).performScrollTo().performClick()
+                val log = runBlocking {
+                    withTimeout(10_000) { services.kanaWrites.awaitPending() }
+                    db.reviews().allLog().single()
+                }
+                assertEquals(KANA_SOURCE_ID, log.sourceId)
+                assertEquals(script.id, log.stack)
+                assertEquals(mode.name, log.mode)
+                assertEquals(glyph, log.kanji)
+                assertEquals(Grade.Good.value, log.grade)
+            }
         } finally {
             rule.runOnIdle { vm.leaveSession() }
             runBlocking { withTimeout(10_000) { while (db.reviews().allSessions().any { it.endedAtMs == null }) delay(10) } }

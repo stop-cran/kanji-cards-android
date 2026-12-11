@@ -94,4 +94,39 @@ class KanaCatalogTest {
         assertEquals("du", hiragana.getValue("づ").romaji)
         assertEquals(listOf("zu"), hiragana.getValue("づ").alternateRomaji)
     }
+
+    @Test
+    fun oIsAnAlternateOnlyWhenTypingRomajiForWo() {
+        for ((script, glyphs) in listOf(KanaScript.Hiragana to "おを", KanaScript.Katakana to "オヲ")) {
+            val (o, wo) = glyphs.map { requireNotNull(KanaCatalog.card(script, it.toString())) }
+            val forward = KanaMode.TypeKanaToRomaji
+            assertTrue(forward.acceptsTypedAnswer(wo, "wo"))
+            assertTrue(forward.acceptsTypedAnswer(wo, "o"))
+            assertTrue(forward.acceptsTypedAnswer(o, "o"))
+            assertFalse(forward.acceptsTypedAnswer(o, "wo"))
+            val reverse = KanaMode.TypeRomajiToKana
+            assertEquals("o", o.romaji)
+            assertEquals("wo", wo.romaji)
+            assertTrue(reverse.acceptsTypedAnswer(o, o.kana))
+            assertFalse(reverse.acceptsTypedAnswer(o, wo.kana))
+            assertTrue(reverse.acceptsTypedAnswer(wo, wo.kana))
+            assertFalse(reverse.acceptsTypedAnswer(wo, o.kana))
+            assertFalse(reverse.acceptsTypedAnswer(wo, "o"))
+
+            val pair = listOf(o, wo)
+            val romajiQuiz = KanaMode.QuizKanaToRomaji
+            val ka = KanaCatalog.all(script).single { it.romaji == "ka" }
+            val withoutO = listOf(ka, wo)
+            for (target in withoutO) {
+                assertEquals(listOf("ka", "wo"), romajiQuiz.choiceOptions(target, withoutO).sorted())
+            }
+            for (target in pair) {
+                assertEquals(listOf("o", "wo"), romajiQuiz.choiceOptions(target, pair).sorted())
+                assertEquals(target.romaji, romajiQuiz.choiceAnswer(target))
+                val kanaQuiz = KanaMode.QuizRomajiToKana
+                assertEquals(pair.map { it.kana }, kanaQuiz.choiceOptions(target, pair).sorted())
+                assertEquals(target.kana, kanaQuiz.choiceAnswer(target))
+            }
+        }
+    }
 }

@@ -14,7 +14,7 @@
     <string name="kana_help_stability">Stability estimates how long you can remember a character. It is not a calendar waiting period: keep practising when reviews are due.</string>
     <string name="kana_help_scope">Each script and each mode has its own progress and review schedule. Practise the components in the same script and mode you want to unlock. Already-started cards stay available.</string>
     <string name="kana_help_allowance">First-time practice in each mode uses one shared daily Kana allowance across both scripts, separate from content study. Due reviews have no daily cap; Practice more can exceed the allowance.</string>
-    <string name="kana_help_typing">To keep Romaji → kana questions distinct, ぢ/ヂ and づ/ヅ use di/du. Type the romaji also accepts ji/zu.</string>
+    <string name="kana_help_typing">Romaji → kana uses di for ぢ/ヂ, du for づ/ヅ and wo for を/ヲ. When typing romaji, you can also enter ji, zu and o respectively.</string>
     <string name="grammar_read_topic">Read about: %1$s</string>
     <string name="article_context">Reference for: %1$s</string>
     <string name="article_contents">Article contents</string>

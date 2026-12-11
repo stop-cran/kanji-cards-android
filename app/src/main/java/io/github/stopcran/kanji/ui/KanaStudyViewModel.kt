@@ -185,20 +185,14 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
     }
 
     private fun question(card: KanaCard, remaining: Int): KanaStudyUi = when (mode) {
-        KanaMode.QuizKanaToRomaji, KanaMode.QuizRomajiToKana -> KanaStudyUi.QuizQuestion(card, options(card, cardsById.values, mode), remaining)
+        KanaMode.QuizKanaToRomaji, KanaMode.QuizRomajiToKana ->
+            KanaStudyUi.QuizQuestion(card, mode.choiceOptions(card, cardsById.values.filter { it.kana in open }), remaining)
         KanaMode.Draw -> {
             val trace = DrawGate.shouldTrace(true, states[card.kana], traced, card.kana)
             if (trace) traced += card.kana
             KanaStudyUi.DrawQuestion(card, remaining, trace)
         }
         KanaMode.TypeKanaToRomaji, KanaMode.TypeRomajiToKana -> KanaStudyUi.TypeQuestion(card, remaining)
-    }
-
-    private fun options(card: KanaCard, all: Collection<KanaCard>, mode: KanaMode): List<String> {
-        val answer = if (mode == KanaMode.QuizKanaToRomaji) card.romaji else card.kana
-        val distractors = all.filter { it.kana in open }.map { if (mode == KanaMode.QuizKanaToRomaji) it.romaji else it.kana }
-            .filter { it != answer }.distinct().shuffled().take(3)
-        return (distractors + answer).shuffled()
     }
 
     fun pick(value: String) {
@@ -214,16 +208,7 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
         val question = ui as? KanaStudyUi.TypeQuestion ?: return
         val typed = if (giveUp) "" else draft.trim()
         if (!giveUp && typed.isBlank()) return
-        val expected = when (mode) {
-            KanaMode.TypeKanaToRomaji -> question.card.romaji
-            KanaMode.TypeRomajiToKana -> question.card.kana
-            else -> return
-        }
-        val acceptsAlternate = mode == KanaMode.TypeKanaToRomaji &&
-            question.card.alternateRomaji.any { typed.equals(it, ignoreCase = true) }
-        val matches = typed.equals(expected, ignoreCase = true) ||
-            acceptsAlternate
-        ui = KanaStudyUi.TypeAnswer(question.card, typed, matches, question.remaining)
+        ui = KanaStudyUi.TypeAnswer(question.card, typed, mode.acceptsTypedAnswer(question.card, typed), question.remaining)
     }
 
     fun padSized(px: Float) {
@@ -272,7 +257,7 @@ class KanaStudyViewModel(private val app: Services) : StudyViewModel(app.session
         when (val current = ui) {
             is KanaStudyUi.QuizAnswer -> {
                 id = current.card.kana
-                correct = current.picked == if (mode == KanaMode.QuizKanaToRomaji) current.card.romaji else current.card.kana
+                correct = current.picked == mode.choiceAnswer(current.card)
                 weak = guessed
             }
             is KanaStudyUi.TypeAnswer -> {

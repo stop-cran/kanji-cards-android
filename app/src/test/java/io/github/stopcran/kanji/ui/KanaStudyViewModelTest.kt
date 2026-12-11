@@ -9,6 +9,7 @@ import io.github.stopcran.kanji.core.kana.KANA_SOURCE_ID
 import io.github.stopcran.kanji.core.kana.KanaCatalog
 import io.github.stopcran.kanji.core.kana.KanaMode
 import io.github.stopcran.kanji.core.kana.KanaScript
+import io.github.stopcran.kanji.core.srs.Grade
 import io.github.stopcran.kanji.data.AppDatabase
 import io.github.stopcran.kanji.data.ArticleEntity
 import io.github.stopcran.kanji.data.ContentRows
@@ -76,6 +77,32 @@ class KanaStudyViewModelTest {
     private suspend fun leave(vm: KanaStudyViewModel) {
         vm.leaveSession()
         withTimeout(10_000) { while (db.reviews().allSessions().any { it.endedAtMs == null }) delay(10) }
+    }
+
+    @Test fun oIsNotACorrectHiraganaChoiceForWo() = wrongOChoice(KanaScript.Hiragana, "を")
+    @Test fun oIsNotACorrectKatakanaChoiceForWo() = wrongOChoice(KanaScript.Katakana, "ヲ")
+
+    private fun wrongOChoice(script: KanaScript, glyph: String) = runBlocking {
+        val mode = KanaMode.QuizKanaToRomaji
+        db.withTransaction {
+            for (card in KanaCatalog.all(script).filterNot { it.kana == glyph }) {
+                db.reviews().putState(ReviewStateEntity(KANA_SOURCE_ID, script.id, card.kana, mode.name,
+                    "Review", 10.0, 5.0, Instant.now().plusSeconds(86_400).toEpochMilli(), 123, 2, 0))
+            }
+        }
+        val vm = start(script = script)
+        val study = vm.ui as KanaStudyUi.Study
+        assertEquals(glyph, study.card.kana)
+        vm.startQuestion(study)
+        vm.pick("o")
+        vm.next()
+        leave(vm)
+        val log = db.reviews().allLog().single()
+        assertEquals(glyph, log.kanji)
+        assertEquals(Grade.Again.value, log.grade)
+        val session = db.reviews().allSessions().single()
+        assertEquals(1, session.answered)
+        assertEquals(0, session.correct)
     }
 
     @Test fun introductionAndAcknowledgementPreserveQuestionAndOnlyScoredAnswersSpendAllowance() = runBlocking {

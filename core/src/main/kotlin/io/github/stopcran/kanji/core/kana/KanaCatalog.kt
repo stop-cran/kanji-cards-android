@@ -51,6 +51,7 @@ object KanaCatalog {
         (basic + voiced).flatMap { (characters, romanizations) ->
             characters.mapIndexed { index, character ->
                 val alternate = when (character) {
+                    'を' -> listOf("o")
                     'ぢ' -> listOf("ji")
                     'づ' -> listOf("zu")
                     else -> emptyList()

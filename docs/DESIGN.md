@@ -1185,6 +1185,9 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   drawing/tracing prompts and canvas descriptions name the captured hiragana/katakana script.
   Localized sentence templates share a script subject with the appropriate English article/Russian case.
   Mode-picker labels remain generic because script selection is already visible there; grading and progression are unchanged.
+- **Kana romaji (#195):** typing romaji for を/ヲ accepts both `wo` and `o`, just as ぢ/ヂ and づ/ヅ accept `ji` and `zu`
+  alongside `di` and `du`. Study shows these catalog alternatives. Reverse prompts and choice labels use only the primary
+  spelling: `wo` identifies を/ヲ and `o` identifies お/オ, so a choice question never has two correct options.
 - **Kana entry help (#86):** the initial page gives one short first action, followed by script selection and optional
   inline progression help. The disclosure follows the Word/daily-count pattern and preserves selection and expansion
   across saved page restoration. Details retain Review-phase/stability thresholds, per-script/per-mode progress,

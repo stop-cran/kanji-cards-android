@@ -152,7 +152,7 @@ private fun QuizQuestion(state: KanaStudyUi.QuizQuestion, mode: KanaMode, subjec
 
 @Composable
 private fun QuizAnswer(state: KanaStudyUi.QuizAnswer, mode: KanaMode, vm: KanaStudyViewModel, onOpenDoc: (String, String) -> Unit) {
-    val expected = if (mode == KanaMode.QuizKanaToRomaji) state.card.romaji else state.card.kana
+    val expected = mode.choiceAnswer(state.card)
     val correct = state.picked == expected
     Text(state.card.kana, fontSize = 80.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     Text(

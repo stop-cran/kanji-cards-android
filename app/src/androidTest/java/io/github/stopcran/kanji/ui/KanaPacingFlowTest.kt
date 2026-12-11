@@ -88,8 +88,10 @@ class KanaPacingFlowTest {
             rule.onNodeWithText("How does Kana progression work?").performClick()
             listOf(
                 "Combinations such as", "Voiced and semi-voiced", "Stability estimates",
-                "Each script and each mode", "First-time practice in each mode", "To keep Romaji",
+                "Each script and each mode", "First-time practice in each mode",
             ).forEach { rule.onNodeWithText(it, substring = true).performScrollTo().assertIsDisplayed() }
+            val typingHelp = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.kana_help_typing)
+            rule.onNodeWithText(typingHelp).performScrollTo().assertIsDisplayed()
             restoration.emulateSavedInstanceStateRestore()
             rule.onNodeWithText("Katakana").performScrollTo().assertIsSelected()
             rule.onNodeWithText("Hide Kana help").performScrollTo().performClick()
