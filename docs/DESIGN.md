@@ -1183,6 +1183,9 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   note source/branch/revision, independent of the built-in Kana progress source. Render offline only while the pin matches
   the admitted selected content and composed language. Without a note there is no section. Study shows the ordinary
   Markdown body; wrong answers offer it collapsed. Links are relative to the article and use normal document admission.
+  Back from a linked document restores the expanded note and the study page's reading position. The page waits for
+  the first note lookup before measuring scroll, including a result with no note. A separate system Back while
+  already scrolled on the study page returns to its top before leaving.
 - **Writing-system entry article (#194):** content may declare one app entry with article front matter
   `app_entry: writing-system`. The parser keeps this mapping separate from `kana:` notes; unknown values are ignored,
   malformed declarations warn and drop only the mapping, and competing slugs resolve by lexical order with warnings.

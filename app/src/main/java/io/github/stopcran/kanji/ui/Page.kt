@@ -47,7 +47,7 @@ fun Page(
     val scope = rememberCoroutineScope()
     val backDescription = stringResource(R.string.back_accessibility)
     // Session pages: Back first returns to the top, so retracing article links does not exit the session by a stray extra tap.
-    BackHandler(enabled = scrollToTopOnBack && scrollable && scroll.value > 0) { scope.launch { scroll.animateScrollTo(0) } }
+    BackHandler(enabled = scrollToTopOnBack && scroll.value > 0) { scope.launch { scroll.animateScrollTo(0) } }
     // Only pages with text fields track the keyboard; elsewhere a stale IME inset would shrink the page.
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().let { if (ime) it.imePadding() else it }, horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = maxWidth).fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {

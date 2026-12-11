@@ -38,7 +38,9 @@ import io.github.stopcran.kanji.R
 import io.github.stopcran.kanji.core.draw.DrawOutcome
 import io.github.stopcran.kanji.core.kana.KanaMode
 import io.github.stopcran.kanji.core.kana.KanaScript
+import io.github.stopcran.kanji.data.ArticleEntity
 import io.github.stopcran.kanji.ui.KanaStudyUi.DrawAnswer
+import kotlinx.coroutines.flow.map
 
 @Composable
 fun KanaStudyScreen(
@@ -63,9 +65,27 @@ fun KanaStudyScreen(
         }
         val state = vm.ui
         key(state::class) {
+            val glyph = state.noteGlyph(mode)
+            val source by vm.selectedSource.collectAsState()
+            val language = if (LocalConfiguration.current.locales[0].language == "ru") "ru" else "en"
+            val lookup = key(vm, source, language, glyph) {
+                if (glyph == null) ResolvedKanaNote(null) else remember {
+                    vm.note(source, language, glyph).map { ResolvedKanaNote(it) }
+                }.collectAsState(initial = null).value
+            }
+            val note: @Composable () -> Unit = {
+                lookup?.article?.let { article ->
+                    key(source, language, glyph, article.slug) {
+                        ArticleSection(state is KanaStudyUi.Study, article.slug, article.body, "articles/${article.slug}.md") {
+                            onOpenDoc(article.sourceId, it)
+                        }
+                    }
+                }
+            }
             Page(
                 if (state is KanaStudyUi.Study) stringResource(R.string.new_kana) else title,
                 onBack, ime = mode == KanaMode.TypeKanaToRomaji || mode == KanaMode.TypeRomajiToKana,
+                scrollable = lookup != null,
                 scrollToTopOnBack = true,
             ) {
                 when (state) {
@@ -83,22 +103,32 @@ fun KanaStudyScreen(
                             Text(stringResource(R.string.practice_more))
                         }
                     }
-                    is KanaStudyUi.Study -> KanaIntroduction(state, vm, onOpenDoc)
+                    is KanaStudyUi.Study -> KanaIntroduction(state, vm, note)
                     is KanaStudyUi.QuizQuestion -> QuizQuestion(state, mode, subject, vm)
-                    is KanaStudyUi.QuizAnswer -> QuizAnswer(state, mode, vm, onOpenDoc)
+                    is KanaStudyUi.QuizAnswer -> QuizAnswer(state, mode, vm, note)
                     is KanaStudyUi.TypeQuestion -> TypeQuestion(state.card.kana, state.card.romaji, state.remaining, mode, subject, vm)
-                    is KanaStudyUi.TypeAnswer -> TypeAnswer(state, mode, vm, onOpenDoc)
+                    is KanaStudyUi.TypeAnswer -> TypeAnswer(state, mode, vm, note)
                     is KanaStudyUi.DrawQuestion -> DrawQuestion(state, script, vm)
                     is KanaStudyUi.DrawChecking -> Text(stringResource(R.string.kana_checking_strokes, state.card.kana))
-                    is DrawAnswer -> DrawAnswer(state, vm, onOpenDoc)
+                    is DrawAnswer -> DrawAnswer(state, vm, note)
                 }
             }
         }
     }
 }
 
+private data class ResolvedKanaNote(val article: ArticleEntity?)
+
+private fun KanaStudyUi.noteGlyph(mode: KanaMode): String? = when (this) {
+    is KanaStudyUi.Study -> card.kana
+    is KanaStudyUi.QuizAnswer -> card.kana.takeUnless { picked == mode.choiceAnswer(card) }
+    is KanaStudyUi.TypeAnswer -> card.kana.takeUnless { correct }
+    is DrawAnswer -> card.kana.takeIf { !trace && outcome == DrawOutcome.NotRecognized }
+    else -> null
+}
+
 @Composable
-private fun KanaIntroduction(state: KanaStudyUi.Study, vm: KanaStudyViewModel, onOpenDoc: (String, String) -> Unit) {
+private fun KanaIntroduction(state: KanaStudyUi.Study, vm: KanaStudyViewModel, note: @Composable () -> Unit) {
     val card = state.card
     Text(card.kana, fontSize = 88.sp, lineHeight = 104.sp, textAlign = TextAlign.Center,
         modifier = Modifier.fillMaxWidth().semantics { heading() })
@@ -111,20 +141,8 @@ private fun KanaIntroduction(state: KanaStudyUi.Study, vm: KanaStudyViewModel, o
             Overlay(Modifier.size(128.dp)) { Reference(reference, emptySet(), numbers = true, exact = true) }
         }
     }
-    KanaNote(vm, card.kana, true, onOpenDoc)
+    note()
     Button(onClick = { vm.startQuestion(state) }, modifier = Modifier.fillMaxWidth()) { Text(stringResource(R.string.got_it_quiz_me)) }
-}
-
-@Composable
-private fun KanaNote(vm: KanaStudyViewModel, kana: String, expanded: Boolean, onOpenDoc: (String, String) -> Unit) {
-    val source by vm.selectedSource.collectAsState()
-    val language = if (LocalConfiguration.current.locales[0].language == "ru") "ru" else "en"
-    key(vm, source, language, kana) {
-        val note by remember { vm.note(source, language, kana) }.collectAsState(null)
-        note?.let { article ->
-            ArticleSection(expanded, article.slug, article.body, "articles/${article.slug}.md") { onOpenDoc(article.sourceId, it) }
-        }
-    }
 }
 
 @Composable
@@ -151,7 +169,7 @@ private fun QuizQuestion(state: KanaStudyUi.QuizQuestion, mode: KanaMode, subjec
 }
 
 @Composable
-private fun QuizAnswer(state: KanaStudyUi.QuizAnswer, mode: KanaMode, vm: KanaStudyViewModel, onOpenDoc: (String, String) -> Unit) {
+private fun QuizAnswer(state: KanaStudyUi.QuizAnswer, mode: KanaMode, vm: KanaStudyViewModel, note: @Composable () -> Unit) {
     val expected = mode.choiceAnswer(state.card)
     val correct = state.picked == expected
     Text(state.card.kana, fontSize = 80.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
@@ -178,7 +196,7 @@ private fun QuizAnswer(state: KanaStudyUi.QuizAnswer, mode: KanaMode, vm: KanaSt
             textAlign = TextAlign.Center,
         )
     }
-    if (!correct) KanaNote(vm, state.card.kana, false, onOpenDoc)
+    note()
     NextButtons(correct, vm)
 }
 
@@ -215,7 +233,7 @@ private fun TypeQuestion(kana: String, romaji: String, remaining: Int, mode: Kan
 }
 
 @Composable
-private fun TypeAnswer(state: KanaStudyUi.TypeAnswer, mode: KanaMode, vm: KanaStudyViewModel, onOpenDoc: (String, String) -> Unit) {
+private fun TypeAnswer(state: KanaStudyUi.TypeAnswer, mode: KanaMode, vm: KanaStudyViewModel, note: @Composable () -> Unit) {
     val answer = if (mode == KanaMode.TypeKanaToRomaji) state.card.romaji else state.card.kana
     Text(state.card.kana, fontSize = 80.sp, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
     Text(
@@ -228,7 +246,7 @@ private fun TypeAnswer(state: KanaStudyUi.TypeAnswer, mode: KanaMode, vm: KanaSt
         textAlign = TextAlign.Center,
     )
     Text(stringResource(R.string.kana_answer_feedback, state.typed.ifBlank { "—" }), modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
-    if (!state.correct) KanaNote(vm, state.card.kana, false, onOpenDoc)
+    note()
     NextButtons(state.correct, vm)
 }
 
@@ -286,7 +304,7 @@ private fun DrawQuestion(state: KanaStudyUi.DrawQuestion, script: KanaScript, vm
 }
 
 @Composable
-private fun DrawAnswer(state: DrawAnswer, vm: KanaStudyViewModel, onOpenDoc: (String, String) -> Unit) {
+private fun DrawAnswer(state: DrawAnswer, vm: KanaStudyViewModel, note: @Composable () -> Unit) {
     val issues = state.outcome == DrawOutcome.Mistakes
     val (headline, color) = when (state.outcome) {
         DrawOutcome.Clean -> stringResource(R.string.kana_well_written) to correctTextColor()
@@ -323,7 +341,7 @@ private fun DrawAnswer(state: DrawAnswer, vm: KanaStudyViewModel, onOpenDoc: (St
     if (!state.recognizerUsed && state.drawn.isNotEmpty()) {
         Text(stringResource(R.string.kana_shapes_only), style = MaterialTheme.typography.bodySmall)
     }
-    if (!state.trace && state.outcome == DrawOutcome.NotRecognized) KanaNote(vm, state.card.kana, false, onOpenDoc)
+    note()
     Button(
         onClick = vm::next,
         modifier = Modifier.fillMaxWidth(),
