@@ -34,15 +34,21 @@ The current module inventory lives in `settings.gradle.kts`; build tasks and int
   `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` (exact checkout and content paths for a build; `*` only for unpredictable
   temporary test repositories), and pass `--no-daemon`, so the override ends with that child process. Never set it
   globally or leave the environment variables in an interactive shell. `GIT_SHA` must be a short SHA, not Git error
-  text or `unknown`; it names HEAD only, so for a build with uncommitted changes also cite the staged tree ID
-  (`git write-tree`, after confirming the working tree matches the index) and the APK SHA-256.
+  text or `unknown`; it names HEAD only. For any APK attributed to a staged tree (including a handoff without a
+  device run), use the [reviewed-tree guard and APK receipt](skills/android-emulator/SKILL.md#bind-the-build-before-device-work).
+- Before attributing local unit failures to a change, run the **same unit task on clean fetched main** in the same
+  environment (task-owned source, same drive, JDK/SDK, content, Gradle settings and worker TEMP); record both revisions,
+  actual test executions and failures. CI and an isolated-method pass are useful comparisons, not a local baseline.
+  In #195, 46 Robolectric SQLite open failures under a deep `java.io.tmpdir` disappeared with a short, writable
+  task-private directory set on `:app`'s Gradle `Test` workers (`systemProperty 'java.io.tmpdir', ...`); 3 other tests
+  still failed. There is no established universal path limit, nor a diagnosis for #199's 8 local failures that passed in CI.
 - Real language-archive acceptance requires a GitHub-style single root directory
   (`git archive --prefix=repository/ ...`), not a flat ZIP. A flat merge-test export produced
   `manifest.json is missing`; correct the harness, not the parser. Supply
   `KANJI_CARDS_RU_PILOT_B_ARCHIVE` for the separate wider-pilot cases; do not retarget frozen
   Pilot A expectations. Rerun `:core:cleanTest :core:test` with the selected cases when only the
   external archive changes, and check XML for actual executions rather than assumption skips.
-- Emulator (Pixel 9, API 35), adb driving, screenshots and copying an APK to the phone: see the `android-emulator` skill in `.github/skills/`.
+- For shared-host capacity/ownership, serial-scoped ADB, evidence and MTP delivery, use the [emulator skill](skills/android-emulator/SKILL.md).
 - Crash investigation and private phone reports: load the `android-crash-triage` skill.
 - Scheduling, shared-allowance or queue-policy changes: evaluate them first with the `learning-timeline-experiment` skill
   (`tools/learning_timeline_*.py`; private exports and derived timelines never enter the repository).
@@ -562,10 +568,7 @@ and do not leave the blocker unreported. Content-repository work follows that re
   [the kanji-synthetic README](../core/src/test/resources/kanji-synthetic/README.md#broad-sweep).
 - Run Gradle with `$env:JAVA_HOME` set explicitly; new shells don't inherit it.
 - Non-ASCII output from Python/PowerShell needs `$env:PYTHONIOENCODING='utf-8'`.
-- `uiautomator dump` can print `ERROR: null root node returned by UiTestAutomationBridge` yet exit successfully and leave old XML behind.
-  Require its `UI hierchary dumped to:` success line before trusting/pulling the hierarchy; let the window settle and retry after a failed dump.
-  If removing a shared `/sdcard` dump path fails with permission denied, use a unique `/data/local/tmp/<task-tag>.xml` path
-  and pull only after the fresh success line; do not treat the inaccessible old path as current evidence.
+- `uiautomator dump` can exit zero on a null root. Use the [fresh-path and success-line check](skills/android-emulator/SKILL.md#look-at-the-screen).
 - The file `create` tool refuses existing files and missing parent directories; create folders first.
 
 ## Markdown viewer and extra practice
@@ -576,8 +579,7 @@ and do not leave the blocker unreported. Content-repository work follows that re
   double-tap on the explored row cannot activate either child span. Test the exported actions and route targets as well as
   ordinary inline taps (#199). Exported-action and inline-tap tests do not replace the real TalkBack check on the synced
   overview; record that result separately. Do not mark `stop-cran/learning-japanese#82` step 7 complete from tests or a
-  semantics tree alone. On the emulator, reach TalkBack's Actions control with grouped three-finger swipe-down console
-  frames (all pointers in each `event send`); on the focused multi-link row it followed Speech rate in the cycle.
+  semantics tree alone. Use the [TalkBack Actions gesture and focus checks](skills/android-emulator/SKILL.md#talkback-actions).
   The list fix does not establish whole-article order (#200). On AVD `M199_Pixel_7` (API 35, TalkBack 15) with content
   `c444fdca` and `articles/japanese-writing-system-overview.md`, both the fixed APK (SHA-256 `1965bf50…`) and a pre-fix
   APK (SHA-256 `f401167c…`) skipped some blocks going forward, some during page auto-scrolls (including plain list
