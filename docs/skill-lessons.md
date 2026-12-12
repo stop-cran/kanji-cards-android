@@ -30,11 +30,15 @@ Entry fields:
     TalkBack recognizing a three-finger tap-and-hold and opening screen search. The log does not show how the frames
     were sent; the per-pointer-frame cause comes from the #199 task record.
   - `adb-17976.log:56` records `rm: /sdcard/m199.xml: Permission denied`.
-- **Decision**: `pending`; no owner decision yet. The #199 implementer left the skill unchanged because changing it needs
-  [the skill review route](../.github/instructions/skill-review.instructions.md) and is outside #199's scope.
-- **Outcome**: interim notes in `.github/copilot-instructions.md` (the `/data/local/tmp` dump fallback and the #199
-  Markdown note). The skill is unchanged.
-- **Later effect**: unknown.
+- **Decision**: pending at #199 close (interim contributor notes only); [accepted 2026-12-12](https://github.com/stop-cran/kanji-cards-android/issues/202#issuecomment-7655843419): “Ok, please proceed with the suggested changes.” Promote the two verified recipes so runners find them before capturing evidence.
+- **Outcome**: applied in the skill's **TalkBack Actions** and **Look at the screen** sections; the contributor notes link there.
+- **Later effect**: unknown since promotion. [The #199 walkthrough](https://github.com/stop-cran/kanji-cards-android/issues/199#issuecomment-7649895511) predates the skill edit.
+
+## 2026-12-12 android-emulator: invalid XML after a successful pull (#202 usage review)
+
+- **Observed → expected → proposed**: on Windows PowerShell 5.1 a malformed pull emitted a conversion error yet left the previous `$xml` available and exited 0. Empty or wrong-root data also passed the first draft. Reject unusable bounds, invalidate the old result before capture and report retained paths.
+- **Evidence**: #202 practitioner fixture on tree `15156a43`; seeded prior bounds `[9,9][99,99]` survived a malformed new document. This was simulated transport, not an emulator observation.
+- **Decision**: accepted under the owner's #199 fresh-hierarchy requirement. **Outcome**: **Look at the screen** now clears the result first and publishes it only after successful parse, a rectangle-format check and remote removal; the selected node still needs its own bounds check. **Later effect**: unknown on device.
 
 ## 2026-12-09 drawing-export-review: reference-only Kanji grading sweep (#180, #187)
 
@@ -91,10 +95,51 @@ Entry fields:
   used an em dash. `api35-serial.txt` and `api35-serial-en.txt` retain both failed batches.
   Use the actual resource templates for those selectors, verify the expected test locale before execution,
   and restore the original platform locale afterward; do not change production copy to match stale tests.
-- **Decision**: serialize this task's reruns without changing production behavior or test timeouts;
-  correct the affected harness selectors. Permanent skill guidance remains pending owner review.
-- **Outcome**: failed/incomplete batches excluded from acceptance; rerun results belong to #181.
-- **Later effect**: unknown until the serialized runs complete.
+- **Decision**: #181 authorized serial reruns and selector fixes, leaving permanent guidance pending. [Accepted 2026-12-12](https://github.com/stop-cran/kanji-cards-android/issues/202#issuecomment-7655843419) to obtain attributable results rather than change production behavior or timeouts.
+- **Outcome**: skill now reserves one heavy-build/native owner, runs targeted tests before full validation on the final tree, and distinguishes per-case completion from a failed launch.
+- **Later effect**: [#181's serial reruns](https://github.com/stop-cran/kanji-cards-android/issues/181#issuecomment-7549055291) recorded 8/8 on each API; #195 subsequently saw pre-test ANRs again. Effect of the new skill guidance remains unknown.
+
+## 2026-12-12 android-emulator: focus after a TalkBack permission change (#199)
+
+- **Observed → expected → proposed**: after notification permission was revoked, re-enabling TalkBack focused a permission dialog instead of the article. Check the actual window and refocus the intended row before attributing swipes to it.
+- **Evidence**: #199 retrospective; private `baseline-f401167c-trav-01.log` identifies the permission controller. The permission sequence is from the operator report, not inferred from the focus log alone.
+- **Decision**: accepted 2026-12-12 (#202) to prevent a false traversal result. **Outcome**: applied in **TalkBack Actions**. **Later effect**: unknown.
+
+## 2026-12-12 android-emulator: fresh AVD first launch (#195)
+
+- **Observed → expected → proposed**: four first launches ended before a test; one followed a boot-time system-server crash. Device creation also needs an installed hardware profile, not an AVD display name. Discover profiles, settle a fresh cold boot and warm-launch once before measurement. Retain the failed harness attempts; count only identified cases with completion status 0.
+- **Evidence**: [#195 native outcome](https://github.com/stop-cran/kanji-cards-android/issues/195#issuecomment-7619023391); local `avdmanager.bat list device -c` returned 0 with `pixel_7` but no `pixel_9`.
+- **Decision**: accepted 2026-12-12 (#202) to separate startup from measured results, not to assert an ANR cause. **Outcome**: applied in **Start the emulator**, **Install and launch** and the instrumentation example. **Later effect**: unknown.
+
+## 2026-12-12 android-emulator: local SQLite failures and the comparison build (#195, #199)
+
+- **Observed → expected → proposed**: #195's deep worker temp path produced 46 SQLite open failures; the short-path run left 3 other failures. #199's 8 local SQLite failures passed in CI, without a demonstrated local cause. Compare the same unit task on clean main in the same environment; test a short worker `java.io.tmpdir` as a separate variable, not a general threshold or a waiver.
+- **Evidence**: #195 `reviewed-full.log`, `short-android-temp.init.gradle`, `unit-rerun.log` (542 tests, 3 failed); [#199 CI comparison](https://github.com/stop-cran/kanji-cards-android/issues/199#issuecomment-7651501303).
+- **Decision**: accepted 2026-12-12 (#202) to avoid misattribution. **Outcome**: applied in the contributor **Build and test (Windows)** notes linked by the skill. **Later effect**: unknown.
+
+## 2026-12-12 android-emulator: bind APK bytes before testing (#199)
+
+- **Observed → expected → proposed**: the first APK was not tied to its source. Require an independently named tree, matching index, no unstaged/nonignored untracked files and a pre-device build/hash/signer receipt.
+- **Evidence**: #199 private `build.ps1:21` and [guarded rebuild and repeat observations](https://github.com/stop-cran/kanji-cards-android/issues/199#issuecomment-7649895511) on build tree `557738c2`.
+- **Decision**: accepted 2026-12-12 (#202) to bind results to the tested code. **Outcome**: applied in **Bind the build before device work**. **Later effect**: unknown since promotion.
+
+## 2026-12-12 android-emulator: Back across delayed loading (#194)
+
+- **Observed → expected → proposed**: a short loading body could clamp the saved offset to zero. A top-of-page check would pass either way. Show a positive offset, identify the destination before Back, and compare the same anchor after the loading frame resolves.
+- **Evidence**: [#194 final native receipt](https://github.com/stop-cran/kanji-cards-android/issues/194#issuecomment-7631550277) records nonzero paragraph bounds and distinguishes Back-to-top from exit.
+- **Decision**: accepted 2026-12-12 (#202) to make restoration claims discriminating. **Outcome**: applied in **Drive the UI**. **Later effect**: unknown.
+
+## 2026-12-12 android-emulator: verify the APK delivered over MTP (#194, PR #201)
+
+- **Observed → expected → proposed**: the old recipe checked MTP size only. Keep one receipt from fetched clean main through the revision in the signed APK, expected signer, SHA-256, phone readback and post-copy main. A copy is not an installation.
+- **Evidence**: `delivery-pr201-20261212-130134/delivery-receipt.json`: commit `2919dd40`, tree `6ee542e3`, packaged `2919dd4`, 52,047,262 bytes, matching readback SHA-256 and unchanged remote main; `installed=false`.
+- **Decision**: accepted 2026-12-12 (#202) to make the delivery claim reproducible. **Outcome**: applied in **Release APK to a phone**. **Later effect**: unknown since promotion.
+
+## 2026-12-12 android-emulator: shared-host disk pressure
+
+- **Observed → expected → proposed**: a full volume interrupted checkout creation; the desktop app amplified that failure with oversized notices. This is not an emulator defect. After moving AVDs, registrations, junction targets, old task images and temp overlays required different retention decisions. Check each relevant volume before work and inventory task-created items afterward; preserve evidence and learner data unless the owner decides otherwise.
+- **Evidence**: coordinator audit (2026-12-12, §C–D); `disk-cleanup-receipt-2026-12-12.json` distinguishes dangling registrations, overlays and owner-approved task AVDs. Post-migration usage does not establish what filled the volume originally.
+- **Decision**: accepted 2026-12-12 (#202); distinguish verified mechanical orphans from owner decisions. **Outcome**: applied in **Storage and shared-host preflight**. **Later effect**: the coordinator recorded a separately authorized cleanup on the decision date; recurrence after the skill edit is unknown.
 
 ## 2026-12-08 drawing-export-review: recognizer precedence in gate diagnostics (#176)
 
