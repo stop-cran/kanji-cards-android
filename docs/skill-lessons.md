@@ -12,6 +12,30 @@ Entry fields:
 - **Outcome**: commit and test for an applied change; otherwise the current state.
 - **Later effect**: what changed in later runs, or `unknown` until observed.
 
+## 2026-12-12 android-emulator: TalkBack Actions control and dump-path reuse (#199)
+
+- **Observed → expected → proposed**: #199 had to reach TalkBack's Actions control on the emulator. The skill gives no
+  gesture recipe for it. Sending each pointer's movement in a separate console frame opened TalkBack's search UI instead;
+  grouped console frames (all pointers in each `event send`) did. Separately, removing a shared `/sdcard` hierarchy
+  dump failed with permission denied. The skill's
+  dump example (`SKILL.md:38`) also pulls the file without checking for the `UI hierchary dumped to:` success line, so a
+  stale file can be read. Expected the skill to route both cases. Proposed: a short TalkBack-gesture subsection with
+  console transport, scaled coordinates, the grouped-frame requirement and select/activate steps; and a dump example
+  that uses a unique path and checks the success line.
+- **Evidence**:
+  - On TalkBack 15.0.0.639625893 (API 35, AVD `M199_Pixel_7`), the private session logs
+    `recheck-557738c2-three-down-*.log` and `custom-actions-open-actions-control-second-pass.log` record the Actions
+    cycle.
+  - `custom-actions-after-threefinger.log:37-39` (repeated in `custom-actions-after-pointer-release.log:25-27`) shows
+    TalkBack recognizing a three-finger tap-and-hold and opening screen search. The log does not show how the frames
+    were sent; the per-pointer-frame cause comes from the #199 task record.
+  - `adb-17976.log:56` records `rm: /sdcard/m199.xml: Permission denied`.
+- **Decision**: `pending`; no owner decision yet. The #199 implementer left the skill unchanged because changing it needs
+  [the skill review route](../.github/instructions/skill-review.instructions.md) and is outside #199's scope.
+- **Outcome**: interim notes in `.github/copilot-instructions.md` (the `/data/local/tmp` dump fallback and the #199
+  Markdown note). The skill is unchanged.
+- **Later effect**: unknown.
+
 ## 2026-12-09 drawing-export-review: reference-only Kanji grading sweep (#180, #187)
 
 - **Observed → expected → proposed**: #180 used only sections 5–6 because it had no learner data. Three gaps:

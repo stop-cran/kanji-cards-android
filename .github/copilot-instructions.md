@@ -27,6 +27,15 @@ The current module inventory lives in `settings.gradle.kts`; build tasks and int
   `.\gradlew.bat -PcoreOnly :core:check` excludes Android project configuration and needs only JDK 17, not the SDK.
   `RealContentTest.parsesRealContentRepoWhenPresent` reads `../../learning-japanese` if that
   clone sits next to this repo, and is skipped otherwise.
+- On a checkout or TEMP without filesystem ownership metadata, Git's dubious-ownership check can fail Git-backed
+  temporary-folder tests and reach the app build: `app/build.gradle.kts` puts `git rev-parse` output, including that
+  error text, into `BuildConfig.GIT_SHA` (in #199, on a drive without ownership metadata, it broke Java compilation).
+  Run the affected task in a one-shot PowerShell child, append `safe.directory` entries via `GIT_CONFIG_COUNT` and
+  `GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n` (exact checkout and content paths for a build; `*` only for unpredictable
+  temporary test repositories), and pass `--no-daemon`, so the override ends with that child process. Never set it
+  globally or leave the environment variables in an interactive shell. `GIT_SHA` must be a short SHA, not Git error
+  text or `unknown`; it names HEAD only, so for a build with uncommitted changes also cite the staged tree ID
+  (`git write-tree`, after confirming the working tree matches the index) and the APK SHA-256.
 - Real language-archive acceptance requires a GitHub-style single root directory
   (`git archive --prefix=repository/ ...`), not a flat ZIP. A flat merge-test export produced
   `manifest.json is missing`; correct the harness, not the parser. Supply
@@ -555,11 +564,25 @@ and do not leave the blocker unreported. Content-repository work follows that re
 - Non-ASCII output from Python/PowerShell needs `$env:PYTHONIOENCODING='utf-8'`.
 - `uiautomator dump` can print `ERROR: null root node returned by UiTestAutomationBridge` yet exit successfully and leave old XML behind.
   Require its `UI hierchary dumped to:` success line before trusting/pulling the hierarchy; let the window settle and retry after a failed dump.
+  If removing a shared `/sdcard` dump path fails with permission denied, use a unique `/data/local/tmp/<task-tag>.xml` path
+  and pull only after the fresh success line; do not treat the inaccessible old path as current evidence.
 - The file `create` tool refuses existing files and missing parent directories; create folders first.
 
 ## Markdown viewer and extra practice
 - `core/markdown` is a small own parser (no library, no HTML). `Links.resolve` only allows `https://` and repo-relative `.md` links into `kanji/`, `words/`, `articles/`; anything else stays plain text. Content is untrusted.
 - `ui/MarkdownView` renders blocks; doc links push a `doc:<path>` route (`DocScreen`), so Back returns to the quiz exactly where it was (quiz ViewModel is keyed by its route and survives).
+- A linked Compose `Text` has span children. Keep a Markdown list item as one reading stop, but expose a localized custom
+  action for each distinct destination when it has multiple links: the merged row has no default click, and TalkBack's
+  double-tap on the explored row cannot activate either child span. Test the exported actions and route targets as well as
+  ordinary inline taps (#199). Exported-action and inline-tap tests do not replace the real TalkBack check on the synced
+  overview; record that result separately. Do not mark `stop-cran/learning-japanese#82` step 7 complete from tests or a
+  semantics tree alone. On the emulator, reach TalkBack's Actions control with grouped three-finger swipe-down console
+  frames (all pointers in each `event send`); on the focused multi-link row it followed Speech rate in the cycle.
+  The list fix does not establish whole-article order (#200). On AVD `M199_Pixel_7` (API 35, TalkBack 15) with content
+  `c444fdca` and `articles/japanese-writing-system-overview.md`, both the fixed APK (SHA-256 `1965bf50…`) and a pre-fix
+  APK (SHA-256 `f401167c…`) skipped some blocks going forward, some during page auto-scrolls (including plain list
+  items) and some without one; the skipped blocks partly differed between the APKs. Both skipped the four standalone linked
+  paragraphs in reverse. The cause is unknown; do not cite list results as whole-article order.
 - Do not call composable helpers from non-composable lambdas (table rows are a separate `@Composable`).
 - Minimum table-column widths must also bound the combined physical row width. Keep the navigable column
   windows for unusually wide tables; an unbounded minimum-width sum can overflow Compose constraints.

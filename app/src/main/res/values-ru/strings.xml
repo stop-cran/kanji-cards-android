@@ -95,6 +95,8 @@
     <string name="content_loading_summary">Загрузка материала…</string>
     <string name="content_unavailable_summary">Материал недоступен</string>
     <string name="content_retry">Повторить</string>
+    <string name="article_open_link">Открыть ссылку: %1$s</string>
+    <string name="article_link">ссылка</string>
     <string name="article_table_scroll">Прокрутите таблицу по горизонтали, чтобы увидеть все столбцы.</string>
     <string name="article_table_columns">Столбцы %1$d–%2$d из %3$d</string>
     <string name="article_table_previous">Предыдущие столбцы</string>

@@ -1121,6 +1121,10 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
 - Kanji, Words, Counters, Grammar and Listening share four rotating home-art sets. Matching default/night drawable names provide
   transparent dark-ink/pale-ink variants; all use the same ArtCard scrims, chevron halo and decorative image semantics.
 - **Large screens:** `Page` caps content at 720dp (centred). Cards/Words browsing goes two-pane (list 40%, article 60%, `maxWidth` 1400dp) when `isExpandedWidth()` (>= 840dp); selecting a card shows the article in place, links inside it push a normal doc route. Articles render in a `LazyColumn` (`LazyMarkdownView`; `DocBody`), so a long article composes only visible blocks. A `weight` modifier must go on the `SelectionContainer` wrapper, not its child (parent data is lost otherwise). Checked on the Pixel Tablet AVD only.
+- **Markdown lists:** The marker and body form one reading stop. An accessibility click opens the link when the item
+  has one distinct destination. With multiple destinations, each distinct destination has its own localized TalkBack
+  action; there is no default destination. Ordinary touch keeps the inline link hit targets; the item is not a row-wide
+  touch target.
 - **Article tables (#85):** columns have equal readable widths, with an eight-em minimum following the current
   text scale rather than UTF-16 text-length weights. Wider tables scroll horizontally with an explicit hint;
   rows retain aligned headers/cells, styled links and normal vertical article navigation. Unusually many columns

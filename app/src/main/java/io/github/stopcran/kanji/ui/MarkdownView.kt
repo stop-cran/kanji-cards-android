@@ -2,6 +2,9 @@ package io.github.stopcran.kanji.ui
 
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
@@ -121,10 +124,7 @@ private fun RenderBlock(b: Block, onLink: (LinkTarget) -> Unit, linkColor: andro
             modifier = Modifier.padding(top = if (b.level == 1) 0.dp else 8.dp).semantics { heading() },
         )
         is Block.Paragraph -> Text(annotated(b.spans, onLink, linkColor, codeBg))
-        is Block.ListItem -> Row(Modifier.padding(start = (12 * b.level).dp)) {
-            Text(if (b.ordinal != null) "${b.ordinal}. " else "• ")
-            Text(annotated(b.spans, onLink, linkColor, codeBg))
-        }
+        is Block.ListItem -> MarkdownListItem(b, onLink, linkColor, codeBg)
         is Block.Quote -> Row(Modifier.fillMaxWidth()) {
             Column(Modifier.width(3.dp).background(linkColor)) { Text(" ") }
             Column(Modifier.padding(start = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -134,6 +134,47 @@ private fun RenderBlock(b: Block, onLink: (LinkTarget) -> Unit, linkColor: andro
         is Block.Code -> Text(b.text, fontFamily = FontFamily.Monospace, modifier = Modifier.fillMaxWidth().background(codeBg).horizontalScroll(rememberScrollState()).padding(8.dp))
         Block.Rule -> HorizontalDivider()
         is Block.Table -> RenderTable(b, onLink, linkColor, codeBg)
+    }
+}
+
+@Composable
+private fun MarkdownListItem(item: Block.ListItem, onLink: (LinkTarget) -> Unit, linkColor: androidx.compose.ui.graphics.Color, codeBg: androidx.compose.ui.graphics.Color) {
+    val links = remember(item.spans) {
+        val labels = linkedMapOf<LinkTarget, MutableList<StringBuilder>>()
+        var previous: LinkTarget? = null
+        for (span in item.spans) {
+            val target = span.link
+            if (target == null) {
+                previous = null
+                continue
+            }
+            val runs = labels.getOrPut(target) { mutableListOf() }
+            if (target == previous && runs.isNotEmpty()) runs.last().append(span.text)
+            else runs.add(StringBuilder(span.text))
+            previous = target
+        }
+        labels.map { (target, runs) -> target to runs.joinToString(", ") { it.toString() } }
+    }
+    val destination = links.singleOrNull()?.first
+    val linkActions = mutableListOf<CustomAccessibilityAction>()
+    if (links.size > 1) {
+        val unnamedLink = stringResource(R.string.article_link)
+        for ((target, text) in links) {
+            linkActions += CustomAccessibilityAction(
+                stringResource(R.string.article_open_link, text.ifBlank { unnamedLink }),
+            ) {
+                onLink(target)
+                true
+            }
+        }
+    }
+    // Merge the reading stop, not the text layouts: wrapped link hit regions must not cover the marker.
+    Row(Modifier.padding(start = (12 * item.level).dp).semantics(mergeDescendants = true) {
+        if (destination != null) onClick { onLink(destination); true }
+        if (linkActions.isNotEmpty()) customActions = linkActions
+    }) {
+        Text(item.ordinal?.let { "$it. " } ?: "• ")
+        Text(annotated(item.spans, onLink, linkColor, codeBg))
     }
 }
 

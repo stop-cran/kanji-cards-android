@@ -94,6 +94,8 @@
     <string name="content_loading_summary">Loading content…</string>
     <string name="content_unavailable_summary">Content unavailable</string>
     <string name="content_retry">Retry</string>
+    <string name="article_open_link">Open link: %1$s</string>
+    <string name="article_link">link</string>
     <string name="article_table_scroll">Scroll sideways to read all columns.</string>
     <string name="article_table_columns">Columns %1$d–%2$d of %3$d</string>
     <string name="article_table_previous">Earlier columns</string>
