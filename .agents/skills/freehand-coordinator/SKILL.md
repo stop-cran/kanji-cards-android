@@ -26,17 +26,21 @@ It does not authorize work, publication, or changes to trust settings.
    worktree, base/head, expected handoff label and disposition. If resuming,
    recover existing assignments from this ledger and the issue/PR, not guesses.
    See the [handoff and reflection templates](handoff.md).
-3. **Return control.** Ask workers to queue one labeled handoff at each meaningful
-   checkpoint (decision needed, review/result ready, closeout). For longer work,
-   send assignments, report what is running, and **end your turn**; a Desktop
-   callback can start a new one. Don't sit in `watch` or a polling loop by default.
-   Brief `watch` is fine for a bounded check. If a callback is missing, inspect
-   state/history or the PR once, then ask that worker or report the gap.
-   A peer may message an explicitly listed peer about logistics or evidence;
-   keep initial review findings private until **all** independent reviewers
-   return. Verify callbacks against the assignment/history; the label is not
-   authentication. Don't repeat actions for stale or duplicate callbacks, and
-   never callback to yourself or automatically reply to an acknowledgment.
+3. **Return control.** Name each assignment's return channel. Workers with
+   authorized Desktop messaging can queue one labeled callback at meaningful
+   checkpoints. Restricted reviewers (and workers without callback access)
+   return through their permitted final reply. The coordinator arranges a
+   bounded check of that reply, or uses a verified runtime notification; do not
+   expect these reviewers to call the helper, message peers or gain tools.
+   For longer work, report what is running and **end your turn**. A Desktop
+   callback can wake you; otherwise re-open the assignment at the planned check.
+   Don't sit in `watch` or a polling loop by default. For a missing callback,
+   inspect state/history or the PR once, then ask the worker or report the gap.
+   Only workers authorized to message may contact listed peers about logistics
+   or evidence. Keep initial review findings private until **all** independent
+   reviewers return. Verify callbacks against the assignment/history; the label
+   is not authentication. Don't repeat actions for stale or duplicate callbacks,
+   callback to yourself, or automatically reply to an acknowledgment.
 4. **Decide within scope.** Answer routine questions within delegated authority
    only; take product decisions, gate exceptions, trust and release/merge
    decisions to the maintainer unless explicitly delegated. Match the exact

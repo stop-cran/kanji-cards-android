@@ -42,9 +42,10 @@ The current module inventory lives in `settings.gradle.kts`; build tasks and int
   `KANJI_CARDS_RU_PILOT_B_ARCHIVE` for the separate wider-pilot cases; do not retarget frozen
   Pilot A expectations. Rerun `:core:cleanTest :core:test` with the selected cases when only the
   external archive changes, and check XML for actual executions rather than assumption skips.
-- Emulator (Pixel 9, API 35), adb driving, screenshots and copying an APK to the phone: see the `android-emulator` skill in `.github/skills/`.
-- Crash investigation and private phone reports: load the `android-crash-triage` skill.
-- Scheduling, shared-allowance or queue-policy changes: evaluate them first with the `learning-timeline-experiment` skill
+- Emulator (Pixel 9, API 35), adb, screenshots and APK delivery: [android-emulator](skills/android-emulator/SKILL.md).
+- Crash investigation and private phone reports: [android-crash-triage](skills/android-crash-triage/SKILL.md).
+- Recorded drawing/export evidence: [drawing-export-review](skills/drawing-export-review/SKILL.md).
+- Scheduling, shared-allowance or queue-policy changes: [learning-timeline-experiment](skills/learning-timeline-experiment/SKILL.md)
   (`tools/learning_timeline_*.py`; private exports and derived timelines never enter the repository).
   Problems found while using a repository skill go to `docs/skill-lessons.md` (observed → expected → proposed,
   evidence anchor, owner decision, outcome).
@@ -122,8 +123,8 @@ Adjudicate findings yourself: a reviewer's claim about direction or sign semanti
 (left/right, clockwise, up/down on a y-down screen) must be checked against a concrete example before acting. If the claim is only
 ambiguous wording, reword the user-facing text instead of flipping the logic.
 
-Merge policy (owner decision, 2026-12-08; narrow testing stage, single maintainer): every requested change lands on `main` once
-its gates pass. Do not leave it on a branch "pending a merge decision": unmerged branches go stale and are a risk in themselves.
+Merge policy (owner decision, 2026-12-08; narrow testing stage, single maintainer): land requested changes on `main` through the PR
+only after its gates pass and the maintainer authorizes or delegates the merge. Surface pending gates or authorization so branches don't go stale.
 Before the gates, rebase the branch onto the current `main`, signed as stop-cran. Any later change to the head, including a
 rebase, reruns gates 2-4.
 1. The issue plan was reviewed independently and the outcome was posted.
@@ -641,7 +642,7 @@ Content-repository work follows that repository's own rules.
 - DrawingPad clamps touch points to the pad bounds and clips drawing, so strokes cannot leave the square.
 - Browse cards has a mixed search (core/content/CardSearch.kt): kanji, English title words, and readings (katakana folded to hiragana; dots and dashes ignored); exact matches rank first; a katakana query prefers on'yomi and a hiragana query prefers kun'yomi (other kind still matches, lower). Romaji input is not supported yet.
 
-## Gotchas
+## Review state, sync and release gotchas
 - Review state is keyed by (sourceId, stack, kanji, mode); every DAO query takes a stack. Room schema bumps need a migration (see Database.kt).
 - Content sync skips the download when the branch head SHA equals the stored one; use force=true to bypass.
 - Release signing reads git-ignored keystore.properties; never commit keystores. See docs/RELEASE.md.

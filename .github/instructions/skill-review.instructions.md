@@ -1,10 +1,10 @@
 ---
-applyTo: ".agents/skills/**,.github/skills/**,.github/agents/**,tools/*freehand_sessions.py,tools/learning_timeline*,tools/test_learning_timeline*,tools/*c2_*"
+applyTo: "AGENTS.md,.agents/skills/**,.github/skills/**,.github/agents/**,tools/*freehand_sessions.py,tools/learning_timeline*,tools/test_learning_timeline*,tools/*c2_*"
 ---
 
 # Reviewing repository skill and agent changes
 
-Applies when a change adds or edits anything under `.agents/skills/`, `.github/skills/` or `.github/agents/`, or scripts and tests that
+Applies to `AGENTS.md`, changes under `.agents/skills/`, `.github/skills/` or `.github/agents/`, and scripts and tests that
 a skill's `SKILL.md` tells users to run wherever they live (for example the `tools/` scripts of
 `learning-timeline-experiment`). Copilot loads this file only while working with matching files, so the trigger is
 the final diff, not whether this file happened to load: the [Work flow](../copilot-instructions.md#work-flow) points
@@ -43,14 +43,15 @@ reports against "Runtime and maintenance" in the agents README and the report ag
 contract. The profile under test keeps its own read/search-only tools; if it received more, the coordinator stops and
 records the mismatch. Start it in a new session whose working directory is the materialized tree, so the changed file
 rather than the coordinator's already-loaded copy is discovered, and record which profile file was loaded; treat its
-self-reported tool list as reported unless the runtime shows the loaded tools. If the changed profile cannot be
-selected, use the README fallback and record discovery and allowlist enforcement as untested.
+self-reported tool list as reported unless the runtime shows the loaded tools. Run native discovery and allowlist checks in a runtime that supports the profile format. A fresh or trusted
+FreeHand 0.2.1 session does not discover Copilot `.github/agents` profiles or prove their restrictions.
+If the profile cannot be selected, use the README fallback and record discovery and enforcement as untested.
 
 Add a behavioural facet from the routing table when the change alters that behaviour's contract. After fixes, request
 delta reviews of the new snapshot from the facets whose area changed. Reviews do not replace tests: run the skill's
 documented tests locally whenever its commands or scripts change, recording commands and raw exit statuses on the
-issue. CI runs only the `drawing-export-review` adapter tests, on Linux; in #182 only that CI run caught a Linux
-Pillow antialiasing difference.
+issue. Linux CI runs both the `drawing-export-review` adapter and the FreeHand helper tests. In #182 the CI run
+caught a Linux Pillow antialiasing difference that did not surface locally.
 
 Scale down for wording-only edits that change no command, path, guarantee or boundary: facet 1 alone is enough; record facets 2-3 as not applicable, with that reason.
 Record facet selection, skipped facets with reasons, findings and adjudication on the issue.

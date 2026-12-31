@@ -6,16 +6,19 @@ and say why. Don't launch unrelated work because a template mentions it.
 ## Assignment and callback
 
 - **Issue / role / acceptance:** <issue, role or review facet, scope, exclusions>.
-- **Identities:** <coordinator full ID, author full ID when known, your ID from
-  `whoami`, authorized peer IDs as assigned>; <dedicated worktree for editing>.
+- **Identities:** <coordinator full ID, author full ID when known, own ID when
+  available (`whoami` only if allowed), authorized peer IDs>; <editing worktree>.
 - **Evidence:** <base/head or index tree, readable patch and neighbors from that
   snapshot, planned checks, shared resource ownership, actual owner decisions>.
-- **Return:** queue one message to the explicitly named coordinator at a decision
-  or result checkpoint. Start with `[#N | role | event | SHA-or-assignment]` and
-  include your full session ID. Give the result, evidence anchor and next action;
-  use the final reply instead for a synchronous assignment, not both.
-  Direct peer messages may resolve input or evidence gaps. No sharing verdicts
-  before independent reports are returned; no automatic acknowledgment loops.
+- **Return channel (choose one):** for workers authorized to use Desktop
+  messaging, queue to the named coordinator at decision or result checkpoints:
+  `[#N | role | event | SHA-or-assignment]`, full session ID, result, evidence
+  anchor and next action. For restricted reviewers or workers without callback
+  access, use the permitted final reply only; the coordinator names when and
+  where to collect it with a bounded check, or confirms a runtime notification.
+  Do not ask a restricted reviewer to use a shell, service, or peer messaging.
+  Authorized peer messages may resolve evidence gaps. No verdict sharing before
+  independent reports return and no automatic acknowledgment loops.
 
 ## Feedback deliverable
 
