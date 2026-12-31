@@ -42,9 +42,10 @@ The current module inventory lives in `settings.gradle.kts`; build tasks and int
   `KANJI_CARDS_RU_PILOT_B_ARCHIVE` for the separate wider-pilot cases; do not retarget frozen
   Pilot A expectations. Rerun `:core:cleanTest :core:test` with the selected cases when only the
   external archive changes, and check XML for actual executions rather than assumption skips.
-- Emulator (Pixel 9, API 35), adb driving, screenshots and copying an APK to the phone: see the `android-emulator` skill in `.github/skills/`.
-- Crash investigation and private phone reports: load the `android-crash-triage` skill.
-- Scheduling, shared-allowance or queue-policy changes: evaluate them first with the `learning-timeline-experiment` skill
+- Emulator (Pixel 9, API 35), adb, screenshots and APK delivery: [android-emulator](skills/android-emulator/SKILL.md).
+- Crash investigation and private phone reports: [android-crash-triage](skills/android-crash-triage/SKILL.md).
+- Recorded drawing/export evidence: [drawing-export-review](skills/drawing-export-review/SKILL.md).
+- Scheduling, shared-allowance or queue-policy changes: evaluate them first with [learning-timeline-experiment](skills/learning-timeline-experiment/SKILL.md)
   (`tools/learning_timeline_*.py`; private exports and derived timelines never enter the repository).
   Problems found while using a repository skill go to `docs/skill-lessons.md` (observed → expected → proposed,
   evidence anchor, owner decision, outcome).
@@ -102,9 +103,16 @@ The current module inventory lives in `settings.gradle.kts`; build tasks and int
 
 ## Work flow
 
-One GitHub issue per work item (file it, get an independent review of the plan, post the outcome as a comment), then implement, run the
-unit tests, check the UI on the emulator, update `docs/DESIGN.md`, commit with the Co-authored-by trailer, push, close the issue with the
-commit. Say plainly what was not tested on a real device. Release build: `assembleRelease`.
+Land changes to `main` through a GitHub pull request, including changes to AI instructions, skills and tools. No direct pushes
+or local fast-forward as a substitute for merging the PR. One issue per work item: check existing assignments and PRs,
+get an independent plan review and record its outcome on the issue. Assign one author session with its own branch and worktree;
+that session opens at most one PR. Reuse it for fixes and handoffs instead of opening duplicate PRs. A coordinator may supervise
+several PRs, but an author doesn't review its own changes. Use the [FreeHand coordinator skill](../.agents/skills/freehand-coordinator/SKILL.md)
+for session IDs, callbacks, and closeout.
+
+Then implement, run the required tests, check changed UI on the emulator, update `docs/DESIGN.md` when a design decision changes,
+and commit as stop-cran with signing and the Co-authored-by trailer. Say plainly what was not tested on a real device.
+Release build: `assembleRelease`.
 
 Code review: give each feature at least one bounded read-only review. Select all applicable specialist profiles using
 [the review-facet routing table](agents/README.md); use its handoff/report contract, including intent, a fixed diff snapshot
@@ -115,13 +123,14 @@ Adjudicate findings yourself: a reviewer's claim about direction or sign semanti
 (left/right, clockwise, up/down on a y-down screen) must be checked against a concrete example before acting. If the claim is only
 ambiguous wording, reword the user-facing text instead of flipping the logic.
 
-Merge policy (owner decision, 2026-12-08; narrow testing stage, single maintainer): every requested change lands on `main` once
-its gates pass. Do not leave it on a branch "pending a merge decision": unmerged branches go stale and are a risk in themselves.
+Merge policy (owner decision, 2026-12-08; narrow testing stage, single maintainer): land requested changes on `main` through the PR
+only after its gates pass and the maintainer authorizes or delegates the merge. Surface pending gates or authorization so branches don't go stale.
 Before the gates, rebase the branch onto the current `main`, signed as stop-cran. Any later change to the head, including a
 rebase, reruns gates 2-4.
 1. The issue plan was reviewed independently and the outcome was posted.
-2. The diff got the read-only facet review above (generic fallback where no facet applies). Every finding is fixed or rejected
-   with a stated reason; missing review inputs are reported, not counted as a clean review.
+2. The diff got the read-only facet review above (generic fallback where no facet applies). Reviewers work independently and
+   return before seeing one another's findings. Each report names the base and candidate it actually reviewed. Record findings
+   as fixed, rejected with reason, or deferred by the maintainer to a linked issue; missing inputs aren't a clean review.
 3. The prescribed validation passed: the full local CI command, the native/emulator checks the change calls for, and the
    corpus-dependent tests (`RealContentTest`, `RareHanTest`) with a sibling `learning-japanese` checkout. Without that checkout
    they skip silently, so a local green run is not CI parity. Docs-only changes skip this step.
@@ -135,9 +144,15 @@ A known baseline failure is acceptable in gates 3 and 4 only when all of these h
 
 Name that failure in the pull request and in the issue outcome.
 
-Then fast-forward the tested head onto an unchanged `main`, push `main`, delete the branch, and close the issue with the commit.
-If `main` moved in the meantime, rebase and rerun the gates. If a gate cannot pass, say which one is blocked and why. Do not merge,
-and do not leave the blocker unreported. Content-repository work follows that repository's own rules.
+Before merging via GitHub, verify the PR's current base and full head match the reviewed and validated candidate, all gates
+are met, and the maintainer has authorized the merge or delegated it. Pass the checked head to `gh pr merge --match-head-commit`.
+If `main` moved, rebase and rerun the gates; a changed head does not inherit old approval. A review comment by the author account
+is not a GitHub approval. If a gate cannot pass, leave the PR open and report which gate is blocked and why.
+
+After merge, record the landed commit and close the issue. Treat evidence-based feedback on instructions, skills, architecture and
+testing as a deliverable; triage it under [Skill lessons](../docs/skill-lessons.md#triage-and-follow-up) before archiving owned
+sessions or removing clean worktrees. Record missing feedback, but do not hold a ready PR for unrelated improvement proposals.
+Content-repository work follows that repository's own rules.
 
 ## Gotchas
 
@@ -627,7 +642,7 @@ and do not leave the blocker unreported. Content-repository work follows that re
 - DrawingPad clamps touch points to the pad bounds and clips drawing, so strokes cannot leave the square.
 - Browse cards has a mixed search (core/content/CardSearch.kt): kanji, English title words, and readings (katakana folded to hiragana; dots and dashes ignored); exact matches rank first; a katakana query prefers on'yomi and a hiragana query prefers kun'yomi (other kind still matches, lower). Romaji input is not supported yet.
 
-## Gotchas
+## Review state, sync and release gotchas
 - Review state is keyed by (sourceId, stack, kanji, mode); every DAO query takes a stack. Room schema bumps need a migration (see Database.kt).
 - Content sync skips the download when the branch head SHA equals the stored one; use force=true to bypass.
 - Release signing reads git-ignored keystore.properties; never commit keystores. See docs/RELEASE.md.

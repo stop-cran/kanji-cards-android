@@ -1,7 +1,7 @@
 # Skill lessons
 
-Durable log of problems found while using the repository skills in `.github/skills/`. Append one entry per
-finding; never put private learner data here (aggregates and file anchors only). The repository owner decides.
+Durable log of lessons from actual use of repo instructions, skills, review profiles and tools. Append one entry per
+substantive finding; never put private learner data or private transcripts here. The repository owner decides.
 
 Entry fields:
 
@@ -10,7 +10,26 @@ Entry fields:
 - **Evidence**: file:line, command with exit status, or commit.
 - **Decision**: owner decision and reason (`accepted`, `rejected`, `deferred`, or `pending`).
 - **Outcome**: commit and test for an applied change; otherwise the current state.
-- **Later effect**: what changed in later runs, or `unknown` until observed.
+- **Later effect**: what changed in later runs, or `unknown` until observed. A merge or a static review is not a later run.
+
+## Triage and follow-up
+
+A worker's handoff includes feedback alongside the main result, even when nothing was observed. The coordinator asks what
+was actually used, what helped or misled, and what architecture, test or development friction occurred. Separate direct
+observation from read-only concerns and hypotheses; use a sanitized issue, PR, commit, or reproducible command/file anchor.
+Preserve substantive reports (or a missing-report note) on the originating issue or PR before archiving the session.
+
+- If guidance was ignored, improve compliance; don't duplicate the rule. If a tool breaks its contract, prefer a fix and
+  regression test. A correct refusal is not a defect. Note transient trouble without codifying it as policy. Add, simplify
+  or remove a rule in proportion to evidence and impact, not just because a worker proposed it.
+- Route app architecture and testing debt to linked issues; accumulate lessons about AI assets here and batch related
+  improvements in a separate issue/PR with the normal review gate. Feedback proposes; the maintainer decides. A pending
+  improvement doesn't block an unrelated product PR or waive an existing boundary.
+- Preserve the owner decision/reason, the actual applied or not-applied outcome, and later effect separately. At the next
+  relevant real use, check earlier entries for recurrence or improvement and record the evidence; leave unknowns explicit.
+
+Reference: [ai-knowledge skill methodology](https://github.com/stop-cran/ai-knowledge/blob/ea31327dbcb2778fabc83073bf674391a27a6285/.github/skills/skill-methodology/SKILL.md)
+and [MD Reader's closeout](https://github.com/stop-cran/md-reader-android/blob/e1da21dd63054f5edef8c907ad47d80164f10920/.github/skills/coordinator/SKILL.md).
 
 ## 2026-12-12 android-emulator: TalkBack Actions control and dump-path reuse (#199)
 
