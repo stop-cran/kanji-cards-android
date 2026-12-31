@@ -45,7 +45,7 @@ The current module inventory lives in `settings.gradle.kts`; build tasks and int
 - Emulator (Pixel 9, API 35), adb, screenshots and APK delivery: [android-emulator](skills/android-emulator/SKILL.md).
 - Crash investigation and private phone reports: [android-crash-triage](skills/android-crash-triage/SKILL.md).
 - Recorded drawing/export evidence: [drawing-export-review](skills/drawing-export-review/SKILL.md).
-- Scheduling, shared-allowance or queue-policy changes: [learning-timeline-experiment](skills/learning-timeline-experiment/SKILL.md)
+- Scheduling, shared-allowance or queue-policy changes: evaluate them first with [learning-timeline-experiment](skills/learning-timeline-experiment/SKILL.md)
   (`tools/learning_timeline_*.py`; private exports and derived timelines never enter the repository).
   Problems found while using a repository skill go to `docs/skill-lessons.md` (observed → expected → proposed,
   evidence anchor, owner decision, outcome).
