@@ -12,13 +12,15 @@ SID = "20261231-123456-abcdef"
 PATH = f"/api/sessions/{SID}"
 
 
-class SessionCommandsTest(unittest.TestCase):
+class CommandHarness(unittest.TestCase):
     def setUp(self):
         self.client = Mock(spec=LocalFreeHand)
 
     def run_command(self, *args):
         return run(parser().parse_args(args), self.client)
 
+
+class SessionCommandsTest(CommandHarness):
     def test_spawn_checks_model_before_creation_and_sets_cursor_before_prompt(self):
         self.client.request.side_effect = [
             {"model": "gpt-6.2-sol"}, {"id": SID}, {},
@@ -42,7 +44,7 @@ class SessionCommandsTest(unittest.TestCase):
         self.client.request.side_effect = [
             {"model": "gpt-6.2-sol"}, {"id": SID}, {"seq": 0, "state": {"model": "different"}},
         ]
-        with self.assertRaisesRegex(FreeHandError, f"Created {SID}.*different"):
+        with self.assertRaisesRegex(FreeHandError, f"Created {SID}.*expected model"):
             self.run_command("spawn", "task", "--expect-model", "gpt-6.2-sol")
         self.assertEqual(self.client.request.call_count, 3)
 
@@ -52,9 +54,27 @@ class SessionCommandsTest(unittest.TestCase):
             self.run_command("spawn", "task")
         self.client.request.assert_called_once()
 
-    def test_find_encodes_query(self):
-        self.run_command("find", "review & notes")
+    def test_find_encodes_query_and_excludes_snippets(self):
+        self.client.request.return_value = {"hits": [{"id": SID, "line": "private", "extra": "private"}]}
+        self.assertEqual(self.run_command("find", "review & notes"), {"hits": [{"id": SID}]})
         self.client.request.assert_called_once_with("/api/search?q=review+%26+notes")
+
+    def test_whoami_reads_only_the_session_id_on_both_path_styles(self):
+        for value in (SID, f"/private/sessions/{SID}", rf"C:\private\sessions\{SID}"):
+            with self.subTest(value=value), patch.dict("os.environ", {"FREEHAND_SESSION": value}):
+                self.assertEqual(self.run_command("whoami"), {"id": SID})
+        with patch.dict("os.environ", {"FREEHAND_SESSION": "/private/path"}), self.assertRaises(FreeHandError):
+            self.run_command("whoami")
+        self.client.request.assert_not_called()
+
+    def test_malformed_send_response_preserves_the_created_id(self):
+        for response in (None, [], {"type": "unknown"}):
+            with self.subTest(response=response):
+                self.client.reset_mock()
+                self.client.request.side_effect = [{"id": SID}, {"seq": 1}, response]
+                with self.assertRaisesRegex(FreeHandError, f"Created {SID}.*delivery is uncertain"):
+                    self.run_command("spawn", "task")
+                self.assertEqual(self.client.request.call_count, 3)
 
     def test_send_defaults_to_queue_and_reports_cursor(self):
         self.client.request.side_effect = [{"seq": 19}, {"result": "queued"}]
@@ -83,6 +103,57 @@ class SessionCommandsTest(unittest.TestCase):
         with self.assertRaises(FreeHandError):
             self.run_command("state", "../other")
         self.client.request.assert_not_called()
+
+
+class ArchiveTest(CommandHarness):
+    def run_command(self, *args):
+        return super().run_command(*args, "--project", ".")
+
+    def state(self, **overrides):
+        return {"state": {**dict(id=SID, archived=False, busy=False, elsewhere=False, stopping=False, pinned=False,
+                                 questions=[], queued=[], queued_messages=[], project=str(Path.cwd())), **overrides}}
+
+    def test_archive_preflights_and_posts_only_the_flag(self):
+        self.client.request.side_effect = [self.state(), self.state(archived=True)]
+        self.assertEqual(self.run_command("archive", SID), {"id": SID, "archived": True})
+        self.assertEqual([c.args for c in self.client.request.call_args_list], [
+            (f"{PATH}?history=recent",), (f"{PATH}/flag", {"name": "archived", "on": True}),
+        ])
+
+    def test_archive_does_not_post_for_active_pinned_or_incomplete_state(self):
+        for key, value in (("busy", True), ("elsewhere", True), ("stopping", True), ("pinned", True),
+                           ("questions", [{}]), ("queued", ["pending"]), ("queued_messages", [{}]), ("busy", None),
+                           ("id", "unexpected"), ("archived", None), ("project", "different")):
+            with self.subTest(key=key, value=value):
+                self.client.reset_mock()
+                self.client.request.return_value = self.state(**{key: value})
+                with self.assertRaises(FreeHandError):
+                    self.run_command("archive", SID)
+                self.client.request.assert_called_once_with(f"{PATH}?history=recent")
+
+    def test_already_archived_is_a_no_op(self):
+        self.client.request.return_value = self.state(archived=True)
+        self.assertEqual(self.run_command("archive", SID), {"id": SID, "archived": True})
+        self.client.request.assert_called_once()
+
+    def test_does_not_archive_own_session(self):
+        with patch.dict("os.environ", {"FREEHAND_SESSION": SID}), self.assertRaisesRegex(FreeHandError, "running"):
+            self.run_command("archive", SID)
+        self.client.request.assert_not_called()
+
+    def test_unarchive_does_not_post_for_another_project(self):
+        self.client.request.return_value = self.state(archived=True, project="different")
+        with self.assertRaisesRegex(FreeHandError, "confirmed project"):
+            self.run_command("unarchive", SID)
+        self.client.request.assert_called_once_with(f"{PATH}?history=recent")
+
+    def test_unarchive_and_ambiguous_flag_response(self):
+        self.client.request.side_effect = [self.state(archived=True), self.state()]
+        self.assertEqual(self.run_command("unarchive", SID), {"id": SID, "archived": False})
+        self.client.request.assert_called_with(f"{PATH}/flag", {"name": "archived", "on": False})
+        self.client.request.side_effect = [self.state(archived=True), None]
+        with self.assertRaisesRegex(FreeHandError, f"Archive status for {SID} not confirmed"):
+            self.run_command("unarchive", SID)
 
 
 class DiscoveryTest(unittest.TestCase):

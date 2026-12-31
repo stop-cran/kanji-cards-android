@@ -35,14 +35,16 @@ Every feature gets at least one reviewer; a missing matching profile is not a wa
 
 The coordinator supplies intent/issue acceptance criteria, base and head commit
 IDs (or an index tree ID from `git write-tree` for a staged snapshot), a readable patch including new files,
-and paths to relevant neighboring code/tests and available evidence. Profiles
-have no shell tool: supply historical file bodies and command/test outputs when
-they are not readable in the workspace. Do not infer the base from the current
-checkout. If the patch, contract, or necessary evidence is absent or mismatched,
+and paths to relevant neighboring code/tests and available evidence. Each reviewer
+gets its own session and returns an initial report before seeing others' findings.
+Profiles have no shell tool: supply snapshot-matched file bodies and command/test
+outputs unless the review checkout is pinned to that snapshot. A readable file
+from another branch is not evidence. Do not infer the base from the current checkout. If the patch, contract, or necessary evidence is absent or mismatched,
 report the missing input and affected coverage; do not claim a clean review.
 Echo the supplied snapshot ID in the report; this identifies the reviewed input,
 not independent verification of Git state. The coordinator compares the final
-commit's tree with the reviewed index tree before recording gate 2 as satisfied.
+commit's tree with the reviewed index tree, and the actual PR base/head with the
+recorded candidate, before marking gate 2 satisfied.
 For instruction maintenance, also supply relevant prior issue decisions/outcomes
 as text (including pending/applied status); read/search-only reviewers cannot
 retrieve GitHub comments themselves.
@@ -68,7 +70,9 @@ or regression check. Separate demonstrated facts from hypotheses and missing
 evidence. Deduplicate overlapping findings without suppressing a distinct failure.
 If there are no supported findings, say so; list the paths/behaviors examined,
 unperformed checks and remaining uncertainty. A source inspection is not test
-execution, and missing evidence is not proof of a runtime defect.
+execution, and missing evidence is not proof of a runtime defect. Report unrelated
+workflow or test friction separately as non-gating feedback, with an evidence
+anchor and without treating it as a defect introduced by the candidate.
 
 ## Runtime and maintenance
 

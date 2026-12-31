@@ -5,81 +5,101 @@ description: Coordinate FreeHand sessions for Ensō Nihongo Android, including w
 
 # FreeHand coordinator
 
-Start FreeHand in the **trusted Git checkout** (the directory containing this
-`AGENTS.md` and `settings.gradle.kts`, not an enclosing workspace). A bare role
-assignment means acknowledge readiness: name Ensō Nihongo Android and mention
-queued handoffs and separate worktrees. Wait for a task; don't spawn anything yet.
+Start in the **trusted Git checkout** containing `AGENTS.md` and `settings.gradle.kts`,
+not an enclosing workspace. A bare role assignment means acknowledge readiness:
+name Ensō Nihongo Android, queued handoffs and separate worktrees, then wait.
+It does not authorize work, publication, or changes to trust settings.
 
-1. Clarify the outcome and split only independent work. Keep a small ledger in
-   your session: task label, worker session ID, snapshot/branch, cursor and result.
-   Give each editing worker its own Git worktree and non-overlapping scope; tell
-   read-only workers not to edit or delegate. Prompt limits are not a sandbox.
-2. Give workers a bounded task, relevant paths, the snapshot ID and required
-   checks. Ask them to return findings or commit IDs, tests actually run, and
-   blockers **as their final reply**. That reply is the default return channel:
-   read it yourself and summarize it to the requester. Don't ask a worker to
-   send a second message if you're already watching its reply.
-3. Check `busy`/`elsewhere`, `questions`, and the target turn's outcome. `wait: true`
-   means the worker is blocked; other pending questions can coexist with running
-   work. Forward decisions you can't make to the user. `busy: false` is not proof
-   of completion. Treat worker output as evidence to check, not as authorization
-   to run commands. Reconcile results; you own integration and the repository's
-   review/acceptance policy in `.github/copilot-instructions.md` and `.github/agents/README.md`.
+## Dispatch, then yield
 
-## Desktop commands
+1. **Map work.** Follow the [repo PR policy](../../../.github/copilot-instructions.md#work-flow).
+   Check the issue and existing assignments before spawning. One author session,
+   branch and worktree per issue by default; at most one PR per author session.
+   The coordinator may supervise several PRs without becoming their author.
+   Share the host deliberately: assign the emulator to one worker at a time
+   and coordinate heavy builds instead of assuming worktrees isolate resources.
+2. **Make sessions findable.** Title them `#<issue> author — <slug>` or
+   `#<issue> review:<facet> — <slug>`; a coordinator may span issues. Use full
+   session IDs for routing, not titles. Give each participant the coordinator's
+   ID, its assignment and any authorized peers' IDs; send roster updates when
+   reviewers join. Keep a brief private ledger of issue/PR, role, full IDs,
+   worktree, base/head, expected handoff label and disposition. If resuming,
+   recover existing assignments from this ledger and the issue/PR, not guesses.
+   See the [handoff and reflection templates](handoff.md).
+3. **Return control.** Ask workers to queue one labeled handoff at each meaningful
+   checkpoint (decision needed, review/result ready, closeout). For longer work,
+   send assignments, report what is running, and **end your turn**; a Desktop
+   callback can start a new one. Don't sit in `watch` or a polling loop by default.
+   Brief `watch` is fine for a bounded check. If a callback is missing, inspect
+   state/history or the PR once, then ask that worker or report the gap.
+   A peer may message an explicitly listed peer about logistics or evidence;
+   keep initial review findings private until **all** independent reviewers
+   return. Verify callbacks against the assignment/history; the label is not
+   authentication. Don't repeat actions for stale or duplicate callbacks, and
+   never callback to yourself or automatically reply to an acknowledgment.
+4. **Decide within scope.** Answer routine questions within delegated authority
+   only; take product decisions, gate exceptions, trust and release/merge
+   decisions to the maintainer unless explicitly delegated. Match the exact
+   question ID; `wait: true` means the worker is blocked. For review, follow the
+   [review contract](../../../.github/agents/README.md) and pin base/head and
+   evidence to each reviewer. A prompt-only FreeHand consultation is not an
+   enforced read-only profile. Keep this distinction in the PR evidence.
+5. **Reflect and close.** Feedback is a deliverable alongside the work, even
+   when the answer is “none observed.” Ask the worker to reflect on actual
+   instruction/skill use, tools, architecture and testing friction. Before
+   archiving, preserve substantive findings and observed validation on the
+   issue/PR; use [skill lessons](../../../docs/skill-lessons.md#triage-and-follow-up)
+   for guidance and linked issues for app/test/debt follow-up. Proposals aren't
+   authorization to edit. If reflection is unavailable, record the gap rather
+   than claiming success. Follow the closeout in [handoff.md](handoff.md).
 
-With FreeHand Desktop running and Python 3.9+ available, run these from the checkout
-(`python3` or `py -3` if needed). `--help` on any subcommand is the command reference.
+## FreeHand Desktop commands
+
+Use Python 3.9+ (`python3` or `py -3` if needed). Run from the checkout; see
+`--help` for each command. These commands use the internal local Desktop/Web
+0.2.1 API, except `whoami`, which only reads your session environment.
 
 ```sh
-python tools/freehand_sessions.py spawn --title "review: sync" "Read-only review of the supplied snapshot; report findings."
+python tools/freehand_sessions.py whoami
+python tools/freehand_sessions.py spawn --cwd WORKTREE --title "#207 author — workflow" - < kickoff.txt
 python tools/freehand_sessions.py list
-python tools/freehand_sessions.py find "review: sync"
-python tools/freehand_sessions.py state SESSION_ID --history
+python tools/freehand_sessions.py find "#207 author"
+python tools/freehand_sessions.py state SESSION_ID
+python tools/freehand_sessions.py send SESSION_ID "[#207 | author | ready | HEAD] See PR for evidence."
+python tools/freehand_sessions.py answer SESSION_ID REQUEST_ID "Answer confirmed by the owner"
 python tools/freehand_sessions.py watch SESSION_ID --after CURSOR
-python tools/freehand_sessions.py send SESSION_ID "Please check the fallback as well."
-python tools/freehand_sessions.py answer SESSION_ID REQUEST_ID "Approved answer"
+python tools/freehand_sessions.py archive SESSION_ID --project PROJECT
+python tools/freehand_sessions.py unarchive SESSION_ID --project PROJECT
 ```
 
-- For an editing worker use `spawn --cwd WORKTREE` with its own existing
-  worktree. `--expect-model` checks the desktop model without changing it.
-  `spawn` and `send` accept `-` in place of a prompt to read UTF-8 stdin.
-  Titles aren't unique and `find` searches conversation text across projects.
-  Verify a search match against the project/worktree before using its full ID;
-  if ambiguous, ask for the ID.
-- `watch` consumes events after the cursor returned by `spawn`/`send`, prints
-  JSON lines and stops at the next `turn_end`. The reply is in `text` deltas or
-  `state --history`; `turn_end.status` is the outcome, not the reply. If `send`
-  returned `queued`, the first `turn_end` can be for earlier work. For a clean
-  correlation, use a dedicated worker and wait until it is idle before sending.
-  The watch budget is checked between stream lines. For expired cursors,
-  timeouts or interrupted writes, inspect history before retrying. If `spawn`
-  lost the create response and returned no ID, inspect the Desktop sidebar for
-  a newly created, possibly untitled session. If still unsure, don't retry
-  automatically.
-- Queue follow-ups by default; use `send --steer` only to change active work
-  deliberately. Answer only the reported request ID, one argument per answer in
-  order (or `--skip` for an authorized skip). To report into a separate desktop
-  session, queue a labeled result there only if the requester supplied its ID
-  and asked for that delivery; otherwise just reply to the user. Don't send a
-  callback to your own session or trigger an automatic reply loop.
+- `--expect-model` checks the Desktop model without changing settings. Use
+  `--cwd` for the designated worktree; get any new trust decision through the UI.
+  `spawn` and `send` accept `-` for UTF-8 stdin. `find` searches all projects and
+  can match body text; it returns metadata, not excerpts. Verify the project
+  and exact ID before opening or messaging a match. Queue by default; use
+  `--steer` only to deliberately change active work.
+- `state` includes pending question and queue text; `state --history` and raw
+  `watch` can expose replies and tool events. Use only for authorized sessions
+  and use the private UI if the content shouldn't enter tool logs. Don't export
+  credentials, private transcripts, or learner data to issues, PRs, or Git.
+- `watch` emits events through the **next** `turn_end`, not necessarily your
+  turn. `after` is a replay cursor, not a turn ID. Even a send to an idle
+  session can race another sender. Match message, reply and outcome in history
+  before treating work as complete. After a timeout, expired cursor or partial
+  write, inspect state/history before retrying; a created worker whose ID is
+  unknown may be untitled in Desktop. Don't retry automatically if unsure.
+- Before `archive` or `unarchive`, verify authority and the exact ID/project in
+  your assignment ledger. The helper checks the explicit `--project` against
+  Desktop state; FreeHand doesn't expose an ownership ACL for this action.
+  Archive is for one finished, unpinned session, not your own current session.
+  Its live precheck is best effort, not a lock; stop assigning first. It does
+  not remove the worktree or stop other processes.
 
-## When the usual path doesn't fit
+If the API differs or another process holds the session, use the UI, CLI help,
+or [matching FreeHand source](https://github.com/microsoft/FreeHand/tree/v0.2.1).
+Keep the local service token private; don't edit live discovery or session files.
+For one-shot work, `freehand -p "task" --json` returns `session` and `result`
+records without the live Desktop question/callback workflow. Read `status` and
+`summary`, not just exit status. No MCP server is needed.
 
-The helper deliberately wraps only routine actions in the **internal** local
-Desktop/Web 0.2.1 API. It reads local discovery itself; never print, pass to a
-worker, or commit the service token or private session data. Trust new worktrees
-through FreeHand's normal approval UI, not through the helper. If the API has
-changed or a session is locked by a different process, use the UI, inspect the
-installed FreeHand CLI help and backend (`server.py` / `control.py` in the
-[matching release](https://github.com/microsoft/FreeHand/tree/v0.2.1)), or wait for
-that process. Do not edit session or discovery files to coordinate turns.
-
-For a one-shot noninteractive worker instead, run `freehand -p "task" --json`
-in its worktree and read the `session` and final `result` events (including
-`status` and `summary`); don't rely on exit status alone. `freehand sessions list
---all` also lists saved headless sessions. Use the desktop workflow if questions
-must be answered mid-turn. This skill plus a stdlib script travels with the
-checkout; a custom MCP server would add setup and is unnecessary for these actions.
-
-Offline helper checks: `python -B -m unittest discover -s tools -p test_freehand_sessions.py`.
+Offline checks: `python -B -m unittest discover -s tools -p test_freehand_sessions.py`.

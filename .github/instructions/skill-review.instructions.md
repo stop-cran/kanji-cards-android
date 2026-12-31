@@ -1,10 +1,10 @@
 ---
-applyTo: ".github/skills/**,.github/agents/**,tools/learning_timeline*,tools/test_learning_timeline*,tools/*c2_*"
+applyTo: ".agents/skills/**,.github/skills/**,.github/agents/**,tools/*freehand_sessions.py,tools/learning_timeline*,tools/test_learning_timeline*,tools/*c2_*"
 ---
 
 # Reviewing repository skill and agent changes
 
-Applies when a change adds or edits anything under `.github/skills/` or `.github/agents/`, or scripts and tests that
+Applies when a change adds or edits anything under `.agents/skills/`, `.github/skills/` or `.github/agents/`, or scripts and tests that
 a skill's `SKILL.md` tells users to run wherever they live (for example the `tools/` scripts of
 `learning-timeline-experiment`). Copilot loads this file only while working with matching files, so the trigger is
 the final diff, not whether this file happened to load: the [Work flow](../copilot-instructions.md#work-flow) points
