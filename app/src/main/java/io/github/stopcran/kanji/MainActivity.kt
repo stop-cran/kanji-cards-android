@@ -60,7 +60,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val app = application as KanjiApp
         // Not again after rotation or process-recreation; the interval check inside also throttles it.
-        if (savedInstanceState == null) app.syncCoordinator.request(app.settings.source.value, io.github.stopcran.kanji.data.SyncKind.Launch)
+        if (savedInstanceState == null) app.syncCoordinator.request(app.settings.source.value, io.github.stopcran.kanji.data.SyncKind.Automatic)
         enableEdgeToEdge()
         setContent { KanjiTheme { AppNav(app) } }
     }

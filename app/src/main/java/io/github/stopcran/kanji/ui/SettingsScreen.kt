@@ -509,6 +509,7 @@ internal fun SettingsScreen(
             }) { Text(stringResource(R.string.language_russian_pilot)) }
         }
         SyncStatusText(displayedStatus)
+        SyncIntervalSetting(app.settings)
         HorizontalDivider()
         Text(stringResource(R.string.voice_input), style = MaterialTheme.typography.titleSmall)
         val voiceOn by app.settings.voiceInput.collectAsState()
@@ -650,6 +651,26 @@ internal fun SettingsScreen(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SyncIntervalSetting(settings: io.github.stopcran.kanji.data.Settings) {
+    val hours by settings.syncIntervalHours.collectAsState()
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    Text(stringResource(R.string.sync_interval_title), style = MaterialTheme.typography.titleSmall)
+    androidx.compose.foundation.layout.Box {
+        OutlinedButton(onClick = { expanded = true }) {
+            Text(stringResource(R.string.sync_interval_hours, hours))
+        }
+        androidx.compose.material3.DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+            settings.syncIntervalChoices.forEach { option ->
+                androidx.compose.material3.DropdownMenuItem(
+                    text = { Text(stringResource(R.string.sync_interval_hours, option)) },
+                    onClick = { settings.setSyncIntervalHours(option); expanded = false },
+                )
+            }
+        }
+    }
+}
+
 @Composable
 internal fun CommitmentChoices(selected: Commitment?, onSelected: (Commitment) -> Unit) {
     FlowRow(

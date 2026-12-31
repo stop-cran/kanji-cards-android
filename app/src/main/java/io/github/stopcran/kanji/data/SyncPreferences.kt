@@ -56,10 +56,13 @@ class SyncPreferences internal constructor(
     fun fallbackAttemptMs(source: RepoSource): Long = prefs.getLong("fallback:${key(source)}", 0)
     fun setFallbackAttemptMs(source: RepoSource, ms: Long) = prefs.edit().putLong("fallback:${key(source)}", ms).apply()
 
-    /** Historical launch throttle is global, not a per-branch accepted revision. */
-    var lastCheckMs: Long
-        get() = prefs.getLong("lastCheckMs", 0)
-        set(value) = prefs.edit().putLong("lastCheckMs", value).apply()
+    /** Network-attempt hint, not accepted content or revision authority. */
+    internal fun lastAutomaticAttemptMs(source: RepoSource): Long? =
+        prefs.getLong("automaticCheck:${key(source)}", -1).takeIf { it >= 0 }
+
+    internal fun recordAutomaticAttempt(source: RepoSource, nowMs: Long) {
+        prefs.edit().putLong("automaticCheck:${key(source)}", nowMs).apply()
+    }
 
     private fun key(source: RepoSource) = "${source.id}@${source.branch}"
 

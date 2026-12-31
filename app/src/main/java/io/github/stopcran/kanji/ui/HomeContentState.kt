@@ -14,9 +14,12 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import io.github.stopcran.kanji.KanjiApp
 import io.github.stopcran.kanji.R
 import io.github.stopcran.kanji.core.content.RepoSource
 import io.github.stopcran.kanji.data.AppDatabase
+import io.github.stopcran.kanji.data.ContentAdmission
 import io.github.stopcran.kanji.data.ContentSync
 import io.github.stopcran.kanji.data.SyncActivity
 import io.github.stopcran.kanji.data.SyncResult
@@ -31,7 +34,7 @@ internal data class HomeContentState(
     val failure get() = (activity as? SyncActivity.Finished)?.result as? SyncResult.Failed
     val failed get() = failure != null
     val interrupted get() = activity == SyncActivity.Interrupted
-    val idle get() = ready == false && activity == null
+    val idle get() = ready == false && (activity == null || activity is SyncActivity.Finished && !failed)
     val loading get() = !rolloutBlocked && (ready == null || (!usable && !failed && !interrupted && !idle))
     val retryable get() = !languageMismatch && !rolloutBlocked && (failed || interrupted || idle)
 
@@ -68,7 +71,7 @@ internal fun HomeContentNotice(state: HomeContentState, onRetry: () -> Unit) {
         else -> R.string.content_downloading
     }
 
-    if (state.loading || running) LinearProgressIndicator(Modifier.fillMaxWidth())
+    if (state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
     Text(stringResource(message))
     if (state.failed && !state.languageMismatch) {
         Text(stringResource(R.string.content_failure_detail), style = MaterialTheme.typography.bodySmall)
@@ -107,12 +110,9 @@ internal fun ContentLanguageGate(
     allowSessionLanguageMismatch: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val ready by remember(sourceId) { app.db.content().observeContentReady(sourceId) }.collectAsState(null)
-    val meta by remember(sourceId) { app.db.content().observeMeta(sourceId) }.collectAsState(null)
-    val uiLanguage = LocalConfiguration.current.locales.get(0)?.language
-        ?.takeIf { it == "ru" } ?: "en"
-    val sourceLanguage = meta?.baseLanguage ?: app.settings.sync.baseLanguage(sourceId) ?: "en"
-    val languageMismatch = !contentLanguageMatches(ready, uiLanguage, sourceLanguage)
+    val admission = rememberContentAdmission(app, sourceId)
+    val ready = admission?.ready
+    val languageMismatch = admission?.ready == true && !matchesUiLanguage(app, sourceId, admission)
     val source by app.settings.source.collectAsState()
     val rolloutBlocked = !allowSessionLanguageMismatch && !app.contentSync.ordinaryEntryAllowed(source)
     when {
@@ -135,8 +135,22 @@ internal fun ContentLanguageGate(
     }
 }
 
-private fun contentLanguageMatches(ready: Boolean?, uiLanguage: String, sourceLanguage: String): Boolean {
-    if (ready == null) return true
-    if (!ready) return true
+/** The selected source is shared across routes; a captured foreign source is always read separately. */
+@Composable
+internal fun rememberContentAdmission(app: KanjiApp, sourceId: String): ContentAdmission? {
+    val selected by app.settings.source.collectAsState()
+    return if (selected.id == sourceId) {
+        val current by app.contentAdmission.current.collectAsStateWithLifecycle()
+        current?.takeIf { (source, _) -> source == selected }?.second
+    } else key(app, sourceId) {
+        val admission by remember { app.db.content().observeContentAdmission(sourceId) }.collectAsState(null)
+        admission
+    }
+}
+
+@Composable
+internal fun matchesUiLanguage(app: KanjiApp, sourceId: String, admission: ContentAdmission): Boolean {
+    val uiLanguage = LocalConfiguration.current.locales.get(0)?.language?.takeIf { it == "ru" } ?: "en"
+    val sourceLanguage = admission.baseLanguage ?: app.settings.sync.baseLanguage(sourceId) ?: "en"
     return uiLanguage == sourceLanguage
 }

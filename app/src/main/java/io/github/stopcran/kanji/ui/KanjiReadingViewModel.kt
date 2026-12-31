@@ -89,7 +89,7 @@ class KanjiReadingViewModel(private val app: Services) : StudyViewModel(app.sess
     private suspend fun start(extra: Boolean) {
         app.kanjiWrites.awaitPending()
         sourceId = app.settings.source.value.id
-        val content = app.db.content().kanji(sourceId)
+        val content = app.db.content().kanjiForQuiz(sourceId)
         stack = Stacks.find(app.settings.stack.value, content.stacks()).id
         val all = content.inStack(stack)
         if (all.isEmpty()) {
@@ -109,7 +109,7 @@ class KanjiReadingViewModel(private val app: Services) : StudyViewModel(app.sess
         readingCards = data.cards
         data.states.forEach { (kind, m) -> states.getValue(kind) += m }
         val items = if (extra && data.items.size < minimum) {
-            KanjiReadingQueue.interleave(data.items + pad(data.items, minimum - data.items.size, all))
+            KanjiReadingQueue.interleave(data.items + pad(data.items, minimum - data.items.size, all, content))
         } else {
             data.items
         }
@@ -138,8 +138,7 @@ class KanjiReadingViewModel(private val app: Services) : StudyViewModel(app.sess
     }
 
     /** Tops a short extra session up with weak, already-learned readings of other stacks; they keep being scheduled in their own stack. */
-    private suspend fun pad(base: List<ReadingItem>, need: Int, inStack: List<KanjiEntity>): List<ReadingItem> {
-        val content = app.db.content().kanji(sourceId)
+    private suspend fun pad(base: List<ReadingItem>, need: Int, inStack: List<KanjiEntity>, content: List<KanjiEntity>): List<ReadingItem> {
         val inStackKanji = inStack.mapTo(HashSet()) { it.kanji }
         val byKanji = content.associateBy { it.kanji }
         val candidates = ReadingKind.entries.flatMap { kind ->

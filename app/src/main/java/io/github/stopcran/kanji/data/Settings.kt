@@ -125,6 +125,19 @@ class Settings(context: Context) {
         _pendingSourceCandidate.value = null
         return true
     }
+    internal val syncIntervalChoices = listOf(3, DEFAULT_SYNC_INTERVAL_HOURS, 12, 24)
+    private val _syncIntervalHours = MutableStateFlow(
+        prefs.getInt(KEY_SYNC_INTERVAL, DEFAULT_SYNC_INTERVAL_HOURS).takeIf { it in syncIntervalChoices }
+            ?: DEFAULT_SYNC_INTERVAL_HOURS,
+    )
+    val syncIntervalHours: StateFlow<Int> = _syncIntervalHours
+
+    fun setSyncIntervalHours(hours: Int) {
+        require(hours in syncIntervalChoices)
+        prefs.edit().putInt(KEY_SYNC_INTERVAL, hours).apply()
+        _syncIntervalHours.value = hours
+    }
+
     private val _startingGuideVisible = MutableStateFlow(prefs.getBoolean(KEY_STARTING_GUIDE, true))
     val startingGuideVisible: StateFlow<Boolean> = _startingGuideVisible
 
@@ -456,6 +469,8 @@ class Settings(context: Context) {
 
     private companion object {
         val defaultSource = RepoSource("stop-cran", "learning-japanese", Defaults.CONTENT_BRANCH)
+        private const val KEY_SYNC_INTERVAL = "syncIntervalHours"
+        private const val DEFAULT_SYNC_INTERVAL_HOURS = 6
         const val KEY_URL = "repoUrl"
         const val KEY_BRANCH = "branch"
         private const val KEY_APP_LANGUAGE = "appLanguage"

@@ -82,7 +82,7 @@ internal fun MainPage(
     val content = state.content
     val context = LocalContext.current
     Page(
-        stringResource(R.string.app_name), scrollable = !data.loading && content.ready != null && overview.guide.writing.loaded,
+        stringResource(R.string.app_name), scrollable = content.ready != null && (!content.usable || !data.loading) && overview.guide.writing.loaded,
         actions = {
             IconButton(onClick = a.onSettings) {
                 Image(painterResource(R.drawable.settings_brush), stringResource(R.string.settings_title), Modifier.size(27.dp))

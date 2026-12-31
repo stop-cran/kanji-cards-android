@@ -141,6 +141,9 @@ interface ReadingDao {
     @Query("DELETE FROM reading_word_intents WHERE sourceId = :sourceId AND word = :word AND token = :token")
     suspend fun consumeWordIntent(sourceId: String, word: String, token: String)
 
+    @Query("SELECT COUNT(*) FROM reading_texts WHERE sourceId = :sourceId")
+    fun observeTextCount(sourceId: String): Flow<Int>
+
     @Query("SELECT * FROM reading_texts WHERE sourceId = :sourceId ORDER BY position")
     fun observeTexts(sourceId: String): Flow<List<ReadingEntity>>
 

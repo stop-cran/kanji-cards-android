@@ -5,9 +5,7 @@ import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
-import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
-import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
@@ -26,27 +24,22 @@ fun SyncResult.toWorkOutcome(): WorkOutcome = when {
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         val app = applicationContext as KanjiApp
-        return app.contentSync.sync(app.settings.source.value).toWorkOutcome().let {
+        return app.contentSync.syncAutomatically(app.settings.source.value, app.settings.syncIntervalHours.value).toWorkOutcome().let {
             when (it) { WorkOutcome.Success -> Result.success(); WorkOutcome.Retry -> Result.retry(); WorkOutcome.Failure -> Result.failure() }
         }
     }
 
     companion object {
         private const val PERIODIC = "content-sync-periodic"
-        private const val MANUAL = "content-sync-manual"
         private val network = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
 
-        fun schedulePeriodic(context: Context) {
-            val request = PeriodicWorkRequestBuilder<SyncWorker>(1, TimeUnit.DAYS)
+        fun schedulePeriodic(context: Context, intervalHours: Int) {
+            val request = PeriodicWorkRequestBuilder<SyncWorker>(intervalHours.toLong(), TimeUnit.HOURS)
                 .setConstraints(network)
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 30, TimeUnit.MINUTES)
                 .build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, request)
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.UPDATE, request)
         }
 
-        fun syncNow(context: Context) {
-            val request = OneTimeWorkRequestBuilder<SyncWorker>().setConstraints(network).build()
-            WorkManager.getInstance(context).enqueueUniqueWork(MANUAL, ExistingWorkPolicy.REPLACE, request)
-        }
     }
 }

@@ -316,7 +316,7 @@ class N3AppNavAcceptanceTest {
         val synced = runBlocking { ContentSync(app.db, app.settings.sync, http).sync(source, force = true) }
         assertTrue(synced.toString(), synced is SyncResult.Updated)
         assertTrue((synced as SyncResult.Updated).problems.isEmpty())
-        app.settings.sync.lastCheckMs = System.currentTimeMillis()
+        app.settings.sync.recordAutomaticAttempt(source, System.currentTimeMillis())
         app.settings.setStartingGuideVisible(false)
         app.settings.setDailyNewCards(50)
         app.settings.setWeekPlan("FFFFFFF")

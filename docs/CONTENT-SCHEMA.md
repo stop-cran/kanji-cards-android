@@ -71,8 +71,9 @@ What the app enforces when importing (`core/content/ContentParser.kt`, `FrontMat
   Either endpoint excludes the direct pair against the target and among distractors, for curated and fallback
   choices; this is symmetric, not transitive. Sparse pools may yield fewer choices, including the target alone.
   Room schema 20 stores exclusions (default empty) and source-scoped `kanjiMeaningParserEpoch` (default 0).
-  Accepted epoch 1 bypasses unchanged HEAD/contentVersion and launch throttling when reimport is pending,
-  and advances only with transactional snapshot acceptance. Failures retain the previous snapshot and epoch.
+  Pending reimport to epoch 1 bypasses unchanged HEAD/contentVersion at the next eligible automatic check or on manual sync.
+  The automatic attempt interval still applies. The epoch advances only with transactional snapshot acceptance;
+  failures retain the previous snapshot and epoch.
   Progress, full readings and NULL-versus-empty curated readings are preserved. Older clients ignore this
   optional field and do **not** enforce the guard: an upgraded compatible client is required before relying
   on exclusions. This bounded owner-testing mechanism is not general-release/device acceptance or a claim
@@ -135,13 +136,15 @@ registered migrations. The content manifest remains schema version 1; regenerate
 
 Room v17 adds nullable `kanji.quizOnyomi` / `quizKunyomi` using the existing list separator; NULL and empty string remain
 distinct across reopening. Migration 16-to-17 preserves all content, sync metadata and history. The source-scoped
-`sync_meta.kanjiReadingParserEpoch` starts at 0 and forces unchanged-HEAD/version/launch-throttle reimport until accepted
-epoch 1 is committed atomically with a replacement snapshot. Failure leaves the previous accepted content/epoch intact.
+`sync_meta.kanjiReadingParserEpoch` starts at 0. It bypasses unchanged HEAD/contentVersion at the next eligible automatic check
+or on manual sync until epoch 1 is committed atomically with a replacement snapshot. The automatic attempt interval still applies;
+failure leaves the previous accepted content/epoch intact.
 Removed reading keys remain stored but are not admitted to normal, extra or padding queues; their IDs are not rewritten.
 
 Room v10 adds `word_scenes` and nullable `words.quizImage`. The v9 migration retains every existing schedule and Grammar record and
 synthesizes named legacy metadata for stored word images. Scene parser epoch 1 is source-scoped and independent of Grammar epochs;
-until refreshed it bypasses revision/version/launch-throttle skips. It is recorded only after successful snapshot replacement.
+until refreshed it bypasses unchanged HEAD/contentVersion at the next eligible automatic check or on manual sync.
+The automatic attempt interval still applies. The epoch is recorded only after successful snapshot replacement.
 The existing Picture mode remains `WordPicture` (`pc`); the inverse is `WordToPicture` (`wp`). Both schedule words, not scene IDs.
 
 ## Grammar content JSON v1

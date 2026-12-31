@@ -34,6 +34,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.yield
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
@@ -213,12 +214,12 @@ class TextReadingSyncTest {
             val meta = requireNotNull(db.content().meta(source.id))
             db.content().putMeta(meta.copy(readingParserEpoch = 0))
             http.archiveFails = true
-            assertTrue(sync.syncOnLaunch(source) is SyncResult.Failed)
+            assertTrue(sync.sync(source) is SyncResult.Failed)
             assertEquals(0, db.content().meta(source.id)?.readingParserEpoch)
             assertEquals(1, db.reading().texts(source.id).size)
             http.archiveFails = false
             val before = http.downloads
-            assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+            assertTrue(sync.sync(source) is SyncResult.Updated)
             assertEquals(before + 1, http.downloads)
             assertEquals(1, db.content().meta(source.id)?.readingParserEpoch)
             assertTrue(sync.sync(source) is SyncResult.UpToDate)
@@ -493,18 +494,18 @@ class CounterSyncTest {
     }
 
     @Test
-    fun counterEpochRefreshesRecentLaunchSameHeadAndSameVersionWithoutResettingOtherSources() = runBlocking {
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+    fun counterEpochRefreshesSameHeadAndVersionWithoutResettingOtherSources() = runBlocking {
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         val epoch = io.github.stopcran.kanji.core.counters.CounterExpressions.PARSER_EPOCH
         assertEquals(epoch, settings.sync.counterParserEpoch(source.id))
         settings.sync.setCounterParserEpoch(source.id, epoch - 1)
         settings.sync.setCounterParserEpoch("other/repo", 0)
         val downloads = http.downloads
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(downloads + 1, http.downloads)
         assertEquals(epoch, settings.sync.counterParserEpoch(source.id))
         assertEquals(0, settings.sync.counterParserEpoch("other/repo"))
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
+        assertTrue(sync.sync(source) is SyncResult.UpToDate)
         assertEquals(SyncActivity.Finished(SyncResult.UpToDate), sync.activity.value[source]?.state)
         assertEquals(downloads + 1, http.downloads)
         settings.sync.setCounterParserEpoch(source.id, 0)
@@ -518,11 +519,11 @@ class CounterSyncTest {
         assertTrue(sync.sync(source) is SyncResult.Updated)
         settings.sync.setCounterParserEpoch(source.id, 0)
         http.archiveBytes = archive("v1", mapOf("日" to "sun"), corrupt = setOf("日"))
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Failed)
+        assertTrue(sync.sync(source) is SyncResult.Failed)
         assertEquals(0, settings.sync.counterParserEpoch(source.id))
         assertEquals("sun", db.content().kanji(source.id).single().title)
         http.archiveBytes = archive("v1", mapOf("日" to "sun"))
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(io.github.stopcran.kanji.core.counters.CounterExpressions.PARSER_EPOCH,
             settings.sync.counterParserEpoch(source.id))
     }
@@ -570,25 +571,24 @@ class ContentLoadStateTest {
 
     @Test fun launchPreflightDatabaseFailureSettlesActivityAndQueuedSyncRecoversAfterRepair() = runBlocking {
         assertTrue(sync.sync(source) is SyncResult.Updated)
-        settings.sync.lastCheckMs = 42L
         val database = db.openHelper.writableDatabase
         database.execSQL("ALTER TABLE listening_task_sync RENAME TO unavailable_task_sync")
         val ownerScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
         val failedPreflight = kotlinx.coroutines.CompletableDeferred<SyncResult>()
         val repaired = kotlinx.coroutines.CompletableDeferred<Unit>()
         val owner = SyncCoordinator(ownerScope, sync.activity) { request ->
-            if (request.kind == SyncKind.Launch) {
-                sync.syncOnLaunch(request.source).also { failedPreflight.complete(it); repaired.await() }
+            if (request.kind == SyncKind.Automatic) {
+                sync.syncAutomatically(request.source, 6).also { failedPreflight.complete(it); repaired.await() }
             } else sync.sync(request.source, force = request.kind == SyncKind.Forced)
         }
         var restored = false
         try {
             kotlinx.coroutines.withTimeout(10_000) {
-                val launch = owner.request(source, SyncKind.Launch)
+                val launch = owner.request(source, SyncKind.Automatic)
                 val failure = failedPreflight.await() as SyncResult.Failed
                 assertEquals(false, failure.retryable)
                 assertEquals(SyncActivity.Finished(failure), sync.activity.value[source]?.state)
-                assertEquals(42L, settings.sync.lastCheckMs)
+                assertNull(settings.sync.lastAutomaticAttemptMs(source))
                 val queued = owner.request(source, SyncKind.Forced)
                 database.execSQL("ALTER TABLE unavailable_task_sync RENAME TO listening_task_sync")
                 restored = true
@@ -694,9 +694,9 @@ class KanjiReadingSyncTest {
     }
 
     @Test
-    fun meaningEpochRefreshesSameHeadVersionAndThrottledLaunchThroughFullAndSlimMappings() = runBlocking {
+    fun meaningEpochRefreshesSameHeadAndVersionThroughFullAndSlimMappings() = runBlocking {
         http.archiveBytes = meaningArchive()
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         val other = source.copy(owner = "Other")
         assertTrue(sync.sync(other) is SyncResult.Updated)
         val otherMeta = db.content().meta(other.id)!!.copy(kanjiMeaningParserEpoch = 0)
@@ -710,7 +710,7 @@ class KanjiReadingSyncTest {
         db.content().putMeta(oldMeta)
         val downloads = http.downloads
         http.archiveBytes = meaningArchive("quiz_exclusions: [月]")
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(downloads + 1, http.downloads)
         val full = db.content().kanji(source.id).map { it.toQuizCard() }
         assertEquals(listOf("月"), full.single { it.kanji == "日" }.quizExclusions)
@@ -724,7 +724,7 @@ class KanjiReadingSyncTest {
         assertEquals(otherMeta, db.content().meta(other.id))
         assertTrue(db.content().kanji(other.id).all { it.quizExclusions.isEmpty() })
         assertEquals(ContentParser.KANJI_MEANING_PARSER_EPOCH, db.content().meta(source.id)!!.kanjiMeaningParserEpoch)
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
+        assertTrue(sync.sync(source) is SyncResult.UpToDate)
         assertEquals(downloads + 1, http.downloads)
     }
 
@@ -739,13 +739,13 @@ class KanjiReadingSyncTest {
         suspend fun lookup(id: String = source.id, branch: String = source.branch, revision: String = SHA_A,
             language: String = "en", glyph: String = "は") = db.content().observeKanaNote(id, branch, revision, language, glyph).first()
         assertNull(lookup())
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         val meta = requireNotNull(db.content().meta(source.id))
         db.content().clearKanaNotes(source.id)
         db.content().putMeta(meta.copy(articleParserEpoch = 0, importedBranch = null))
         assertNull(lookup())
         val downloads = http.downloads
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(downloads + 1, http.downloads)
         assertEquals(meta.contentRevision, db.content().meta(source.id)?.contentRevision)
         assertEquals("# Fixture note\n\n[Details](details.md)", lookup()?.body)
@@ -755,7 +755,7 @@ class KanjiReadingSyncTest {
         assertNull(lookup(id = "other/source"))
         assertNull(lookup(revision = SHA_B))
         assertNull(lookup(language = "ru"))
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
+        assertTrue(sync.sync(source) is SyncResult.UpToDate)
         assertEquals(downloads + 1, http.downloads)
         http.headFails = true
         assertTrue(sync.sync(source, force = true) is SyncResult.Updated)
@@ -784,20 +784,20 @@ class KanjiReadingSyncTest {
             id: String = source.id, branch: String = source.branch, language: String = "en", entry: String = "writing-system",
         ) = db.content().observeArticleEntry(id, branch, language, entry).first()
         assertNull(lookup())
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         val meta = requireNotNull(db.content().meta(source.id))
         db.content().clearArticleEntries(source.id)
         db.content().putMeta(meta.copy(articleParserEpoch = 0, importedBranch = null))
         assertNull(lookup())
         val downloads = http.downloads
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(downloads + 1, http.downloads)
         assertEquals("japanese-writing-system-overview", lookup()?.slug)
         assertNull(lookup(language = "ru"))
         assertNull(lookup(entry = "another-entry"))
         assertNull(lookup(branch = "other"))
         assertNull(lookup(id = "other/source"))
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
+        assertTrue(sync.sync(source) is SyncResult.UpToDate)
         assertEquals(downloads + 1, http.downloads)
         // Unlike a captured Kana question, the entry is not revision-bound: an unknown head keeps the accepted article.
         http.headFails = true
@@ -846,18 +846,18 @@ class KanjiReadingSyncTest {
         ))
         suspend fun note() = db.content().observeKanaNote(source.id, source.branch, SHA_A, "en", "は").first()
         suspend fun entry() = db.content().observeArticleEntry(source.id, source.branch, "en", "writing-system").first()
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         db.content().clearArticleEntries(source.id)
         db.content().putMeta(requireNotNull(db.content().meta(source.id)).copy(articleParserEpoch = 1))
         assertEquals("kana-particles", note()?.slug)
         assertNull(entry())
         http.archiveFails = true
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Failed)
+        assertTrue(sync.sync(source) is SyncResult.Failed)
         assertEquals(1, db.content().meta(source.id)?.articleParserEpoch)
         assertEquals("kana-particles", note()?.slug)
         assertNull(entry())
         http.archiveFails = false
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(ContentParser.ARTICLE_PARSER_EPOCH, db.content().meta(source.id)?.articleParserEpoch)
         assertEquals("kana-particles", note()?.slug)
         assertEquals("japanese-writing-system-overview", entry()?.slug)
@@ -878,13 +878,13 @@ class KanjiReadingSyncTest {
         ))
         suspend fun note() = db.content().observeKanaNote(source.id, source.branch, SHA_A, "en", "は").first()
         suspend fun entry() = db.content().observeArticleEntry(source.id, source.branch, "en", "writing-system").first()
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         db.content().clearArticleEntries(source.id)
         db.content().putMeta(requireNotNull(db.content().meta(source.id)).copy(articleParserEpoch = 1))
         assertEquals("kana-particles", note()?.slug)
         assertNull(entry())
         http.headFails = true
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         val degraded = requireNotNull(db.content().meta(source.id))
         assertEquals(ContentParser.ARTICLE_PARSER_EPOCH, degraded.articleParserEpoch)
         assertNull(degraded.contentRevision)
@@ -910,12 +910,12 @@ class KanjiReadingSyncTest {
             "words/絞る.md" to word("絞る", "糸"),
             "words/猫.md" to word("猫", null),
         ))
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         val hints = mapOf("搾る" to "扌", "絞る" to "糸", "猫" to null)
         val alternatives = mapOf("搾る" to listOf("絞る"), "絞る" to emptyList(), "猫" to emptyList())
         // Simulates the pre-#153 import of the same snapshot: the hint column was not populated then.
         db.openHelper.writableDatabase.execSQL("UPDATE words SET typingHint = NULL")
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
+        assertTrue(sync.sync(source) is SyncResult.UpToDate)
         assertTrue(db.content().words(source.id).all { it.typingHint == null })
         db.content().putMeta(db.content().meta(source.id)!!.copy(wordParserEpoch = 0))
         db.reviews().record(
@@ -924,7 +924,7 @@ class KanjiReadingSyncTest {
         )
         val history = db.reviews().allStates() to db.reviews().allLog()
         val downloads = http.downloads
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(downloads + 1, http.downloads)
         assertEquals(hints, db.content().words(source.id).associate { it.word to it.typingHint })
         assertEquals(hints, db.content().wordsLite(source.id).associate { it.word to it.typingHint })
@@ -936,23 +936,23 @@ class KanjiReadingSyncTest {
         assertEquals(alternatives, db.content().observeWords(source.id).first().associate { it.word to it.toCard().typingAlternatives })
         assertEquals(history, db.reviews().allStates() to db.reviews().allLog())
         assertEquals(ContentParser.WORD_PARSER_EPOCH, db.content().meta(source.id)!!.wordParserEpoch)
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
+        assertTrue(sync.sync(source) is SyncResult.UpToDate)
         assertEquals(downloads + 1, http.downloads)
     }
 
     @Test
     fun failedMeaningEpochRefreshPreservesSnapshotAndEpochAndRetriesWithoutHeadOrVersionChange() = runBlocking {
         http.archiveBytes = meaningArchive()
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         db.content().putMeta(db.content().meta(source.id)!!.copy(kanjiMeaningParserEpoch = 0))
         val accepted = db.content().meta(source.id) to db.content().kanji(source.id)
         for (declaration in listOf("quiz_exclusions: null", "quiz_exclusions: [未]")) {
             http.archiveBytes = meaningArchive(declaration)
-            assertTrue(sync.syncOnLaunch(source) is SyncResult.Failed)
+            assertTrue(sync.sync(source) is SyncResult.Failed)
             assertEquals(accepted, db.content().meta(source.id) to db.content().kanji(source.id))
         }
         http.archiveFails = true
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Failed)
+        assertTrue(sync.sync(source) is SyncResult.Failed)
         assertEquals(accepted, db.content().meta(source.id) to db.content().kanji(source.id))
         http.archiveFails = false
         http.archiveBytes = meaningArchive("quiz_exclusions: [月]")
@@ -960,18 +960,18 @@ class KanjiReadingSyncTest {
             "CREATE TRIGGER reject_meaning_meta BEFORE INSERT ON sync_meta BEGIN SELECT RAISE(ABORT, 'fixture failure'); END",
         )
         try {
-            assertTrue(sync.syncOnLaunch(source) is SyncResult.Failed)
+            assertTrue(sync.sync(source) is SyncResult.Failed)
             assertEquals(accepted, db.content().meta(source.id) to db.content().kanji(source.id))
         } finally {
             db.openHelper.writableDatabase.execSQL("DROP TRIGGER reject_meaning_meta")
         }
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(ContentParser.KANJI_MEANING_PARSER_EPOCH, db.content().meta(source.id)!!.kanjiMeaningParserEpoch)
     }
 
     @Test
     fun acceptedReadingEpochRefreshesSameHeadAndVersionWithoutResettingSchedules() = runBlocking {
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         val other = source.copy(owner = "Other")
         assertTrue(sync.sync(other) is SyncResult.Updated)
         db.reviews().record(
@@ -983,7 +983,7 @@ class KanjiReadingSyncTest {
         val downloads = http.downloads
         http.archiveBytes = archiveFiles("v1", mapOf("kanji/日.md" to kanjiMd("日", "sun")
             .replace("distractors:", "quizOnyomi: []\nquizKunyomi: [ひ]\ndistractors:").toByteArray()))
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(downloads + 1, http.downloads)
         val card = db.content().kanji(source.id).single()
         assertEquals(emptyList<String>(), card.toReadingCard().askOn)
@@ -995,7 +995,7 @@ class KanjiReadingSyncTest {
         assertNull(db.content().kanji(other.id).single().quizOnyomi)
         assertNull(db.content().kanjiLite(other.id).single().quizOnyomi)
         assertEquals(ContentParser.KANJI_READING_PARSER_EPOCH, db.content().meta(source.id)!!.kanjiReadingParserEpoch)
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.UpToDate)
+        assertTrue(sync.sync(source) is SyncResult.UpToDate)
         assertEquals(downloads + 1, http.downloads)
     }
 
@@ -1006,11 +1006,11 @@ class KanjiReadingSyncTest {
         val accepted = db.content().meta(source.id)
         http.archiveBytes = archiveFiles("v1", mapOf("kanji/日.md" to kanjiMd("日", "sun")
             .replace("distractors:", "quizOnyomi: null\ndistractors:").toByteArray()))
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Failed)
+        assertTrue(sync.sync(source) is SyncResult.Failed)
         assertEquals(accepted, db.content().meta(source.id))
         assertNull(db.content().kanji(source.id).single().quizOnyomi)
         http.archiveBytes = archive("v1", mapOf("日" to "sun"))
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(ContentParser.KANJI_READING_PARSER_EPOCH, db.content().meta(source.id)!!.kanjiReadingParserEpoch)
     }
 
@@ -1421,8 +1421,7 @@ class ContentSyncTest {
         db.content().clearScenes(source.id)
         settings.sync.setSceneParserEpoch(source.id, 0)
         settings.setGrammarNewScope(source.id, GrammarScope.N3)
-        settings.sync.lastCheckMs = System.currentTimeMillis()
-        assertEquals(SyncResult.Updated(1, 1, emptyList(), grammar = grammar.exercises.size), sync.syncOnLaunch(source))
+        assertEquals(SyncResult.Updated(1, 1, emptyList(), grammar = grammar.exercises.size), sync.sync(source))
         assertEquals(2, http.downloads)
         assertEquals(2, db.content().wordScenes(source.id).size)
         assertEquals(GrammarScope.N3, settings.grammarFor(source.id).newScope)
@@ -1531,8 +1530,7 @@ class ContentSyncTest {
         settings.sync.setGrammarParserEpoch(source.id, 0)
         settings.setGrammarNewScope(source.id, GrammarScope.N3)
         settings.setGrammarBrowseScope(source.id, GrammarScope.Unclassified)
-        settings.sync.lastCheckMs = System.currentTimeMillis()
-        assertEquals(SyncResult.Updated(1, 0, emptyList(), grammar = 2), runBlocking { sync.syncOnLaunch(source) })
+        assertEquals(SyncResult.Updated(1, 0, emptyList(), grammar = 2), runBlocking { sync.sync(source) })
         assertEquals(2, http.downloads)
         assertEquals(listOf(4, null), runBlocking { db.grammarSets(source.id).single().exercises.map { it.jlpt } })
         assertEquals(GrammarPreferences(GrammarScope.N3, GrammarScope.Unclassified, ContentParser.GRAMMAR_PARSER_EPOCH), settings.grammarFor(source.id))
@@ -1574,9 +1572,8 @@ class ContentSyncTest {
         val ordinary = db.grammarStudy(settings, source.id, java.time.Instant.now()).ordinaryIds
         db.content().putMeta(db.content().meta(source.id)!!.copy(grammarCurriculumJson = null))
         settings.sync.setGrammarParserEpoch(source.id, 4)
-        settings.sync.lastCheckMs = System.currentTimeMillis()
         assertEquals(GrammarCurriculumState.PendingRefresh, db.grammarCurriculum(settings, source.id))
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(2, http.downloads)
         assertEquals(ready, db.grammarCurriculum(settings, source.id))
 
@@ -1613,8 +1610,7 @@ class ContentSyncTest {
             db.content().insertGrammar(listOf(GrammarEntity(source.id, set.id, Json.encodeToString(GrammarSet.serializer(), old), 0)))
         }
         settings.sync.setGrammarParserEpoch(source.id, GRAMMAR_LEVEL_EPOCH)
-        settings.sync.lastCheckMs = System.currentTimeMillis()
-        assertTrue(runBlocking { sync.syncOnLaunch(source) } is SyncResult.Updated)
+        assertTrue(runBlocking { sync.sync(source) } is SyncResult.Updated)
         assertEquals(2, http.downloads)
         assertEquals(listOf(set), runBlocking { db.grammarSets(source.id) })
         assertEquals(ContentParser.GRAMMAR_PARSER_EPOCH, settings.grammarFor(source.id).parserEpoch)
@@ -1645,8 +1641,7 @@ class ContentSyncTest {
         )
         val before = db.reviews().allStates() to db.reviews().allLog()
         settings.sync.setGrammarParserEpoch(source.id, GRAMMAR_GROUP_EPOCH)
-        settings.sync.lastCheckMs = System.currentTimeMillis()
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(set, db.grammarSets(source.id).single())
         assertEquals(2, http.downloads)
         val broken = set.copy(exercises = set.exercises.mapIndexed { i, e ->
@@ -1690,8 +1685,7 @@ class ContentSyncTest {
         val pending = db.grammarStudy(settings, source.id, java.time.Instant.now())
         assertEquals(listOf("beta-a-0"), pending.ordinaryIds)
         assertTrue(pending.notice!!.contains("Sync needed"))
-        settings.sync.lastCheckMs = System.currentTimeMillis()
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(2, http.downloads)
         assertEquals(listOf("alpha"), db.grammarSets(source.id).single { it.id == "beta" }.introductionGroups.single().requires)
         assertEquals(history, db.reviews().allStates() to db.reviews().allLog())
@@ -1720,15 +1714,14 @@ class ContentSyncTest {
         )
         val before = db.reviews().allStates() to db.reviews().allLog()
         settings.sync.setGrammarParserEpoch(source.id, GrammarVocabulary.PARSER_EPOCH)
-        settings.sync.lastCheckMs = System.currentTimeMillis()
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Updated)
+        assertTrue(sync.sync(source) is SyncResult.Updated)
         assertEquals(set, db.grammarSets(source.id).single())
         assertEquals(2, http.downloads)
         assertEquals(ContentParser.GRAMMAR_PARSER_EPOCH, settings.grammarFor(source.id).parserEpoch)
         settings.sync.setGrammarParserEpoch(source.id, GrammarVocabulary.PARSER_EPOCH)
         val broken = Json.encodeToString(GrammarSet.serializer(), set).replace("\"id\":\"alternate\"", "\"id\":\"a\"")
         http.archiveBytes = archive("choices", mapOf("日" to "sun"), grammar = set.id to broken)
-        assertTrue(sync.syncOnLaunch(source) is SyncResult.Failed)
+        assertTrue(sync.sync(source) is SyncResult.Failed)
         assertEquals(GrammarVocabulary.PARSER_EPOCH, settings.grammarFor(source.id).parserEpoch)
         assertEquals(set, db.grammarSets(source.id).single())
         assertEquals(before, db.reviews().allStates() to db.reviews().allLog())
@@ -1879,24 +1872,20 @@ class ContentSyncTest {
         settings.setGrammarNewScope(source.id, GrammarScope.Unclassified)
         val before = runBlocking { db.content().kanji(source.id) }
         val preferences = settings.grammarFor(source.id)
-        val lastCheck = System.currentTimeMillis()
-        settings.sync.lastCheckMs = lastCheck
         http.archiveBytes = archive("v1", mapOf("日" to "sun", "月" to "moon"), corrupt = setOf("月"))
-        val rejected = runBlocking { sync.syncOnLaunch(source) } as SyncResult.Failed
+        val rejected = runBlocking { sync.sync(source) } as SyncResult.Failed
         assertTrue(rejected.message, rejected.message.contains("keeping previous cards"))
         assertTrue(rejected.retryable)
         assertEquals(preferences, settings.grammarFor(source.id))
-        assertEquals(lastCheck, settings.sync.lastCheckMs)
         assertEquals(before, runBlocking { db.content().kanji(source.id) })
 
         http.headFails = true
         http.archiveFails = true
-        assertTrue(runBlocking { sync.syncOnLaunch(source) } is SyncResult.Failed)
+        assertTrue(runBlocking { sync.sync(source) } is SyncResult.Failed)
         val downloads = http.downloads
-        assertTrue(runBlocking { sync.syncOnLaunch(source) } is SyncResult.Failed)
+        assertTrue(runBlocking { sync.sync(source) } is SyncResult.Failed)
         assertEquals(downloads, http.downloads)
         assertEquals(preferences, settings.grammarFor(source.id))
-        assertEquals(lastCheck, settings.sync.lastCheckMs)
         assertEquals(before, runBlocking { db.content().kanji(source.id) })
     }
 
@@ -1910,16 +1899,127 @@ class ContentSyncTest {
     }
 
     @Test
-    fun launchCheckIsThrottledAndFailuresDoNotConsumeTheInterval() {
-        settings.sync.lastCheckMs = 0
+    fun automaticChecksPersistFailedAttemptsAndManualRetryBypassesThem() = runBlocking {
+        var now = 10_000L
+        val interval = java.util.concurrent.TimeUnit.HOURS.toMillis(3)
+        fun engine() = ContentSync(db, Settings(RuntimeEnvironment.getApplication()).sync, http).apply { nowMs = { now } }
+        val first = engine()
         http.archiveCode = 503
-        assertTrue(runBlocking { sync.syncOnLaunch(source) } is SyncResult.Failed)
-        assertEquals(0L, settings.sync.lastCheckMs)
+        assertTrue(first.syncAutomatically(source, 3) is SyncResult.Failed)
+        val requests = http.requests.size
         http.archiveCode = 200
-        assertTrue(runBlocking { sync.syncOnLaunch(source) } is SyncResult.Updated)
-        val before = http.requests.size
-        assertEquals(SyncResult.UpToDate, runBlocking { sync.syncOnLaunch(source) })
-        assertEquals(before, http.requests.size)
+        val restarted = engine()
+        assertEquals(SyncResult.NotDue, restarted.syncAutomatically(source, 3))
+        assertEquals(requests, http.requests.size)
+        assertTrue(restarted.sync(source, force = true) is SyncResult.Updated)
+        now += interval
+        assertEquals(SyncResult.UpToDate, restarted.syncAutomatically(source, 3))
+        assertEquals(now, settings.sync.lastAutomaticAttemptMs(source))
+    }
+
+    @Test
+    fun simultaneousAutomaticChecksCoalesceUnderTheEngineLockAndDoNotShareBranchTimestamps() = runBlocking {
+        val now = 10_000L
+        val engine = ContentSync(db, settings.sync, http).apply { nowMs = { now } }
+        val attempts = List(2) { async(Dispatchers.IO) { engine.syncAutomatically(source, 6) } }.awaitAll()
+        assertEquals(1, attempts.count { it is SyncResult.Updated })
+        assertEquals(1, attempts.count { it == SyncResult.NotDue })
+        assertEquals(now, settings.sync.lastAutomaticAttemptMs(source))
+        val other = source.copy(branch = "other")
+        assertTrue(engine.syncAutomatically(other, 6) is SyncResult.Updated)
+        assertEquals(now, settings.sync.lastAutomaticAttemptMs(other))
+    }
+
+    @Test
+    fun intervalChoicePersistsAndChangingItReevaluatesLastAttempt() = runBlocking {
+        var now = 10_000L
+        val engine = ContentSync(db, settings.sync, http).apply { nowMs = { now } }
+        assertEquals(6, settings.syncIntervalHours.value)
+        assertTrue(engine.syncAutomatically(source, settings.syncIntervalHours.value) is SyncResult.Updated)
+        now += java.util.concurrent.TimeUnit.HOURS.toMillis(4)
+        assertEquals(SyncResult.NotDue, engine.syncAutomatically(source, settings.syncIntervalHours.value))
+        settings.setSyncIntervalHours(3)
+        val restored = Settings(RuntimeEnvironment.getApplication())
+        assertEquals(3, restored.syncIntervalHours.value)
+        assertEquals(SyncResult.UpToDate, engine.syncAutomatically(source, restored.syncIntervalHours.value))
+    }
+
+}
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28], manifest = Config.NONE, application = Application::class)
+@SQLiteMode(SQLiteMode.Mode.NATIVE)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class PendingParserSyncTest {
+    private val source = RepoSource("Owner", "Repo", "main")
+    private val http = FakeHttp()
+    private lateinit var db: AppDatabase
+    private lateinit var settings: Settings
+    private lateinit var sync: ContentSync
+
+    @Before
+    fun setUp() {
+        val context = RuntimeEnvironment.getApplication()
+        context.getSharedPreferences("settings", 0).edit().clear().commit()
+        db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).allowMainThreadQueries().build()
+        settings = Settings(context)
+        sync = ContentSync(db, settings.sync, http)
+        http.archiveBytes = archive("v1", mapOf("日" to "sun"))
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun pendingParserEpochWaitsForAutomaticIntervalThenReimportsUnchangedRevision() = runBlocking {
+        var now = 10_000L
+        val interval = java.util.concurrent.TimeUnit.HOURS.toMillis(6)
+        sync.nowMs = { now }
+        assertTrue(sync.syncAutomatically(source, 6) is SyncResult.Updated)
+        val accepted = requireNotNull(db.content().meta(source.id))
+        assertEquals(SHA_A, accepted.contentRevision)
+        val requests = http.requests.size
+        val downloads = http.downloads
+        settings.sync.setGrammarParserEpoch(source.id, 0)
+
+        now += interval - 1
+        assertEquals(SyncResult.NotDue, sync.syncAutomatically(source, 6))
+        assertEquals(requests, http.requests.size)
+        assertEquals(0, settings.sync.grammarParserEpoch(source.id))
+        assertEquals(accepted, db.content().meta(source.id))
+
+        now++
+        http.headCode = 304
+        assertTrue(sync.syncAutomatically(source, 6) is SyncResult.Updated)
+        assertEquals(downloads + 1, http.downloads)
+        assertTrue(http.requests.last().first.endsWith("/zip/$SHA_A"))
+        val refreshed = requireNotNull(db.content().meta(source.id))
+        assertEquals(accepted.contentRevision, refreshed.contentRevision)
+        assertEquals(accepted.contentVersion, refreshed.contentVersion)
+        assertEquals(ContentParser.GRAMMAR_PARSER_EPOCH, settings.sync.grammarParserEpoch(source.id))
+    }
+
+    @Test
+    fun ordinaryRetryRefreshesPendingEpochWithoutChangingAutomaticAttemptTimestamp() = runBlocking {
+        val firstAttempt = 10_000L
+        var now = firstAttempt
+        sync.nowMs = { now }
+        assertTrue(sync.syncAutomatically(source, 6) is SyncResult.Updated)
+        assertEquals(firstAttempt, settings.sync.lastAutomaticAttemptMs(source))
+        val downloads = http.downloads
+        settings.sync.setGrammarParserEpoch(source.id, 0)
+
+        now += java.util.concurrent.TimeUnit.MINUTES.toMillis(1)
+        http.headCode = 304
+        assertTrue(sync.sync(source, force = false) is SyncResult.Updated)
+        assertEquals(downloads + 1, http.downloads)
+        assertTrue(http.requests.last().first.endsWith("/zip/$SHA_A"))
+        assertEquals(SHA_A, db.content().meta(source.id)?.contentRevision)
+        assertEquals(ContentParser.GRAMMAR_PARSER_EPOCH, settings.sync.grammarParserEpoch(source.id))
+        val restored = Settings(RuntimeEnvironment.getApplication())
+        assertEquals(firstAttempt, restored.sync.lastAutomaticAttemptMs(source))
     }
 }
 

@@ -101,7 +101,7 @@ class QuizViewModel(
         val source = app.settings.source.value
         sourceId = source.id
         contentLanguage = app.settings.sync.baseLanguage(sourceId) ?: app.db.content().meta(sourceId)?.baseLanguage ?: "en"
-        val content = app.db.content().kanji(sourceId)
+        val content = app.db.content().kanjiForQuiz(sourceId)
         stack = Stacks.find(app.settings.stack.value, content.stacks()).id
         val all = content.inStack(stack)
         if (all.size < 2) {
@@ -124,7 +124,7 @@ class QuizViewModel(
                 newEligible = newEligible, newCardsLimit = capacity ?: Int.MAX_VALUE,
             )
             val base = queued.map { it.kanji }
-            val padding = pad(base, minimum - base.size, all)
+            val padding = pad(base, minimum - base.size, all, content)
             QueueMeta.of(queued) + QueueMeta.padding(padding, owners, base.size) to base + padding
         } else {
             val now = Instant.now()
@@ -141,9 +141,8 @@ class QuizViewModel(
     }
 
     /** Tops a short extra session up with weak, already-learned kanji of other stacks; they keep being scheduled in their own stack. */
-    private suspend fun pad(base: List<String>, need: Int, inStack: List<KanjiEntity>): List<String> {
+    private suspend fun pad(base: List<String>, need: Int, inStack: List<KanjiEntity>, content: List<KanjiEntity>): List<String> {
         if (need <= 0) return emptyList()
-        val content = app.db.content().kanji(sourceId)
         val candidates = app.db.padCandidates(sourceId, stack, StudyMode.Quiz, content, inStack.mapTo(HashSet()) { it.kanji })
         val fillers = PracticePadding.fill(candidates, PadContext(base.toSet() + states.keys, base, content.similarityIndex()), need, Instant.now())
         val byKanji = content.associateBy { it.kanji }

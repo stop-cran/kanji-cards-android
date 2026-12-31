@@ -31,7 +31,7 @@ class SyncCoordinatorTest {
         assertFalse(ordinary.isCancelled)
         val forced = owner.request(source, SyncKind.Forced)
         assertSame(forced, owner.request(source, SyncKind.Forced))
-        val launch = owner.request(source, SyncKind.Launch)
+        val launch = owner.request(source, SyncKind.Automatic)
         running.result.complete(SyncResult.UpToDate)
         assertEquals(SyncResult.UpToDate, ordinary.await())
         val followUp = engine.started.receive()
@@ -42,7 +42,7 @@ class SyncCoordinatorTest {
         followUp.result.complete(failure)
         assertEquals(failure, forced.await())
         val launched = engine.started.receive()
-        assertEquals(SyncKind.Launch, launched.request.kind)
+        assertEquals(SyncKind.Automatic, launched.request.kind)
         launched.result.complete(SyncResult.UpToDate)
         launch.await()
         assertEquals(SyncActivity.Finished(SyncResult.UpToDate), owner.activity.value[source])
@@ -127,14 +127,14 @@ class SyncCoordinatorTest {
         val entered = CompletableDeferred<Unit>()
         val release = CompletableDeferred<Unit>()
         val owner = SyncCoordinator(backgroundScope, engine.activity, reportFailure = { errors += it }) { request ->
-            if (request.kind == SyncKind.Launch) {
+            if (request.kind == SyncKind.Automatic) {
                 entered.complete(Unit)
                 release.await()
                 error("Launch admission failed")
             }
             engine.execute(request)
         }
-        val failed = owner.request(source, SyncKind.Launch)
+        val failed = owner.request(source, SyncKind.Automatic)
         entered.await()
         val other = source.copy(branch = "other")
         val queued = owner.request(other, SyncKind.Forced)

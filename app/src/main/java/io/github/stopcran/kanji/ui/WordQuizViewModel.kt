@@ -45,7 +45,6 @@ import io.github.stopcran.kanji.data.ReadingWordIntentEntity
 import io.github.stopcran.kanji.data.forDirection
 import io.github.stopcran.kanji.data.inWordStack
 import io.github.stopcran.kanji.data.offeredStacks
-import io.github.stopcran.kanji.data.levels
 import io.github.stopcran.kanji.core.srs.PadContext
 import io.github.stopcran.kanji.core.srs.PracticePadding
 import io.github.stopcran.kanji.data.padWordCandidates
@@ -172,7 +171,7 @@ class WordQuizViewModel(
             Triple(
                 app.db.content().words(sourceId),
                 if (direction.usesPictures) app.db.content().wordScenes(sourceId) else emptyList(),
-                app.db.content().kanji(sourceId).levels(),
+                app.db.content().kanjiLevels(sourceId).associate { it.kanji to it.jlpt },
             )
         }
         scenes = storedScenes.map { it.toPictureScene() }

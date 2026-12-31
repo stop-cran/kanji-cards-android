@@ -290,7 +290,7 @@ class DrawViewModel(private val app: Services, private val recognizer: InkRecogn
             } else null
             val outcome = DrawGrader.outcome(candidates, q.card.kanji, match, strokeLookalike = byStrokes)
             val guess = byStrokes ?: if (outcome == DrawOutcome.NotRecognized && strokes.isNotEmpty()) lookalikeFromCandidates(candidates, q.card.kanji) else null
-            val lookalike = guess?.let { g -> app.db.content().kanji(sourceId).firstOrNull { it.kanji == g }.let { Lookalike(g, it?.title, it != null) } }
+            val lookalike = guess?.let { g -> app.db.content().kanjiCard(sourceId, g).let { Lookalike(g, it?.title, it != null) } }
             if (app.settings.saveDrawings.value && !q.trace) {
                 withContext(Dispatchers.IO) {
                     val recording = match.savedDrawing(q.card.kanji, canvasPx, strokes, outcome, candidates)

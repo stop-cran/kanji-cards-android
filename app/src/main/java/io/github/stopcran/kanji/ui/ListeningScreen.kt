@@ -103,14 +103,12 @@ internal fun rememberListeningHome(services: Services, format: String = "all"): 
     return key(source.id, budget, week, scopes[source.id], format) {
         produceState(ListeningHomeState()) {
             listeningAction({ value = ListeningHomeState(error = it) }) {
-                combine(listOf(
-                    services.db.listening().observePassages(source.id).map { Unit }, services.db.listening().observeOpen().map { Unit },
-                    services.db.listeningTasks().observeTasks(source.id).map { Unit }, services.db.listeningTasks().observeOpen().map { Unit },
-                    services.db.listeningTasks().observeSync(source.id).map { Unit },
-                    services.db.listeningTasks().observeOpenAssessments().map { Unit },
-                    services.db.reviews().observeStates(source.id, LISTENING_STACK, LISTENING_MODE).map { Unit },
-                    flow { while (true) { emit(Unit); delay(30_000) } },
-                )) { Unit }.collectLatest {
+                val invalidations = services.db.invalidationTracker.createFlow(
+                    "listening_passages", "listening_encounters", "listening_tasks", "listening_task_encounters",
+                    "listening_task_sync", "listening_assessments", "review_state", "review_log", "reading_quizzes",
+                )
+                val ticks = flow { while (true) { emit(Unit); delay(30_000) } }
+                combine(invalidations, ticks) { _, _ -> Unit }.collectLatest {
                     value = services.db.withTransaction {
                         val passages = services.db.listening().passages(source.id)
                         val tasks = services.db.listeningTasks().tasks(source.id)

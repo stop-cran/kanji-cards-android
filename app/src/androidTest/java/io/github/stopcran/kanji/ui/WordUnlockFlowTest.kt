@@ -102,7 +102,7 @@ class WordUnlockFlowTest {
             val visible = mutableStateOf(true)
             rule.setContent {
                 if (visible.value) {
-                    val data = rememberHomeData(fixture.services)
+                    val data = rememberFixtureHomeData(fixture.services)
                     SideEffect { home.value = data }
                     MaterialTheme {
                         Page("Words") {

@@ -208,6 +208,11 @@ a console-attachment probe neither reproduces that report nor measures desktop w
 
 ## Gotchas
 
+- Keep navigation caches bounded and tagged by the selected repository/branch; use Room invalidations, not full-row
+  queries as change signals. Home counts are not session-start input. Launch, first-cache entry and workers share
+  the automatic sync interval; explicit Retry/Sync now and candidate validation must remain available.
+
+
 - Word fresh-intake affinity (#170) uses source-scoped `wordMeaningUnlocked` and distinct written ideographs, not word `kanji` metadata.
   Keep Reading selections ahead of weighting, extra practice unweighted, and null/uniform-weight RNG sequences unchanged.
 
@@ -452,9 +457,11 @@ a console-attachment probe neither reproduces that report nor measures desktop w
 - Home calculations capture source/branch, selections, preferences, one Clock instant and its zone. Keep heavy projection outside
   composition; ticks must update allowances, local-day/week calculations and N4 dismissal expiry. Unexpected failures propagate.
   Focus cutoff initialization is a repository-owned write, not pure presentation. Do not revive cancelled selections.
-- Submit Settings/launch/Home sync through the application coordinator, not screen/Activity jobs. Preserve forced versus ordinary
-  versus throttled launch semantics, and do not coalesce across an intervening branch replacement. Periodic work keeps its own
-  execution-time source and cancellation. Shared diagnostics remain source/branch-bound, including queued and interrupted work.
+- Submit Settings/launch/Home sync through the application coordinator, not screen/Activity jobs. Ordinary Home Retry and
+  forced Settings Sync now must not read, consume or reset the automatic-attempt timestamp. Ordinary Retry still honors
+  the separate offline archive fallback limit and bad-content/shrink protections. Do not coalesce across an intervening
+  branch replacement. Periodic work shares the automatic interval but keeps its execution-time source and cancellation.
+  Shared diagnostics remain source/branch-bound, including queued and interrupted work.
   Save local repository validation errors with the form, so rotation cannot replace an invalid saved URL's error with old sync success.
   Keep failure retryability in saved status without treating every non-retryable result as permanent or disabling manual sync.
   Remap saved validation errors such as invalid repository URLs through the current locale without clearing the actual error.

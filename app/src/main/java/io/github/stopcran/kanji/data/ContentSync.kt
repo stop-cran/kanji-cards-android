@@ -28,6 +28,7 @@ sealed interface SyncResult {
         val reading: Int = 0,
     ) : SyncResult
     data object UpToDate : SyncResult
+    data object NotDue : SyncResult
     data class Failed(
         val message: String, val retryable: Boolean, val rejected: ContentRejections = ContentRejections(),
     ) : SyncResult
@@ -187,6 +188,7 @@ class ContentSync(
     internal val activity = _activity.asStateFlow()
     internal var beforeCandidateCommit: suspend () -> Unit = {}
     internal var beforeDefaultSelectionMirror: suspend () -> Unit = {}
+    internal var nowMs: () -> Long = System::currentTimeMillis
     internal var usableSpace: (java.io.File) -> Long = { it.usableSpace }
     private val fetcher = ContentFetcher(http, stagingRoot, packageRoot) { usableSpace(it) }
 
@@ -304,15 +306,18 @@ class ContentSync(
         return accepted.token
     }
 
-    /** Cheap check at app start: at most every [LAUNCH_INTERVAL_MS], and only downloads when the branch head moved. */
-    suspend fun syncOnLaunch(source: RepoSource): SyncResult = lock.withLock { trackActivity(source) {
-        if (isGatedRussianDefault(source)) return@trackActivity russianDefaultBlocked()
-        val now = System.currentTimeMillis()
-        if (!needsParserRefresh(source) && now - syncState.lastCheckMs < LAUNCH_INTERVAL_MS) return@trackActivity SyncResult.UpToDate
-        val result = syncContent(source, force = false)
-        if (result !is SyncResult.Failed) syncState.lastCheckMs = now
-        result
-    } }
+    /** Launch, first-cache admission and WorkManager share a branch-scoped network attempt budget. */
+    internal suspend fun syncAutomatically(source: RepoSource, intervalHours: Int): SyncResult = lock.withLock {
+        val now = nowMs()
+        val elapsed = syncState.lastAutomaticAttemptMs(source)?.let { now - it }
+        if (elapsed != null && elapsed in 0 until java.util.concurrent.TimeUnit.HOURS.toMillis(intervalHours.toLong())) {
+            return@withLock SyncResult.NotDue
+        }
+        trackActivity(source) {
+            if (isGatedRussianDefault(source)) russianDefaultBlocked()
+            else syncContent(source, force = false, automaticAttemptMs = now)
+        }
+    }
 
     private suspend fun needsRoomParserRefresh(source: RepoSource): Boolean {
         val meta = db.content().meta(source.id)
@@ -494,27 +499,36 @@ class ContentSync(
         return result
     }
 
-    private suspend fun syncContent(source: RepoSource, force: Boolean): SyncResult = withContext(Dispatchers.IO) {
+    private suspend fun syncContent(source: RepoSource, force: Boolean, automaticAttemptMs: Long? = null): SyncResult = withContext(Dispatchers.IO) {
         if (!ordinarySourceIsCurrent(source)) return@withContext SyncResult.UpToDate
+        rebuildReadinessIfNeeded(source)
+        val parserCurrent = !force && !needsParserRefresh(source)
+        if (automaticAttemptMs != null) syncState.recordAutomaticAttempt(source, automaticAttemptMs)
+        val head = headCommit(source)
+        // After a branch-archive fallback a matching version is not proof of the pinned revision.
+        val maySkipImport = parserCurrent && (head == null || db.content().meta(source.id)?.contentRevision != null)
+        // Rate-limited or offline: fall back to the branch archive (never a package set: without a resolved commit there is no
+        // trust anchor), but at most once per interval so launches and worker retries cannot hammer codeload.
+        if (!force && head == null && fallbackThrottled(source)) {
+            return@withContext SyncResult.Failed("Could not check for updates", retryable = false)
+        }
+        val headUnchanged = head != null && head == syncState.syncedCommit(source)
+        if (maySkipImport && headUnchanged) return@withContext SyncResult.UpToDate
+        fetcher.fetch(source, head).use { importOrdinary(it, source, head, force, maySkipImport) }
+    }
+
+    private suspend fun rebuildReadinessIfNeeded(source: RepoSource) {
         if (db.content().meta(source.id) != null && db.reviews().grammarReadinessStatus(source.id)?.complete != true) {
             db.rebuildGrammarReadiness(source.id)
         }
-        val head = headCommit(source)
-        // After a branch-archive fallback a matching version is not proof of the pinned revision.
-        val maySkipImport = !force && !needsParserRefresh(source) &&
-            (head == null || db.content().meta(source.id)?.contentRevision != null)
-        // Rate-limited or offline: fall back to the branch archive (never a package set: without a resolved commit there is no
-        // trust anchor), but at most once per interval so launches and worker retries cannot hammer codeload.
-        if (!force && head == null && db.content().meta(source.id) != null) {
-            val now = System.currentTimeMillis()
-            if (now - syncState.fallbackAttemptMs(source) < LAUNCH_INTERVAL_MS) {
-                return@withContext SyncResult.Failed("Could not check for updates", retryable = false)
-            }
-            syncState.setFallbackAttemptMs(source, now)
-        }
-        val headUnchanged = head != null && head == syncState.syncedCommit(source)
-        if (maySkipImport && headUnchanged && db.content().meta(source.id) != null) return@withContext SyncResult.UpToDate
-        fetcher.fetch(source, head).use { importOrdinary(it, source, head, force, maySkipImport) }
+    }
+
+    private suspend fun fallbackThrottled(source: RepoSource): Boolean {
+        if (db.content().meta(source.id) == null) return false
+        val now = System.currentTimeMillis()
+        if (now - syncState.fallbackAttemptMs(source) < FALLBACK_INTERVAL_MS) return true
+        syncState.setFallbackAttemptMs(source, now)
+        return false
     }
 
     private suspend fun importOrdinary(
@@ -682,7 +696,7 @@ class ContentSync(
 
     private companion object {
         const val SOURCE_SELECTION_PENDING_PREFIX = "source-selection-pending:"
-        const val LAUNCH_INTERVAL_MS = 6L * 60 * 60 * 1000
+        const val FALLBACK_INTERVAL_MS = 6L * 60 * 60 * 1000
 
         fun defaultStagingRoot() = java.io.File(System.getProperty("java.io.tmpdir"), "kanji-content-staging")
     }
