@@ -154,6 +154,58 @@ testing as a deliverable; triage it under [Skill lessons](../docs/skill-lessons.
 sessions or removing clean worktrees. Record missing feedback, but do not hold a ready PR for unrelated improvement proposals.
 Content-repository work follows that repository's own rules.
 
+### Unattended Windows console jobs
+
+Use a Windows-native no-console-window launch for an **unattended console program**, including review runners and each console
+helper they start. Set `CREATE_NO_WINDOW` at each launch; Windows ignores it with `DETACHED_PROCESS` or `CREATE_NEW_CONSOLE`.
+Bash `&` or `nohup` alone does not set this flag. It does not propagate to descendants or hide a GUI. Keep interactive
+sessions, login/trust and user approvals, and intentional emulator/UI work visible. If a background job needs interaction,
+stop and move that step to the visible UI; do not change saved trust or permissions to make it run.
+
+Handle stdin, stdout, stderr and exit status separately. For small outputs, this Windows Python example sends input and EOF,
+captures both streams and returns the actual status (including nonzero):
+
+```python
+import subprocess
+import sys
+
+
+def run_console_job(argv, request, timeout=30):
+    return subprocess.run(
+        argv, creationflags=subprocess.CREATE_NO_WINDOW,
+        input=request, capture_output=True, timeout=timeout, check=False,
+    )
+
+
+result = run_console_job(
+    [sys.executable, "-c", "import sys; print(sys.stdin.readline().strip()); "
+     "print('diagnostic', file=sys.stderr); sys.exit(7)"],
+    b"sample\n",
+)
+assert (result.stdout.splitlines(), result.stderr.splitlines(), result.returncode) == (
+    [b"sample"], [b"diagnostic"], 7,
+)
+```
+
+For no input, pass `b""` for immediate EOF, or use `stdin=subprocess.DEVNULL` instead of `input`. Redirect large stdout and
+stderr to separate private files. Record the owner, process/handle, output paths, deadline and retrieval/cleanup plan. Check
+completion and status, not just that the launch returned. On timeout the example kills and waits only for its **direct** child;
+record `TimeoutExpired` and any partial output separately from a completed exit. If jobs launch helpers, arrange owned-tree
+cleanup before launch (e.g. a Windows Job Object or explicit tracking and reaping of owned children); a direct-child timeout
+is not tree cleanup. Use bounded waits and stop only processes you own. Keep evidence until handoff is verified.
+
+On this host keep the light Git checkout on NTFS at `C:\repos\enso-nihongo` and its dedicated worktrees on C:. Keep large
+review packets, persistent build results and emulator/ADB images on D: outside Git; leave existing D: Android/ADB artifacts
+in place. For file-backed Windows build/test scratch, give the job a short, owned NTFS directory on C: via `TEMP` and `TMP`.
+If a JVM uses a different temp path, set `-Djava.io.tmpdir` for the actual JVM process that needs it and verify the effective
+path. Scope these settings to the job and its children, not user or system environment; don't reuse a daemon with stale
+settings. In the PR #206 pilot, SQLite open failures with exFAT scratch cleared on NTFS. Preserve needed results on D: and
+remove only the job's scratch after its processes exit. Remove only owned, clean worktrees you no longer need, after
+preserving evidence.
+
+The window source reported in #209 is unverified. A console association does not establish whether a window is visible;
+a console-attachment probe neither reproduces that report nor measures desktop window visibility.
+
 ## Gotchas
 
 - Word fresh-intake affinity (#170) uses source-scoped `wordMeaningUnlocked` and distinct written ideographs, not word `kanji` metadata.
