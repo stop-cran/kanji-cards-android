@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.util.UUID
 
-internal enum class SyncKind { Ordinary, Forced, Launch }
+internal enum class SyncKind { Ordinary, Forced, Automatic }
 internal data class SyncRequest(val source: RepoSource, val kind: SyncKind)
 
 /** Process-lifetime admission; callers may stop awaiting without cancelling accepted work. */
@@ -48,7 +48,7 @@ internal class SyncCoordinator(
                     pending.remove(item)
                     // An executor failure before entering the engine must not revive an older success.
                     // Newer engine activity (including periodic work) remains authoritative.
-                    if (engineActivity.value[source] == before && before?.state != SyncActivity.Running) {
+                    if (result != SyncResult.NotDue && engineActivity.value[source] == before && before?.state != SyncActivity.Running) {
                         completed[source] = Completion(before?.revision, SyncActivity.Finished(result))
                     }
                     publish()

@@ -23,6 +23,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.stopcran.kanji.R
 import io.github.stopcran.kanji.Services
 import io.github.stopcran.kanji.core.content.ContentParser
 import io.github.stopcran.kanji.core.content.Manifest
@@ -138,6 +139,7 @@ class HomeContentFlowTest {
 
     @Test fun wordsEntryWaitsForImportAndRetryThenShowsAnAcceptedEmptySection() {
         Fixture(words = true).use { f ->
+            val needsWords = InstrumentationRegistry.getInstrumentation().targetContext.getString(R.string.mode_needs_words)
             val gate = f.http.hold(503)
             val job = f.start()
             f.render(rule)
@@ -146,7 +148,7 @@ class HomeContentFlowTest {
                 rule.waitUntil(10_000) { f.state.value?.ready == false && f.data.value?.loading == false }
                 rule.onNodeWithText("Getting your content… Kana is ready to try.").assertIsDisplayed()
                 rule.onNodeWithText("N5 · 0 words").assertDoesNotExist()
-                rule.onAllNodesWithText("Needs at least 2 words").assertCountEquals(0)
+                rule.onAllNodesWithText(needsWords).assertCountEquals(0)
                 gate.release.countDown()
                 runBlocking { job.join() }
                 rule.waitUntil(10_000) { f.state.value?.failed == true }
@@ -156,7 +158,7 @@ class HomeContentFlowTest {
                 rule.onNodeWithText("Retry").performClick()
                 rule.waitUntil(10_000) { f.state.value?.usable == true && f.data.value?.loading == false }
                 rule.onNodeWithText("N5 · 0 words").assertIsDisplayed()
-                assertTrue(rule.onAllNodesWithText("Needs at least 2 words").fetchSemanticsNodes().isNotEmpty())
+                assertTrue(rule.onAllNodesWithText(needsWords).fetchSemanticsNodes().isNotEmpty())
 
                 f.seedWords()
                 rule.waitUntil(10_000) { f.data.value?.wordCount == 2 }
@@ -258,7 +260,7 @@ class HomeContentFlowTest {
                         val current = rememberHomeContent(db, sync, selected)
                         SideEffect { state.value = current; observedSource = selected; frames += selected to current }
                         if (words) key(selected) {
-                            val actual = rememberHomeData(services)
+                            val actual = rememberFixtureHomeData(services)
                             SideEffect { data.value = actual }
                             val displayed = if (projecting.value) HomeData(
                                 true, selected.id, emptyList(),

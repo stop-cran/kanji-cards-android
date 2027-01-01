@@ -103,12 +103,12 @@ internal fun rememberCounterHome(app: Services, group: CounterGroup = CounterGro
     val articleLabel = stringResource(R.string.counter_article_reference)
     return key(source.id, group, scope, daily, week, articleLabel) {
         val state: State<CounterHome> = produceState(CounterHome(null, emptyMap())) {
-            val stateFlows = CounterMode.entries.map { mode ->
-                app.db.reviews().observeStates(source.id, COUNTER_STACK, mode.mode.name).map { Unit }
-            }
+            val invalidations = app.db.invalidationTracker.createFlow(
+                "counters", "sync_meta", "review_state", "review_log", "study_sessions", "listening_encounters",
+                "listening_task_encounters", "reading_quizzes",
+            )
             val ticks = flow { while (true) { emit(Unit); delay(60_000) } }
-            val logs = app.db.invalidationTracker.createFlow("review_log").map { Unit }
-            combine(listOf(app.db.content().observeMeta(source.id).map { Unit }, ticks, logs) + stateFlows) { Unit }
+            combine(invalidations, ticks) { _, _ -> Unit }
                 .collectLatest {
                     value = app.db.withTransaction {
                         val allIndex = app.db.counterIndex(source.id)

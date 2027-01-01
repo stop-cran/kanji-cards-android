@@ -108,6 +108,7 @@ internal data class SyncStatus(
                 result.problems.firstOrNull()?.let { "${result.problems.size} content issue(s): $it" }.orEmpty(),
             )
             is SyncResult.Failed -> SyncStatus("Sync failed: ${result.message}", result.rejected.describe(), retryable = result.retryable)
+            SyncResult.NotDue -> SyncStatus()
             SyncResult.UpToDate -> SyncStatus("Up to date")
         }
 
@@ -136,6 +137,7 @@ internal data class SyncStatus(
                 result.rejected.describe(context),
                 retryable = result.retryable,
             )
+            SyncResult.NotDue -> SyncStatus()
             SyncResult.UpToDate -> SyncStatus(context.getString(R.string.sync_up_to_date))
         }
     }

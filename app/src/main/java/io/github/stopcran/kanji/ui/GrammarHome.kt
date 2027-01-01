@@ -52,7 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import java.time.Instant
 import androidx.compose.ui.res.stringResource
@@ -97,13 +96,11 @@ internal fun rememberGrammarHome(app: KanjiApp): State<GrammarHome> {
     val weekPlan = app.settings.weekPlan.collectAsState().value
     return key(source.id, preferences, dailyNew, weekPlan) {
         produceState(GrammarHome(source.id, preferences, null, ModeState.Loading)) {
-            combine(
-                app.db.content().observeMeta(source.id),
-                app.db.reviews().observeStates(source.id, GRAMMAR_STACK, "Grammar"),
-                app.db.reviews().observeGrammarFocus(source.id),
-                app.db.reviews().observeGrammarReadiness(source.id),
-                app.db.reviews().observeGrammarReadinessStatus(source.id),
-            ) { _, _, _, _, _ -> Unit }.collectLatest {
+            app.db.invalidationTracker.createFlow(
+                "sync_meta", "grammar_sets", "review_state", "review_log", "grammar_focus",
+                "grammar_readiness", "grammar_readiness_status", "study_sessions", "listening_encounters",
+                "listening_task_encounters", "reading_quizzes",
+            ).collectLatest {
                 val study = app.db.grammarStudy(app.settings, source.id, Instant.now())
                 value = GrammarHome(
                     source.id,

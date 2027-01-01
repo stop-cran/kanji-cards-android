@@ -316,8 +316,9 @@ records or advances a focus. The pilot stays off by default.
 Phase B stores source-scoped level/browse preferences and a **parser epoch 1** marker.
 Phase C adds group decoding/validation and **epoch 2**. Pre-Phase-B caches have epoch 0: typed reserialization
 in `toGrammarEntities` dropped previously unknown fields, and both SHA and contentVersion can skip import.
-An epoch mismatch bypasses those two up-to-date shortcuts, **not** the existing bad-content/shrink safeguards.
-The launch-check throttle must not report an outstanding epoch as up to date; offline archive fallback backoff still applies.
+An epoch mismatch bypasses those two up-to-date shortcuts at the next eligible automatic check or on manual sync,
+**not** the existing bad-content/shrink safeguards or ordinary offline archive fallback backoff. During the automatic
+attempt interval, a check is not due; that does not mean the cached epoch is current.
 Write the source's new epoch only after the existing atomic content replacement succeeds. Failed/offline
 refresh retains the old usable cache and an outstanding epoch for later refresh; do not clear content or progress.
 Changing supported content metadata also regenerates its manifest/contentVersion as usual.

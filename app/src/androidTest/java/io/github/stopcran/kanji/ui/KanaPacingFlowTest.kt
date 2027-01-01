@@ -120,7 +120,7 @@ class KanaPacingFlowTest {
             val switchedCounts = mutableListOf<Int?>()
             rule.setContent {
                 if (visible.value) {
-                    val data = rememberHomeData(fixture.services, clock.value)
+                    val data = rememberFixtureHomeData(fixture.services, clock.value)
                     SideEffect {
                         home.value = data
                         if (data.sourceId != initialSource) switchedCounts += data.week?.studied

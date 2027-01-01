@@ -37,7 +37,7 @@ class GrammarSettingsTest {
         assertNull(settings.sync.syncedCommit(source.copy(branch = "main")))
         assertNull(settings.sync.headEtag(source))
         assertEquals(123L, settings.sync.fallbackAttemptMs(source))
-        assertEquals(456L, settings.sync.lastCheckMs)
+        assertEquals(456L, settings.snapshot()["lastCheckMs"])
         settings.sync.setSyncedCommit(source.copy(branch = "main"), "b".repeat(40))
         assertEquals(sha, settings.sync.syncedCommit(source))
         assertEquals("b".repeat(40), Settings(context).sync.syncedCommit(source.copy(branch = "main")))

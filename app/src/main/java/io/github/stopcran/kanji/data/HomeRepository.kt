@@ -61,7 +61,11 @@ internal interface HomeRepository {
     fun observe(selection: HomeSelection, now: Instant, zone: ZoneId): Flow<HomeSnapshot>
 }
 
-internal class RoomHomeRepository(private val db: AppDatabase, private val settings: Settings) : HomeRepository {
+internal class RoomHomeRepository(
+    private val db: AppDatabase,
+    private val settings: Settings,
+    private val admission: ContentAdmissionStore? = null,
+) : HomeRepository {
     override val currentSource get() = settings.source.value
     private val study = combine(
         settings.dailyNewCards, settings.weekPlan, settings.unlockRule, settings.focusEnabled, settings.focusSize,
@@ -76,12 +80,17 @@ internal class RoomHomeRepository(private val db: AppDatabase, private val setti
         HomeSelection(source, stack, words, advancement.first, advancement.second, preferences, advancement.third)
     }
 
-    override fun ready(source: RepoSource) = db.content().observeContentReady(source.id)
+    override fun ready(source: RepoSource) = admission?.observe(source)?.map { it.ready }
+        ?: db.content().observeContentReady(source.id)
 
     override fun observe(selection: HomeSelection, now: Instant, zone: ZoneId): Flow<HomeSnapshot> =
         db.invalidationTracker.createFlow(
             "kanji", "words", "review_state", "review_log", "listening_encounters", "listening_task_encounters",
-        ).map { load(selection, now, zone) }
+            "reading_quizzes", "study_sessions", "counters", "grammar_sets", "sync_meta", "grammar_focus",
+            "grammar_readiness", "grammar_readiness_status",
+        ).combine(settings.counterScopes) { _, _ -> Unit }
+            .combine(settings.grammarPreferences) { _, _ -> Unit }
+            .map { load(selection, now, zone) }
 
     private suspend fun load(selection: HomeSelection, now: Instant, zone: ZoneId): HomeSnapshot = db.withTransaction {
         val source = selection.source.id

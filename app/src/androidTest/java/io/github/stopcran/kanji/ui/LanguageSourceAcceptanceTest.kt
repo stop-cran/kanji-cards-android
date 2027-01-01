@@ -63,7 +63,7 @@ class LanguageSourceAcceptanceTest {
                 )
             }
             assertTrue("Real package must import through ContentSync: $result", result is SyncResult.Updated)
-            app.settings.sync.lastCheckMs = System.currentTimeMillis()
+            app.settings.sync.recordAutomaticAttempt(source, System.currentTimeMillis())
             app.settings.setStartingGuideVisible(false)
             runBlocking { AppLocale.apply(app, AppLanguage.Russian) }
             assertEquals(source, app.settings.source.value)

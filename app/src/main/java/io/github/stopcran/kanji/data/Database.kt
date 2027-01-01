@@ -284,6 +284,19 @@ internal const val MEDIA_INSERT_BATCH = 16
 
 private fun <T> List<T>.inBatches(): Sequence<List<T>> = asSequence().chunked(MEDIA_INSERT_BATCH)
 
+data class ContentAdmission(val ready: Boolean, val baseLanguage: String?)
+data class KanjiLevel(val kanji: String, val jlpt: Int?)
+
+private const val CONTENT_EXISTS =
+    "EXISTS(SELECT 1 FROM sync_meta WHERE sourceId = :sourceId) " +
+        "OR EXISTS(SELECT 1 FROM kanji WHERE sourceId = :sourceId) " +
+        "OR EXISTS(SELECT 1 FROM words WHERE sourceId = :sourceId) " +
+        "OR EXISTS(SELECT 1 FROM articles WHERE sourceId = :sourceId) " +
+        "OR EXISTS(SELECT 1 FROM counters WHERE sourceId = :sourceId) " +
+        "OR EXISTS(SELECT 1 FROM grammar_sets WHERE sourceId = :sourceId) " +
+        "OR EXISTS(SELECT 1 FROM listening_passages WHERE sourceId = :sourceId) " +
+        "OR EXISTS(SELECT 1 FROM listening_tasks WHERE sourceId = :sourceId)"
+
 @Dao
 interface ContentDao {
     @Query("SELECT * FROM kanji WHERE sourceId = :sourceId ORDER BY position")
@@ -319,6 +332,16 @@ interface ContentDao {
 
     @Query("SELECT * FROM kanji WHERE sourceId = :sourceId ORDER BY position")
     suspend fun kanji(sourceId: String): List<KanjiEntity>
+
+    /** Exercise rows keep the captured article, but do not materialize stroke paths. */
+    @Query(
+        "SELECT sourceId, kanji, title, jlpt, tags, strokeCount, radical, phonetic, onyomi, kunyomi, distractors, " +
+            "body, NULL AS strokesJson, position, quizOnyomi, quizKunyomi, quizExclusions FROM kanji WHERE sourceId = :sourceId ORDER BY position",
+    )
+    suspend fun kanjiForQuiz(sourceId: String): List<KanjiEntity>
+
+    @Query("SELECT kanji, jlpt FROM kanji WHERE sourceId = :sourceId")
+    suspend fun kanjiLevels(sourceId: String): List<KanjiLevel>
 
     @Query("SELECT * FROM kanji WHERE sourceId = :sourceId AND kanji = :kanji")
     suspend fun kanjiCard(sourceId: String, kanji: String): KanjiEntity?
@@ -369,17 +392,14 @@ interface ContentDao {
     fun observeMeta(sourceId: String): Flow<SyncMetaEntity?>
 
     /** Metadata can be cleared by an upgrade while usable saved content remains. */
-    @Query(
-        "SELECT EXISTS(SELECT 1 FROM sync_meta WHERE sourceId = :sourceId) " +
-            "OR EXISTS(SELECT 1 FROM kanji WHERE sourceId = :sourceId) " +
-            "OR EXISTS(SELECT 1 FROM words WHERE sourceId = :sourceId) " +
-            "OR EXISTS(SELECT 1 FROM articles WHERE sourceId = :sourceId) " +
-            "OR EXISTS(SELECT 1 FROM counters WHERE sourceId = :sourceId) " +
-            "OR EXISTS(SELECT 1 FROM grammar_sets WHERE sourceId = :sourceId) " +
-            "OR EXISTS(SELECT 1 FROM listening_passages WHERE sourceId = :sourceId) " +
-            "OR EXISTS(SELECT 1 FROM listening_tasks WHERE sourceId = :sourceId)",
-    )
+    @Query("SELECT " + CONTENT_EXISTS)
     fun observeContentReady(sourceId: String): Flow<Boolean>
+
+    @Query(
+        "SELECT " + CONTENT_EXISTS + " AS ready, " +
+            "(SELECT baseLanguage FROM sync_meta WHERE sourceId = :sourceId) AS baseLanguage",
+    )
+    fun observeContentAdmission(sourceId: String): Flow<ContentAdmission>
 
     @Query("SELECT * FROM sync_meta WHERE sourceId = :sourceId")
     suspend fun meta(sourceId: String): SyncMetaEntity?

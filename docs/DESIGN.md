@@ -107,7 +107,7 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
   Preserve unique titles, curated/tag preference and legacy seeded randomness when exclusions are absent;
   never restore excluded choices to fill four slots (target-only is permitted, as for Words).
   Room 20 adds empty-default exclusions and a separate source-scoped accepted meaning parser epoch (1).
-  Pending refresh bypasses unchanged HEAD/contentVersion and launch throttling; only accepted transactional
+  Pending refresh bypasses unchanged HEAD/contentVersion at the next eligible check (or on manual sync); only accepted transactional
   replacement stamps it. Full/slim queries and normal/borrowed-padding Quiz mappings all carry the metadata.
   IDs, schedules/logs, readings and nullable reading curation remain intact. Migration 19→20 is shared with the
   frozen 17 client only after the structural 17→18→19 bridge; schema 18/19 identities must not be repurposed.
@@ -171,7 +171,9 @@ Android/native pilot acceptance is a separate gate; archive parsing and resource
 - Sync checks the branch head via `api.github.com`, then downloads the zip pinned to that commit SHA (`RepoSource.commitZipUrl`), so the
   archive cannot differ from the checked head. It is skipped when the head SHA equals the stored one, and the
   import is also skipped when `manifest.contentVersion` is unchanged, so **content changes must bump `contentVersion`** (`force` bypasses
-  both). Pending Grammar, counter or scene parser epochs also bypass these shortcuts and the launch-check throttle, but not bad-content/shrink protection.
+  both). Pending parser epochs bypass the unchanged-head and unchanged-version shortcuts at the next eligible automatic check
+  or on manual sync. An outstanding epoch does not bypass the interval for automatic checks. Ordinary sync still applies
+  bad-content/shrink protection and the offline archive fallback limit.
   Current Grammar parser epoch 6 is recorded per source only after atomic replacement, retaining JLPT, groups, vocabulary, authored
   additional correct choices, optional chapters and foundation requirements. The capability thresholds stay at 1 for levels and 2 for groups. Epoch-0 caches permit only unguided All new
   intake; epoch 1 permits level-aware unguided intake; started reviews remain available throughout.
@@ -1222,7 +1224,8 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
   consume the same allowance; exhausting it stops new-mode batches from refilling. Due reviews stay available, and explicit
   Practice more may exceed the allowance. Accounting reads existing history, so today's earlier first-time exercises count
   immediately without rewriting progress or schedules. Other sources retain their existing cross-mode item/reading rules.
-- Home loads asynchronously through a cold, selection-bound producer. `RoomHomeRepository` observes relevant content/review/reservation
+- Home loads asynchronously through a selection-bound producer shared by Home, Kanji and Words. Its latest
+  projection survives short navigation gaps (30 seconds), then is discarded; no per-repository cache accumulates. `RoomHomeRepository` observes relevant content/review/reservation
   invalidations and reads a transactional snapshot of inventory, mode states, allowances, unlocks, focus and week progress.
   Counts stay in Loading until that snapshot is complete; an empty loaded snapshot is not a failure. Pure projection runs off composition.
   Source/branch, kanji stack, word stack and captured preferences bind each calculation; cancellation rejects obsolete results and errors.
@@ -1232,6 +1235,10 @@ Normal runtime admission remains exact-approval gated; see [N4 contracts](LISTEN
 - Home reads only slim rows (`kanjiLite`/`wordsLite`: no article body, `strokesJson` reduced to `''` or NULL). Screens that need bodies
   or strokes load a single card (`kanjiCard`, `word`). Slim word rows retain `jlpt` and `quizExclusions`; omitting metadata from a projection must
   not turn explicit levels into the legacy fallback or drop curated exclusions. Never observe whole content rows in a list that recomposes on every state change.
+- Source-tagged readiness and cached language use one small Room projection, shared across adjacent routes.
+  A foreign captured source still has its own lookup. Overview invalidations do not materialize content rows,
+  the Home Reading summary uses a count, and non-drawing Kanji quizzes omit stroke JSON but keep pinned articles.
+  No storage schema change is needed. Session queues still compute from current state, never cached Home counts.
 - **Initial content presentation (#93):** Home waits for a source-bound cache observation before choosing loading,
   unavailable or normal section summaries. Accepted metadata or actual saved content makes the source usable;
   missing metadata alone is not an empty cache. Existing sync operations publish their source-and-branch-bound
@@ -1297,16 +1304,20 @@ Existing Kotlin package names are unchanged. Shared test builders and media use 
 `-PcoreOnly :core:check` excludes Android project configuration and checks without an SDK; normal CI also runs the app suite.
 Live module/build inventories are owned by `settings.gradle.kts` and `.github/workflows/ci.yml`.
 
-`Settings` owns learner choices; `SyncPreferences` owns legacy parser epochs, SHA/ETag/fallback hints and launch throttling.
+`Settings` owns learner choices; `SyncPreferences` owns legacy parser epochs, SHA/ETag/fallback hints and automatic-check timestamps.
 The backing SharedPreferences file/keys, export snapshot and Android backup are unchanged. Grammar preferences expose a read-only
 projection of choices plus parser readiness, updated by the sync owner; that projection is not another persisted authority.
-Network hints take a typed `RepoSource` (source plus branch); parser epochs and progress remain source-keyed, and the historical launch
-throttle remains global. Accepted content is still committed with `sync_meta` in Room. Listening task acceptance keeps its own
+Network hints take a typed `RepoSource` (source plus branch); parser epochs and progress remain source-keyed. Automatic check attempts are keyed by repository and branch. Accepted content is still committed with `sync_meta` in Room. Listening task acceptance keeps its own
 accepted/attempted metadata and can retain an older catalog when other content advances. No cross-store migration or universal
 accepted-revision claim is introduced.
 
 `SyncCoordinator` owns manual Settings, launch and Home first-cache/retry work for the application lifetime. Admission captures the
-validated source/branch immediately. Settings remains forced, launch retains the global throttle, and Home requests remain ordinary.
+validated source/branch immediately. Home Retry uses ordinary sync and Settings Sync now uses forced sync. Neither manual path
+reads, consumes or resets the persisted automatic-attempt timestamp. Ordinary Retry still applies the separate offline archive
+fallback limit and bad-content/shrink safeguards. Launch, first-cache entry and periodic WorkManager checks share one automatic
+attempt interval under the engine mutex, even when the check fails. The interval is configurable in Advanced
+(3, 6, 12 or 24 hours; default 6). A first attempt is not delayed; changing the setting updates the periodic request, which is still
+subject to Android scheduling and network constraints. Being inside the interval is not proof the repository is up to date.
 Only adjacent identical requests coalesce: a forced request follows an ordinary no-op, and a request cannot join older work across
 an intervening branch replacement. The engine mutex serializes all imports, including periodic WorkManager calls, because the active
 content snapshot is source-keyed rather than branch-keyed. Periodic work still chooses the current source at execution and retains

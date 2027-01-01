@@ -1143,4 +1143,6 @@
         <item quantity="one">New items are reserved for %1$s until %2$s</item>
         <item quantity="other">New items are reserved for %1$s until %2$s</item>
     </plurals>
+    <string name="sync_interval_title">Automatic content checks</string>
+    <string name="sync_interval_hours">Every %1$d hours</string>
 </resources>

@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -138,6 +139,20 @@ class HomeStateProducerTest {
         assertTrue(events.nextReady().data.n4Offer)
         assertEquals(listOf(now to zone, now.plusSeconds(60) to zone), times)
         job.cancel()
+    }
+
+    @Test fun navigationReusesOneSnapshotThenDiscardsItAfterInactivity() = runTest {
+        val repository = FakeHome()
+        val shared = producer(repository).shareInNavigation(backgroundScope)
+        val first = shared.first { it?.data?.loading == false }
+        assertSame(first, shared.first { it?.data?.loading == false })
+        assertEquals(listOf(selection), repository.loaded)
+
+        advanceTimeBy(31_000)
+        runCurrent()
+        assertNull(shared.value)
+        shared.first { it?.data?.loading == false }
+        assertEquals(listOf(selection, selection), repository.loaded)
     }
 
     @Test fun cumulativeKanjiCountsKeepNewCardsOnTheSelectedLevelInAllThreeModes() {

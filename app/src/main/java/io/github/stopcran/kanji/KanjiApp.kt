@@ -65,7 +65,6 @@ class Services(
     val documents: io.github.stopcran.kanji.data.DocumentRepository = io.github.stopcran.kanji.data.RoomDocumentRepository(db)
     val textReading: io.github.stopcran.kanji.data.TextReadingRepository = io.github.stopcran.kanji.data.RoomTextReadingRepository(db, settings)
     val readingQuizzes = io.github.stopcran.kanji.data.ReadingQuizStore(db, textReading, settings, schedulingEvents)
-    internal val home: io.github.stopcran.kanji.data.HomeRepository = io.github.stopcran.kanji.data.RoomHomeRepository(db, settings)
     val listening = io.github.stopcran.kanji.data.ListeningStudy(db, settings, events = schedulingEvents)
     val listeningTasks = io.github.stopcran.kanji.data.ListeningTaskStudy(db, settings, events = schedulingEvents)
     val listeningAssessments = io.github.stopcran.kanji.data.ListeningAssessmentStudy(db, settings, listeningTasks, events = schedulingEvents)
@@ -126,11 +125,18 @@ class KanjiApp : Application() {
             android.util.Log.e("ContentSync", "Sync request failed unexpectedly; queue remains available.", error)
         }) { request ->
             when (request.kind) {
-                io.github.stopcran.kanji.data.SyncKind.Launch -> contentSync.syncOnLaunch(request.source)
+                io.github.stopcran.kanji.data.SyncKind.Automatic -> contentSync.syncAutomatically(request.source, settings.syncIntervalHours.value)
                 io.github.stopcran.kanji.data.SyncKind.Forced -> contentSync.sync(request.source, force = true)
                 io.github.stopcran.kanji.data.SyncKind.Ordinary -> contentSync.sync(request.source)
             }
         }
+    }
+    private val navigationScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    internal val contentAdmission by lazy { io.github.stopcran.kanji.data.ContentAdmissionStore(db, settings, navigationScope) }
+    internal val homeState by lazy {
+        io.github.stopcran.kanji.ui.HomeStateProducer(
+            io.github.stopcran.kanji.data.RoomHomeRepository(db, settings, contentAdmission), syncCoordinator.activity,
+        ).shareInNavigation(navigationScope)
     }
     val services: Services by lazy { Services(db, settings, this) }
 
@@ -162,7 +168,9 @@ class KanjiApp : Application() {
                 android.util.Log.w("SchedulingTelemetry", "Pruning failed; retried on the next start.", error)
             }
         }
-        SyncWorker.schedulePeriodic(this)
+        maintenance.launch {
+            settings.syncIntervalHours.collect { SyncWorker.schedulePeriodic(this@KanjiApp, it) }
+        }
         if (settings.reminderEnabled.value) ReminderWorker.schedule(this, settings.reminderHour.value, replace = false)
     }
 }

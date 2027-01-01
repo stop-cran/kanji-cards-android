@@ -1159,4 +1159,6 @@
         <item quantity="many">До %2$s новые элементы оставлены для разделов %1$s</item>
         <item quantity="other">До %2$s новые элементы оставлены для разделов %1$s</item>
     </plurals>
+    <string name="sync_interval_title">Автоматическая проверка обновлений</string>
+    <string name="sync_interval_hours">Интервал: %1$d ч</string>
 </resources>
